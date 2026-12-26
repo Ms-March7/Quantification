@@ -1,0 +1,399 @@
+"""观澜 · 本地 A 股策略研究台。只监听 127.0.0.1。Python 3.10+ 标准库。"""
+from __future__ import annotations
+
+import argparse
+import gzip
+import json
+import os
+import socket
+import sqlite3
+import threading
+import urllib.request
+import webbrowser
+from functools import lru_cache
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs,urlsplit
+
+from research.evidence import evidence,screen
+from research.experiments import analyze,candidates,compare,model_paths
+from research.indicators import FIRST,MODELS,FLOWS
+from research.market import BASE,ASOF,DB,connect,membership,universe
+from research.quotes import snapshot,hk_rank
+from research.distributions import calendar
+from research.tape import tape
+from research.themes import overview,watchlists,hk_stocks
+from research.preview import evaluate
+from research.rules import Settings,FILTERS,SCOPES,FACTORS
+from research.storage import usage,verify
+from research.paths import LOCAL, ensure_directory
+from research import preferences,hk_directory,cn_directory,benchmarks,matcher
+
+WEB=BASE/"web"
+ASSETS={"/":("index.html","text/html"),"/style.css":("style.css","text/css"),
+        "/app.js":("app.js","text/javascript"),"/charts.js":("charts.js","text/javascript"),
+        "/mark.svg":("mark.svg","image/svg+xml")}
+for script in ("ui","dashboard","cases","live","settings","livechart","pool","strategies","presets","rights","plots","technicals","panels","chartprefs","viewport","storage","watchlist","watchgrid","hkmarket","indexboard","markettools","stars","starred","matcher","quickfind"):
+    ASSETS[f"/{script}.js"]=(script+".js","text/javascript")
+ASSETS["/strategies.css"]=("strategies.css","text/css")
+ASSETS["/workspace.css"]=("workspace.css","text/css")
+ASSETS["/indexboard.css"]=("indexboard.css","text/css")
+ASSETS["/matcher.css"]=("matcher.css","text/css")
+ASSETS["/stars.css"]=("stars.css","text/css")
+ASSETS["/desktop.css"]=("desktop.css","text/css")
+APP="guanlan-local-1"
+work=threading.RLock()
+
+
+def info():
+    symbols=membership()
+    ready=set()
+    count=bars=0
+    issue=False
+    if DB.is_file():
+        try:
+            db=connect()
+            try:
+                inventory=db.execute("SELECT code,rows,asof FROM daily").fetchall()
+            finally:
+                db.close()
+            counts=sum(n for _,n,_ in inventory)
+            ready={k for k,n,d in inventory if n>0 and d>=ASOF}
+            count,bars=len(inventory),counts
+        except (sqlite3.Error,OSError,ValueError,TypeError):
+            # The storage panel must remain reachable even if the daily file is damaged.
+            issue=True
+    missing=set(symbols)-ready
+    required=set(universe())|{"hs300"}
+    pools={r["code"] for rows in watchlists().values() for r in rows}|{"hs300"}
+    available=dict(test=not bool(required & missing),strategies=not bool(required & missing),
+                   pool=not bool(pools & missing),cases=not missing,replay=not missing,live=True)
+    return dict(app=APP,start=FIRST,end=ASOF,settings=Settings().dump(),available=available,missing=len(missing),historyIssue=issue,
+                models=MODELS | FACTORS,trends=MODELS,factors=FACTORS,filters=FILTERS,flows=FLOWS,scopes=SCOPES,
+                symbols=symbols,universe=universe(),groups=watchlists(),hkStocks=hk_stocks(),
+                benchmarks=list(benchmarks.catalog().values()),fundsAsOf=benchmarks.ASOF,series=count,bars=bars,storage=usage())
+
+
+@lru_cache(maxsize=6)
+def portfolio(cfg):
+    return analyze(cfg)
+
+
+@lru_cache(maxsize=10)
+def experiments(cfg):
+    return compare(cfg)
+
+
+def release_memory():
+    from research import codec,distributions,factors,indicators,preview,quotes,tape as charts
+    from research.experiments import compact,equal_hold
+    with work:
+        for func in (portfolio,experiments,compact,equal_hold,factors.rankings,overview,evidence,
+                     indicators.market,indicators.series,preview.history,distributions.online,
+                     distributions._load,codec.trading_date):
+            func.cache_clear()
+        charts.release()
+        quotes.release()
+        benchmarks.release()
+        matcher.release()
+        hk_directory.release()
+        cn_directory.release()
+
+
+def manage(obj):
+    if not isinstance(obj,dict):
+        raise ValueError("管理请求无效")
+    if obj=={"action":"open"}:
+        if not hasattr(os,"startfile"):
+            raise ValueError("请从项目目录打开 local 文件夹")
+        os.startfile(str(ensure_directory(LOCAL)))
+        return {"ok":True}
+    if obj=={"action":"release"}:
+        release_memory()
+        return {"ok":True}
+    if obj=={"action":"check"}:
+        return verify()
+    with work:
+        if obj=={"action":"watchRead"}:
+            return preferences.read_watch()
+        if set(obj)=={"action","codes","revision"} and obj["action"]=="watchSave":
+            return preferences.save_watch(obj["codes"],obj["revision"])
+        if obj=={"action":"read"}:
+            return preferences.read_backup()
+        if set(obj)=={"action","values","revision"} and obj["action"]=="save":
+            return preferences.save_backup(obj["values"],obj["revision"])
+    raise ValueError("未知本地操作")
+
+
+class LocalHTTP(ThreadingHTTPServer):
+    daemon_threads=True
+    request_queue_size=16
+    # A second invocation should open this service, never compete for its requests.
+    allow_reuse_address=not hasattr(socket,"SO_EXCLUSIVEADDRUSE")
+    allow_reuse_port=False
+
+    def server_bind(self):
+        if hasattr(socket,"SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
+        super().server_bind()
+
+    def __init__(self,port=8765):
+        super().__init__(("127.0.0.1",port),Handler)
+        self.hosts={f"127.0.0.1:{self.server_port}",f"localhost:{self.server_port}"}
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version="Guanlan/1"
+    sys_version=""
+    def log_message(self,*args):
+        pass
+
+    def send_bytes(self,data,kind,status=200):
+        self.send_response(status)
+        if len(data)>3000 and "gzip" in self.headers.get("Accept-Encoding",""):
+            data=gzip.compress(data,compresslevel=2,mtime=0)
+            self.send_header("Content-Encoding","gzip")
+        self.send_header("Content-Type",kind+"; charset=utf-8")
+        self.send_header("Cache-Control","no-store")
+        self.send_header("X-Content-Type-Options","nosniff")
+        self.send_header("Referrer-Policy","no-referrer")
+        self.send_header("X-Frame-Options","DENY")
+        self.send_header("Content-Security-Policy",
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; "
+            "frame-ancestors 'none'; form-action 'self'")
+        self.send_header("Content-Length",str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def reply(self,doc,status=200):
+        self.send_bytes(json.dumps(doc,ensure_ascii=False,allow_nan=False,
+                        separators=(",",":")).encode("utf-8"),"application/json",status)
+
+    def allowed(self):
+        host=self.headers.get("Host","")
+        origin=self.headers.get("Origin")
+        return host in self.server.hosts and (not origin or origin=="http://"+host) and (
+            self.headers.get("Sec-Fetch-Site") not in ("cross-site","same-site") or
+            (self.command=="GET" and self.path=="/"))
+
+    def missing_panel(self):
+        return self.reply({"error":"本地历史日线尚未准备好，请先按页面说明准备数据"},409)
+
+    def dispatch(self,post):
+        if not self.allowed():
+            return self.reply({"error":"仅允许本机同源请求"},403)
+        # A full page can combine 48 securities with the chosen index symbols.
+        limit=1024 if self.path.startswith("/api/quotes?") else 500
+        if len(self.path)>limit:
+            return self.reply({"error":"请求超出长度限制"},400)
+        url=urlsplit(self.path)
+        path=url.path
+        q=parse_qs(url.query,max_num_fields=8)
+        if not post:
+            if path in ("/api/pool","/api/stock","/api/evidence") and not DB.is_file():
+                return self.missing_panel()
+            if path in ASSETS:
+                name,kind=ASSETS[path]
+                return self.send_bytes((WEB/name).read_bytes(),kind)
+            if path=="/api/ready":
+                return self.reply({"app":APP,"end":ASOF})
+            if path=="/api/info":
+                return self.reply(info())
+            if path=="/api/cn-names":
+                try:
+                    if q.get("initials")==["1"]:
+                        names=cn_directory.initials()
+                        if not names:
+                            return self.reply({"error":"拼音暂不可用，可用中文名或代码查找"},502)
+                        return self.reply({"names":names})
+                    return self.reply(cn_directory.directory())
+                except ValueError:
+                    return self.reply({"error":"沪深名称暂不可用，可用六位代码查找"},502)
+            if path=="/api/hk-names":
+                try:
+                    return self.reply(hk_directory.directory())
+                except ValueError:
+                    return self.reply({"error":"港股名称暂不可用，请用五位代码查找"},502)
+            if path=="/api/storage":
+                with work:
+                    data=usage()
+                    try:
+                        data["revision"]=preferences.revision()
+                    except (ValueError,OSError):
+                        data["revision"]=None
+                return self.reply(data)
+            if path=="/api/pool":
+                with work:
+                    data=overview()
+                return self.reply(data)
+            if path=="/api/evidence":
+                with work:
+                    result=evidence()
+                return self.reply(result)
+            if path=="/api/stock":
+                with work:
+                    result=screen(q.get("code",[""])[0])
+                return self.reply(result)
+            if path=="/api/actions":
+                try:
+                    events=calendar(q.get("code",[""])[0])
+                except (OSError,ValueError,LookupError,TypeError):
+                    return self.reply({"error":"分红记录暂不可用，保留参考价变化标记"},502)
+                return self.reply({"events":events})
+            if path in ("/api/index-snapshot","/api/index-tape","/api/index-close"):
+                code=q.get("code",[""])[0]
+                benchmarks.lookup(code)
+                try:
+                    if path=="/api/index-snapshot":
+                        return self.reply(benchmarks.board(code))
+                    if path=="/api/index-close":
+                        return self.reply(benchmarks.closing(code))
+                    if q.get("basis",["raw"])[0]!="raw":
+                        raise ValueError("指数不适用个股复权")
+                    return self.reply(benchmarks.chart(code,q.get("period",["day"])[0]))
+                except (OSError,ValueError,TypeError,LookupError) as e:
+                    hint=str(e)[:80] if isinstance(e,ValueError) else "指数行情暂不可用，请稍后重试"
+                    return self.reply({"error":hint},502)
+            if path=="/api/match":
+                code=q.get("code",[""])[0]
+                if (len(code) not in (5,6) or not code.isascii() or not code.isdigit()
+                        or len(code)==6 and code[0] not in "01356"):
+                    raise ValueError("请选择沪深股票、ETF 或港股")
+                try:
+                    options={k:q[k][0] for k in ("catalog","period","start","end") if k in q}
+                    result=matcher.match(code,**options)
+                except matcher.SelectionError as e:
+                    return self.reply({"error":str(e)},400)
+                except (OSError,ValueError,TypeError,LookupError,OverflowError):
+                    return self.reply({"error":"已收盘日线暂不可用，请检查证券代码或稍后重试"},502)
+                return self.reply(result)
+            if path=="/api/tape":
+                try:
+                    data=tape(q.get("code",[""])[0],q.get("period",["line"])[0],q.get("basis",["raw"])[0])
+                except (OSError,ValueError,TypeError,LookupError) as e:
+                    hint=str(e)[:80] if isinstance(e,ValueError) else "分时或 K 线源暂时不可用"
+                    return self.reply({"error":hint},502)
+                return self.reply(data)
+            if path=="/api/hk-rank":
+                try:
+                    result=hk_rank(q.get("codes",[""])[0].split(","),refresh=q.get("refresh")==["1"],
+                                   include_pb=q.get("pb")==["1"])
+                except (OSError,LookupError,TypeError):
+                    return self.reply({"error":"港股排序快照暂时不可用"},502)
+                return self.reply(result)
+            if path=="/api/quotes":
+                indices="mixed" if q.get("indices")==["mixed"] else q.get("indices")==["1"]
+                if q.get("selected"):
+                    indices=benchmarks.live_symbols(q["selected"][0].split(","))
+                try:
+                    codes=q["codes"][0].split(",") if q.get("codes") else []
+                    book=snapshot(codes,partial=True,indices=indices)
+                except (OSError,ValueError,TypeError,LookupError) as e:
+                    reason=str(e)[:80] if isinstance(e,ValueError) else "行情源暂时不可用，请稍后再试"
+                    return self.reply({"error":reason},502)
+                return self.reply(book)
+        elif path in ("/api/run","/api/compare","/api/scan","/api/stop","/api/storage","/api/indicator","/api/models","/api/validate"):
+            n=int(self.headers.get("Content-Length","0"))
+            limit=preferences.LIMIT if path=="/api/storage" else 4096
+            if self.headers.get_content_type()!="application/json" or not 0<n<=limit:
+                # Drain a bounded rejected body so Windows does not reset the connection
+                # before a local client receives the size error. Never parse those bytes.
+                if 0<n<=2*preferences.LIMIT:
+                    self.rfile.read(n)
+                return self.reply({"error":"只接受小型 JSON 请求"},400)
+            obj=json.loads(self.rfile.read(n))
+            if path=="/api/storage":
+                if self.headers.get("Origin")!="http://"+self.headers.get("Host",""):
+                    return self.reply({"error":"请从本机研究台操作"},403)
+                try:
+                    result=manage(obj)
+                except (RuntimeError,OSError):
+                    return self.reply({"error":"本地文件暂不可用，请检查目录权限和磁盘余量"},409)
+                except (TypeError,KeyError,OverflowError,RecursionError):
+                    return self.reply({"error":"设置备份格式有误，原内容未改动"},400)
+                return self.reply(result)
+            if path=="/api/validate":
+                return self.reply(Settings.parse(obj).dump())
+            if path=="/api/indicator":
+                if not isinstance(obj,dict) or not isinstance(obj.get("quote_at"),str):
+                    raise ValueError("行情输入不完整")
+                try:
+                    item=evaluate(obj)
+                except OSError:
+                    return self.reply({"error":"暂时无法补齐历史行情"},502)
+                return self.reply(item)
+            if path=="/api/stop":
+                if self.headers.get("Origin")!="http://"+self.headers.get("Host","") or obj!={"stop":True}:
+                    return self.reply({"error":"请从研究台关闭服务"},403)
+                self.reply({"ok":True})
+                threading.Thread(target=self.server.shutdown,daemon=True).start()
+                return
+            if path=="/api/scan":
+                if not isinstance(obj,dict) or not isinstance(obj.get("day"),str):
+                    raise ValueError("请选择扫描日期")
+                cfg=Settings.parse(obj["settings"])
+            else:
+                cfg=Settings.parse(obj)
+            if not DB.is_file():
+                return self.missing_panel()
+            with work:
+                if path=="/api/scan":
+                    result=candidates(cfg,obj["day"])
+                else:
+                    result={"/api/run":portfolio,"/api/compare":experiments,"/api/models":model_paths}[path](cfg)
+            return self.reply(result)
+        return self.reply({"error":"资源不存在"},404)
+
+    def handle_request(self,post):
+        self.connection.settimeout(15)
+        try:
+            self.dispatch(post)
+        except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError,TimeoutError):
+            return
+        except (ValueError,TypeError,KeyError,OverflowError) as e:
+            self.reply({"error":str(e)[:130] if isinstance(e,ValueError) else "请检查参数和数据"},400)
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            self.reply({"error":"计算中断，请检查本地数据和终端提示"},500)
+
+    def do_GET(self):
+        self.handle_request(False)
+
+    def do_POST(self):
+        self.handle_request(True)
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port",type=int,default=8765)
+    parser.add_argument("--open",action="store_true",help="打开本地研究界面")
+    parser.add_argument("--view",choices=("live","strategies","pool","test","replay","cases"),default="live")
+    args=parser.parse_args()
+    address=f"http://127.0.0.1:{args.port}/"
+    try:
+        http=LocalHTTP(args.port)
+    except OSError:
+        try:
+            with urllib.request.urlopen(address+"api/ready",timeout=2) as response:
+                ready=json.load(response).get("app")==APP
+        except Exception:
+            ready=False
+        if ready:
+            if args.open:
+                webbrowser.open(address+"#"+args.view)
+            return
+        raise SystemExit(f"端口 {args.port} 已被占用。请试用 --port {args.port+1}")
+    print("本地研究台",address,"  按 Ctrl+C 停止。",flush=True)
+    if args.open:
+        webbrowser.open(address+"#"+args.view)
+    try:
+        http.serve_forever(poll_interval=.35)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        http.server_close()
+
+
+if __name__=="__main__":
+    main()

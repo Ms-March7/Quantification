@@ -1,0 +1,119 @@
+// Desktop shortcut. Only names and codes from the existing local catalogue are searched.
+// Each result uses the same action as its original screen, without adding to the watchlist.
+import { $, categories, category, esc, families, family, groupIds, icon, notify } from './ui.js'
+
+const shortcuts=[
+  ['我的自选','live/list/my','star','自选股 股票'],
+  ['指数与 ETF','live/index/sh000001/day','chart','基金 宽基 指数'],
+  ['策略优选','matchPick','target','个股优选 自动选策略'],
+  ['策略回测','test','bars','组合 模拟'],
+  ['预选池','pool','filter','行业 主题'],
+  ['策略库','strategies','layers','选策略'],
+  ['已标星','starred','star','收藏 排序'],
+  ['我的策略','planList','bookmark','导入 参数'],
+  ['个股复盘','replay','bars','交易记录'],
+  ['案例核验','cases','book','先锋复现'],
+  ['本地管理','storage','database','备份 数据 缓存'],
+  ['方法与数据','about','info','说明 帮助']
+]
+const normalize=s=>s.normalize('NFKC').toLowerCase().replace(/\s/g,'')
+const direct=new Set(['storage','starred','planList','about','matchPick','replay'])
+export function quickResults(query,models,quotes=[]){
+  const q=normalize(query)
+  const routes=shortcuts.map(([name,key,pic,words])=>({
+    name,kind:'功能',key,pic,words,action:direct.has(key)?key:'route'
+  }))
+  if(!q)return routes.slice(0,4)
+  const rows=quotes.map(r=>({
+    name:r.name,kind:r.index?'指数':r.fund?'ETF':r.market==='HK'?'港股':r.market==='SH'?'沪市':'深市',
+    key:r.code,action:r.index?'openIndex':'openResult',detail:r.index?r.code.slice(2):r.code,
+    rank:r.rank,pic:r.index?'chart':'pulse',fav:r.fav
+  }))
+  for(const [id,name] of Object.entries(models)){
+    const group=families[family(id)]?.name||categories[category(id)]?.name||'策略库'
+    routes.push({name,kind:'策略',detail:group,key:'strategies/'+id,action:'route',words:id+' '+group,pic:'layers'})
+  }
+  const titles={hk:'港股市场','000001':'沪指权重','000016':'上证50权重'}
+  for(const [group,id] of Object.entries(groupIds)){
+    if(id!=='my')routes.push({name:titles[id]||group,kind:'分组',key:'live/list/'+id,action:'route',
+      pic:'filter',words:id==='hk'?'港股观察 港股':titles[id]?group+'权重':''})
+  }
+  for(const item of routes){
+    const name=normalize(item.name),aliases=item.words.toLowerCase().split(' ')
+    const rank=name===q||aliases.includes(q)?1:name.startsWith(q)?2:name.includes(q)?4:aliases.some(a=>a.includes(q))?5:9
+    if(rank<9)rows.push({...item,rank})
+  }
+  return rows.sort((a,b)=>a.rank-b.rank).slice(0,12)
+}
+
+export function showQuickFind({models,search,load,choose},initial=''){
+  if(document.querySelector('dialog[open]'))return
+  const box=document.createElement('dialog')
+  box.id='quickFind'
+  box.setAttribute('aria-label','全局搜索')
+  box.innerHTML=`<div class="find-input">${icon('search',21)}
+    <input id="findText" role="combobox" aria-label="搜索证券、指数、策略或功能" aria-controls="findList"
+       aria-expanded="true" aria-autocomplete="list" placeholder="搜股票、指数、ETF、策略或功能" maxlength="48" autocomplete="off" spellcheck="false" autofocus>
+    <button type="button" aria-label="关闭搜索">Esc</button></div>
+    <div class="find-status" role="status"></div><div id="findList" role="listbox" aria-label="搜索结果"></div>
+    <div class="find-keys"><span><kbd>↑</kbd> <kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 打开</span><span>支持代码、中文名和拼音首字母</span></div>`
+  document.body.append(box)
+  const input=$('input',box),list=$('#findList',box),status=$('.find-status',box)
+  let active=-1,rows=[],version=0,moved=false
+  function select(index){
+    list.children[active]?.setAttribute('aria-selected','false')
+    active=index
+    const row=list.children[index]
+    if(!row){input.removeAttribute('aria-activedescendant');return}
+    row.setAttribute('aria-selected','true')
+    input.setAttribute('aria-activedescendant',row.id)
+    row.scrollIntoView({block:'nearest',behavior:'instant'})
+  }
+  function draw(query,waiting=false,preserve=false){
+    const previous=preserve&&moved&&rows[active]
+    rows=quickResults(query,models,query?search(query):[])
+    status.textContent=!query?'快捷入口':waiting?'正在补全证券名称…':rows.length?'搜索结果':'没有匹配项，试试简称或证券代码'
+    list.innerHTML=rows.map((r,i)=>`<div role="option" id="hit-${i}" aria-selected="false" data-hit="${i}">
+      <span class="find-kind">${icon(r.pic,16)}${r.kind}</span>
+      <b>${esc(r.name)}</b>${r.fav?icon('star',14):''}<small>${esc(r.detail)}</small>${icon('right',15)}</div>`).join('')
+    const kept=previous?rows.findIndex(r=>r.action===previous.action&&r.key===previous.key):-1
+    select(rows.length?Math.max(0,kept):-1)
+  }
+  function refresh(){
+    const query=input.value.trim(),ticket=++version
+    moved=false
+    const pending=query&&load(query)
+    draw(query,!!pending)
+    if(pending)pending.then(()=>{
+      if(ticket===version&&box.open&&input.value.trim()===query)draw(query,false,true)
+    })
+  }
+  async function open(index){
+    const hit=rows[index]
+    if(!hit)return
+    box.close()
+    try{await choose(hit.action,hit.key)}catch(e){notify(e.message)}
+  }
+  box.onclose=()=>box.remove()
+  $('button',box).onclick=()=>box.close()
+  box.onclick=e=>{
+    if(e.target!==box)return
+    const b=box.getBoundingClientRect()
+    if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)box.close()
+  }
+  list.onclick=e=>{const hit=e.target.closest('[data-hit]');if(hit)open(+hit.dataset.hit)}
+  input.oninput=e=>{if(!e.isComposing)refresh()}
+  input.oncompositionend=refresh
+  input.onkeydown=e=>{
+    if(e.isComposing||e.keyCode===229)return
+    if(e.key==='Enter'){e.preventDefault();open(active)}
+    if(rows.length&&['ArrowUp','ArrowDown'].includes(e.key)){
+      e.preventDefault()
+      moved=true
+      select((active+(e.key==='ArrowDown'?1:-1)+rows.length)%rows.length)
+    }
+  }
+  input.value=initial
+  box.showModal()
+  refresh()
+}

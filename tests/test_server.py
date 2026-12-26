@@ -1,0 +1,243 @@
+"""HTTP acceptance checks, using a local ephemeral port. Never touches the live instance."""
+import gzip
+import http.client
+import json
+import threading
+import unittest
+from unittest.mock import patch
+
+from app import APP,ASSETS,LocalHTTP,main
+from research.market import ASOF,DB
+from research.rules import Settings
+
+
+class LocalServiceTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.http=LocalHTTP(0)
+        cls.worker=threading.Thread(target=cls.http.serve_forever,kwargs={"poll_interval":.05},daemon=True)
+        cls.worker.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.http.shutdown()
+        cls.http.server_close()
+        cls.worker.join(timeout=2)
+
+    def req(self,path,payload=None,status=200,headers=None):
+        h={"Accept-Encoding":"gzip"}
+        method="GET"
+        if payload is not None:
+            h["Content-Type"]="application/json"
+            payload=json.dumps(payload).encode("utf-8")
+            method="POST"
+        h.update(headers or {})
+        con=http.client.HTTPConnection("127.0.0.1",self.http.server_port,timeout=25)
+        try:
+            con.request(method,path,body=payload,headers=h)
+            r=con.getresponse()
+            body=r.read()
+            if r.getheader("Content-Encoding")=="gzip":
+                body=gzip.decompress(body)
+            self.assertEqual(r.status,status,body[:170])
+            self.assertEqual(r.getheader("Cache-Control"),"no-store")
+            self.assertIn("frame-ancestors 'none'",r.getheader("Content-Security-Policy"))
+            if "application/json" in r.getheader("Content-Type"):
+                return json.loads(body)
+            return body
+        finally:
+            con.close()
+
+    def test_match_contract_and_failures(self):
+        for bad in ("","1234","sh000001","999999","%2E%2E%2F","00001z"):
+            self.req("/api/match?code="+bad,status=400)
+        mock={"code":"00700","state":"short","count":21,"rows":[]}
+        with patch("app.matcher.match",return_value=mock) as matcher:
+            self.assertEqual(self.req("/api/match?code=00700"),mock)
+            matcher.assert_called_once_with("00700")
+            self.assertEqual(self.req("/api/match?code=00700&catalog=base&period=custom&start=2022-01-01&end=2024-12-31"),mock)
+            matcher.assert_called_with("00700",catalog="base",period="custom",start="2022-01-01",end="2024-12-31")
+        for query in ("period=no","period=custom","start=2024-13-01","catalog=unknown","start=2024-02-20&end=2024-01-10"):
+            self.req("/api/match?code=601857&"+query,status=400)
+        with patch("app.matcher.match",side_effect=OSError("upstream unavailable")):
+            response=self.req("/api/match?code=600000",status=502)
+            self.assertIn("日线",response["error"])
+        self.assertIn(b"matchAction",self.req("/matcher.js"))
+        self.assertIn(b".match-summary",self.req("/matcher.css"))
+
+    def test_repeat_launch_uses_one_service(self):
+        port=self.http.server_port
+        with self.assertRaises(OSError):
+            with LocalHTTP(port):
+                self.fail("a second listener accepted the same port")
+        with patch("sys.argv",["app.py","--port",str(port),"--view","pool","--open"]), \
+             patch("app.webbrowser.open") as launch:
+            main()
+            launch.assert_called_once_with(f"http://127.0.0.1:{port}/#pool")
+        self.assertEqual(self.req("/api/ready")["app"],APP)
+
+    def test_hk_board_catalog_and_rank_routes(self):
+        directory={"names":{"00700":["腾讯控股"],"08000":["样本"]},"gem":["08000"],"date":"2026-12-28"}
+        with patch("app.hk_directory.directory",return_value=directory):
+            self.assertEqual(self.req("/api/hk-names"),directory)
+        with patch("app.hk_directory.directory",side_effect=ValueError("unavailable")):
+            self.req("/api/hk-names",status=502)
+        quotes={"books":[{"code":"hk00700","last":10}],"issues":{},"received":"2026-12-24T12:08:00+08:00"}
+        with patch("app.hk_rank",return_value=quotes) as rank:
+            self.assertEqual(self.req("/api/hk-rank?codes=00700,08000&refresh=1&pb=1"),quotes)
+            rank.assert_called_once_with(["00700","08000"],refresh=True,include_pb=True)
+        with patch("app.hk_rank",side_effect=OSError("offline")):
+            self.req("/api/hk-rank?codes=00700",status=502)
+        self.req("/api/hk-rank?codes=600000",status=400)
+
+    def test_index_company_and_selection_routes(self):
+        catalog=self.req("/api/info")["benchmarks"]
+        self.assertTrue(any(i["symbol"]=="sh000680" and i["funds"] for i in catalog))
+        with patch("app.cn_directory.directory",return_value={"names":{"000001":["平安银行"]}}):
+            self.assertEqual(self.req("/api/cn-names")["names"]["000001"],["平安银行"])
+        with patch("app.cn_directory.initials",return_value={"600000":["浦发银行","pfyh"]}):
+            self.assertEqual(self.req("/api/cn-names?initials=1")["names"]["600000"][1],"pfyh")
+        with patch("app.cn_directory.initials",return_value={}):
+            self.req("/api/cn-names?initials=1",status=502)
+        with patch("app.cn_directory.directory",side_effect=ValueError):
+            self.req("/api/cn-names",status=502)
+        with patch("app.benchmarks.board",return_value={"books":[],"indices":[]}) as board:
+            self.req("/api/index-snapshot?code=sh000300")
+            board.assert_called_once_with("sh000300")
+            self.req("/api/index-snapshot?code=000300",status=400)
+        with patch("app.benchmarks.chart",return_value={"rows":[{"c":10}]}) as chart:
+            self.assertEqual(self.req("/api/index-tape?code=sz399001&period=day")["rows"][0]["c"],10)
+            chart.assert_called_once_with("sz399001","day")
+            self.req("/api/index-tape?code=sz000001",status=400)
+            self.req("/api/index-tape?code=sh000001&basis=qfq",status=502)
+        with patch("app.benchmarks.closing",return_value={"closing":True}):
+            self.assertTrue(self.req("/api/index-close?code=cn980115")["closing"])
+        with patch("app.snapshot",return_value={"books":[]}) as snap:
+            self.req("/api/quotes?codes=600000&selected=hkHSI,cn980138,sh000001")
+            snap.assert_called_once_with(["600000"],partial=True,indices=("hkHSI","sh000001"))
+            self.req("/api/quotes?codes=600000&selected=sh999999",status=400)
+            self.req("/api/quotes?selected=sh000001,sz399001")
+            snap.assert_called_with([],partial=True,indices=("sh000001","sz399001"))
+
+    def test_all_benchmarks_fit_in_one_page_without_relaxing_other_routes(self):
+        items=self.req("/api/info")["benchmarks"]
+        shown=[r["symbol"] for r in items if r["mode"]!="daily"]
+        stocks=[str(i) for i in range(600000,600048)]
+        path="/api/quotes?selected="+",".join(shown)+"&codes="+",".join(stocks)
+        self.assertGreater(len(path),500)
+        with patch("app.snapshot",return_value={"books":[]}) as snap:
+            self.req(path)
+            snap.assert_called_once_with(stocks,partial=True,indices=tuple(shown))
+            self.req(path+"0"*1024,status=400)
+            self.req("/api/info?v="+"0"*501,status=400)
+            self.assertEqual(snap.call_count,1)
+
+    def test_static_inventory(self):
+        for url in ASSETS:
+            self.assertGreater(len(self.req(url)),100)
+        self.req("/data/market.sqlite3",status=404)
+        self.assertEqual(self.req("/api/ready"),{"app":APP,"end":ASOF})
+
+    def test_management_actions_require_local_origin_and_explicit_routes(self):
+        info=self.req("/api/storage")
+        self.assertLessEqual(info["localBytes"],info["bytes"])
+        self.assertEqual(sum(info["breakdown"].values()),info["bytes"])
+        for private in ("settings.json","watchlist.json","market.sqlite3","actions.json.gz","reports/交易清单.csv"):
+            from urllib.parse import quote
+            self.req("/local/"+quote(private),status=404)
+        self.req("/api/storage",{"action":"read"},status=403)
+        self.req("/api/storage",{"action":"save"},headers={"Origin":"https://example.org"},status=403)
+        origin={"Origin":f"http://127.0.0.1:{self.http.server_port}"}
+        self.req("/api/storage",{"action":"open","path":"arbitrary"},headers=origin,status=400)
+        self.req("/api/storage",{"action":"read","limit":"q"*65536},headers=origin,status=400)
+        with patch("app.preferences.save_backup",return_value={"changed":True}) as save:
+            request={"action":"save","values":{"sample":"x"*5000},"revision":"1"}
+            self.assertTrue(self.req("/api/storage",request,headers=origin)["changed"])
+            save.assert_called_once_with(request["values"],"1")
+        with patch("app.release_memory") as clear:
+            self.assertTrue(self.req("/api/storage",{"action":"release"},headers=origin)["ok"])
+            clear.assert_called_once_with()
+
+    def test_watchlist_files_are_only_accessible_via_local_origin(self):
+        self.req("/api/storage",{"action":"watchRead"},status=403)
+        origin={"Origin":f"http://127.0.0.1:{self.http.server_port}"}
+        codes=[str(600000+i) for i in range(130)]+["00700"]
+        spec={"action":"watchSave","codes":codes,"revision":""}
+        result={"codes":codes,"revision":"saved"}
+        with patch("app.preferences.save_watch",return_value=result) as save:
+            self.req("/api/storage",spec,headers={"Origin":"https://example.org"},status=403)
+            self.req("/api/storage",dict(spec,filename="bad"),headers=origin,status=400)
+            self.assertEqual(self.req("/api/storage",spec,headers=origin),result)
+            save.assert_called_once_with(codes,"")
+        with patch("app.preferences.read_watch",return_value=result):
+            self.assertEqual(self.req("/api/storage",{"action":"watchRead"},headers=origin),result)
+            self.assertNotIn("codes",self.req("/api/info"))
+
+    def test_broken_database_keeps_storage_available(self):
+        import sqlite3
+        from pathlib import Path
+        with patch("app.DB",Path(__file__)),patch("app.connect",side_effect=sqlite3.DatabaseError("bad database")):
+            info=self.req("/api/info")
+            self.assertTrue(info["historyIssue"])
+            self.assertFalse(info["available"]["test"])
+            self.assertIn("localBytes",self.req("/api/storage"))
+
+    def test_source_checkout_before_data_download(self):
+        from pathlib import Path
+        with patch("app.DB",Path("tests/no-database-for-unit-test.sqlite3")):
+            info=self.req("/api/info")
+            self.assertTrue(info["available"]["live"])
+            self.assertFalse(info["available"]["test"])
+            self.assertEqual(info["bars"],0)
+            self.req("/api/pool",status=409)
+            self.req("/api/run",{},status=409)
+            self.req("/api/run",{"slots":-5},status=400)
+            self.req("/api/run",{},headers={"Content-Type":"text/plain"},status=400)
+            self.req("/api/scan",{"settings":{}},status=400)
+            self.req("/api/scan",{"settings":{},"day":ASOF},status=409)
+            self.assertEqual(self.req("/api/validate",Settings().dump()),Settings().dump())
+            self.req("/api/validate",{"model":"unknown"},status=400)
+
+    @unittest.skipUnless(DB.is_file(),"requires the local daily panel")
+    def test_summary_and_pool(self):
+        info=self.req("/api/info")
+        self.assertEqual((info["series"],info["bars"]),(265,369261))
+        self.assertEqual(len(info["universe"]),150)
+        self.assertEqual(len(self.req("/api/pool")["rows"]),60)
+        bars=self.req("/api/stock?code=300308")
+        self.assertEqual(bars["bars"][-1][0],ASOF)
+        self.assertEqual(len(bars["keys"]),len(bars["bars"][0]))
+        self.assertEqual(self.req("/api/evidence")["external"]["groups"]["all"]["n"],40)
+        self.req("/api/stock?code=unknown",status=400)
+
+    @unittest.skipUnless(DB.is_file(),"requires the local daily panel")
+    def test_run_and_dates(self):
+        params=Settings(start="2024-12-16",end="2025-01-17").dump()
+        s=self.req("/api/run",params)["summary"]
+        self.assertGreater(s["sessions"],12)
+        lab=self.req("/api/models",params)
+        self.assertEqual(len(lab["models"]),38)
+        self.assertAlmostEqual(lab["models"]["confirm"]["total"],s["total"])
+        for obj in lab["models"].values():
+            self.assertEqual(len(obj["nav"]),len(lab["days"]))
+            self.assertEqual(obj["nav"][0],1)
+            self.assertAlmostEqual(obj["nav"][-1]-1,obj["total"],places=7)
+        r=self.req("/api/scan",{"settings":params,"day":"2024-12-22"})
+        self.assertEqual(r["date"],"2024-12-20")
+        self.assertGreaterEqual(len(r["rows"]),r["count"])
+        self.assertEqual(len(self.req("/api/compare",params)["events"]),4)
+        for bad in ({"capital":0},{"window":.3},{"end":"2031-12-31"},{"missing":0}):
+            self.req("/api/run",bad,status=400)
+        self.req("/api/scan",{"settings":params,"day":"2030-01-03"},status=400)
+
+    def test_source_failure_and_input_guard(self):
+        with patch("app.snapshot",side_effect=OSError("offline")):
+            self.req("/api/quotes?codes=000001",status=502)
+        with patch("app.tape",side_effect=ValueError("no bars")):
+            self.assertEqual(self.req("/api/tape?code=600519",status=502)["error"],"no bars")
+        self.req("/api/indicator",{},status=400)
+        self.req("/api/stop",{"stop":True},status=403)
+        self.req("/api/run",{},headers={"Content-Type":"text/plain"},status=400)
+        self.req("/api/ready",headers={"Origin":"https://example.org"},status=403)
+        self.req("/api/ready",headers={"Host":"example.org"},status=403)
+        self.assertEqual(self.req("/api/ready")["app"],APP)

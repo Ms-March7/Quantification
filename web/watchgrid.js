@@ -1,0 +1,220 @@
+import {starButton} from './stars.js'
+import {$,$$,button,drawer,esc,icon,num,opts,signed,tone} from './ui.js'
+import {digits} from './livechart.js'
+import {hk,symbol} from './watchlist.js'
+
+export const gridKey='gl.quoteGrid.v1'
+export const labels={
+  price:'最新价',change:'涨跌幅',move:'涨跌额',amount:'成交额',volume:'成交量',
+  turnover:'换手率',ratio:'量比',amplitude:'振幅',pe:'PE (TTM)',pb:'PB',market_cap:'总市值',
+  float_cap:'流通市值',pe_dynamic:'动态 PE',pe_static:'静态 PE',
+  open:'今开',high:'最高',low:'最低',prev:'昨收',average:'均价',upper:'涨停价',lower:'跌停价',quote_at:'行情时间'
+}
+const tips={
+  pe:'滚动市盈率 · 最近四个季度',pb:'市净率',pe_dynamic:'动态市盈率 · 沪深',pe_static:'静态市盈率',
+  volume:'成交股数或基金份数，沪深每手按 100 股或份折算',amount:'沪深为人民币，港股为港元',
+  market_cap:'股票总市值，场内基金显示份额市值',float_cap:'流通市值，港股以港元计',
+  quote_at:'来源时间 · 东八区'
+}
+const presets={
+  overview:['price','change','move','amount','volume','turnover','pe','pb','market_cap','ratio','amplitude'],
+  activity:['price','change','amount','volume','turnover','ratio','amplitude','open','high','low','prev','average'],
+  value:['price','change','pe','pb','market_cap','float_cap','pe_dynamic','pe_static','turnover','amount']
+}
+const modes={overview:'综合',activity:'量价',value:'估值',custom:'自定义'}
+const sets={
+  '价格与涨跌':['change','move','open','high','low','prev','average','upper','lower','quote_at'],
+  '成交与波动':['amount','volume','turnover','ratio','amplitude'],
+  '估值与规模':['pe','pb','pe_dynamic','pe_static','market_cap','float_cap']
+}
+const ratios=['pe','pe_dynamic','pe_static']
+export function gridOptions(raw={}){
+  const custom=Array.isArray(raw?.custom)?[...new Set(raw.custom.filter(k=>typeof k==='string'&&Object.hasOwn(labels,k)&&k!=='price'))]:presets.overview.slice(1)
+  return {mode:Object.hasOwn(modes,raw?.mode)?raw.mode:'overview',custom,
+    compact:raw?.compact===true,showRange:raw?.showRange!==false,
+    market:['cn','all','hk'].includes(raw?.market)?raw.market:'cn',
+    metric:Object.hasOwn(labels,raw?.metric)&&raw.metric!=='price'?raw.metric:'change',
+    order:['name','code',...Object.keys(labels)].includes(raw?.order)?raw.order:'',asc:raw?.asc===true}
+}
+export function readGrid(){
+  try{return gridOptions(JSON.parse(localStorage.getItem(gridKey)))}catch{return gridOptions()}
+}
+export function saveGrid(grid){
+  try{localStorage.setItem(gridKey,JSON.stringify(gridOptions(grid)))}catch{}
+}
+export function fields(grid){
+  const keys=grid.mode==='custom'?['price',...grid.custom]:[...presets[grid.mode]]
+  if(grid.order&&grid.order!=='name'&&grid.order!=='code'&&!keys.includes(grid.order))keys.splice(1,0,grid.order)
+  return keys
+}
+export function nextSort(grid,key){
+  if(key===''){grid.order='';grid.asc=false;return}
+  if(!['name','code',...Object.keys(labels)].includes(key))return
+  const first=['name','code'].includes(key)
+  if(grid.order!==key){grid.order=key;grid.asc=first}
+  else if(grid.asc===first)grid.asc=!first
+  else{grid.order='';grid.asc=false}
+  if(key&&Object.hasOwn(labels,key)&&key!=='price')grid.metric=key
+}
+export function metric(b,k){
+  if(!b)return null
+  if(k==='quote_at')return b.quote_at||null
+  const ok=b.last>0&&b.prev>0
+  if(k==='change')return ok?(b.last/b.prev-1)*100:null
+  if(k==='move')return ok?b.last-b.prev:null
+  if(k==='volume')return Number.isFinite(b.volume)?Math.round(b.volume*(b.volume_unit==='股'?1:100)):null
+  const v=k==='price'?b.last:b[k]
+  if(['price','prev','open','high','low','average','upper','lower','market_cap','float_cap'].includes(k)&&!(v>0))return null
+  return Number.isFinite(v)?v:null
+}
+const collator=new Intl.Collator('zh-CN')
+export function ordered(codes,books,grid,names=k=>k){
+  const {order:k,asc}=grid
+  if(!k)return codes.slice()
+  const score=code=>k==='name'?(books.get(code)?.name||names(code)):k==='code'?code:metric(books.get(code),k)
+  const values=new Map(codes.map(c=>[c,score(c)]))
+  return codes.slice().sort((a,b)=>{
+    const x=values.get(a),y=values.get(b)
+    // Missing fields stay at the bottom. Losses never appear as cheap positive multiples.
+    if(x==null||y==null)return (x==null)-(y==null)
+    if(ratios.includes(k)&&(x<0||y<0))return (x<0)-(y<0)
+    const diff=typeof x==='string'?collator.compare(x,y):x-y
+    return asc?diff:-diff
+  })
+}
+function short(v){
+  return v>=1e12?num(v/1e12)+'万亿':v>=1e8?num(v/1e8)+'亿':v>=1e4?num(v/1e4)+'万':num(v,Number.isInteger(v)?0:2)
+}
+export function reading(b,k){
+  const v=metric(b,k)
+  if(v==null)return '—'
+  if(ratios.includes(k)&&v<0)return '亏损'
+  if(k==='change')return signed(v,Math.abs(v)<.005&&v!==0?3:2)+'%'
+  if(k==='move')return signed(v,digits(b))
+  if(k==='amount'||k==='volume')return short(v)
+  if(k==='market_cap'||k==='float_cap')return short(v*1e8)
+  if(k==='quote_at')return v.slice(5,16).replace('T',' ')
+  if(k==='turnover'||k==='amplitude')return num(v)+'%'
+  if(k==='ratio'||ratios.includes(k)||k==='pb')return num(v)
+  return num(v,digits(b))
+}
+// Only show a marker when high, low and last form a consistent intraday range.
+export function dayPosition(b){
+  if(!b||![b.low,b.high,b.last].every(v=>Number.isFinite(v)&&v>0))return null
+  if(b.low>=b.high||b.last<b.low||b.last>b.high)return null
+  return (b.last-b.low)/(b.high-b.low)*100
+}
+function fieldCell(b,k,grid){
+  const v=metric(b,k),text=reading(b,k)
+  const color=v==null?'is-blank':['price','change','move'].includes(k)?tone(metric(b,'change')):''
+  const money=['price','amount','market_cap','float_cap','move','prev','open','high','low','average','upper','lower'].includes(k)
+  const currency=money?(b?.currency==='HKD'?' 港元':' 元'):''
+  const value=k==='volume'?(v==null?'':num(v,0)+(/^sh5|^sz1/.test(b?.code)?' 份':' 股')):text+currency
+  const estimate=k==='pb'&&b?.valuation_at?' · '+b.valuation_source+' '+b.valuation_at.slice(0,19).replace('T',' '):''
+  const position=k==='price'&&grid.showRange?dayPosition(b):null
+  const range=position==null?'':' · 日内最低 '+reading(b,'low')+' 至最高 '+reading(b,'high')
+  const marker=position==null?'':`<i class="day-range" aria-hidden="true" style="--marker:${position.toFixed(2)}%"></i>`
+  const tooltip=v==null?'暂无可用数据':value+estimate+range
+  return `<td class="q-${k} ${color}" title="${esc(tooltip)}"><span>${esc(text)}</span>${marker}</td>`
+}
+function headerButton(grid,k,label){
+  const selected=grid.order===k
+  const dir=selected?(grid.asc?'↑':'↓'):''
+  const left=k==='name'||k==='code'
+  return button('watchSort',k,label+`<span class="q-dir">${dir||(!left?'↕':'')}</span>`,
+    selected?'sorted':'', (tips[k]||label)+' · 点击切换排序')
+}
+export function gridHead(grid,edit){
+  const sort=k=>grid.order===k?(grid.asc?'ascending':'descending'):'none'
+  return `<tr><th scope="col" aria-sort="${sort(grid.order==='code'?'code':'name')}"><div>${headerButton(grid,'name','名称')}<i></i>${headerButton(grid,'code','代码')}</div></th>
+    ${fields(grid).map(k=>`<th scope="col" aria-sort="${sort(k)}">${headerButton(grid,k,labels[k])}</th>`).join('')}
+    ${edit?'<th class="q-action">移除</th>':''}</tr>`
+}
+export function gridRows(codes,books,grid,{edit,own,issues,names,saved,selected,date}){
+  const keys=fields(grid)
+  return codes.map(code=>{
+    const b=books.get(code)
+    const market=symbol(code).slice(0,2).toUpperCase()
+    const missing=issues?.[symbol(code)]
+    const other=b&&date&&date!==b.quote_at.slice(0,10)
+    const suffix=missing?' · 缺报':other?' · '+b.quote_at.slice(5,10).replace('-','.'):''
+    const label=esc(b?.name||names(code))
+    const isSaved=!own&&saved(code)
+    const star=own?'':starButton('watchStar',code,b?.name||names(code),isSaved)
+    const name=`<span class="stockname"><b>${label}</b><small>${market} ${code}${suffix}</small></span>`
+    return `<tr data-a="selectTicker" data-v="${code}" class="${selected===code?'q-last':''}"><td><div>${star}
+       <button type="button" aria-label="查看${label} ${code} 的行情" data-a="selectTicker" data-v="${code}">${name}</button>
+       </div></td>${keys.map(k=>fieldCell(b,k,grid)).join('')}${edit?'<td class="q-action">'+button('remove',code,icon('minus',16),'q-remove','移除 '+code)+'</td>':''}</tr>`
+  }).join('')
+}
+export function gridBar(group,count,grid,search,edit,own,heading=''){
+  return `<div class="q-toolbar">
+    <div class="q-caption">${heading||`<h2>${esc(group)} <small>${count} 只</small></h2>
+      <div class="groupstats" id="groupStats"></div>`}</div>
+    <div class="q-tools">${search}
+      <div class="segment q-modes">${Object.entries(modes).filter(([k])=>k!=='custom'||grid.mode===k||grid.custom.join()!==presets.overview.slice(1).join()).map(([k,v])=>button('gridMode',k,v,k===grid.mode?'selected':'')).join('')}</div>
+      ${button('gridSettings','',icon('sliders',16)+'列设置','btn','选择行情列和显示顺序')}
+      ${heading?'':own?button('starred','watch',icon('sort',15)+'排序','link','调整我的自选顺序')+button('manage','',edit?'完成':'管理','link'):button('groupInfo','','成分','link')}
+      ${button('refresh','',icon('refresh',16),'iconbtn watch-reload','刷新行情')}</div>
+    </div>`
+}
+export function gridFooter(grid,hasHK,issues){
+  const reset=grid.order?button('watchSort','','恢复默认顺序','link'):''
+  return `<span>${issues?'<span class="warntext">'+issues+' 只缺报</span>　':''}${reset}${reset?'　':''}点行看图表与盘口${grid.showRange?'　·　价格下方圆点表示最新价在日内高低区间的位置':''}</span>
+    <span>${hasHK?'港股按港元显示，可能延迟，排序未换汇　·　':''}成交量按股或份显示　·　缺失值排在最后</span>`
+}
+export function compactHeading(grid){
+  const k=grid.metric
+  const options=Object.fromEntries(Object.entries(labels).filter(([key])=>key!=='price'))
+  return headerButton(grid,'name','名称')+headerButton(grid,'price','最新价')+
+    `<div class="q-field">${headerButton(grid,k,({pe:'PE',quote_at:'时间',pe_static:'静 PE',pe_dynamic:'动 PE',float_cap:'流通值'})[k]||labels[k])}<label>${icon('down',12)}<select id="compactMetric" aria-label="切换侧栏指标">${opts(options,k)}</select></label></div>`
+}
+export function configureGrid(grid,apply){
+  let draft=fields(grid).filter(k=>k!=='price')
+  drawer('行情列设置',`<div class="drawer-body quote-editor">
+    <section><h3>列表显示</h3><div class="q-options q-layout">
+      <label><input id="qCompact" type="checkbox" ${grid.compact?'checked':''}>紧凑行距</label>
+      <label><input id="qRange" type="checkbox" ${grid.showRange?'checked':''}>日内价格位置</label></div>
+      <p>最新价下方从左到右为日内最低至最高，圆点表示当前价格。无有效区间时自动隐藏。</p></section>
+    <section><h3>显示顺序</h3><p>名称和最新价固定在左侧。拖动或用左右箭头调整其余列。</p><div id="qSequence"></div></section>
+    ${Object.entries(sets).map(([g,keys])=>`<section><h3>${g}</h3><div class="q-options">${keys.map(k=>
+      `<label title="${esc(tips[k]||labels[k])}"><input type="checkbox" value="${k}" ${draft.includes(k)?'checked':''}>${labels[k]}</label>`).join('')}</div></section>`).join('')}
+    <p>PE (TTM) 为滚动市盈率，PB 为市净率。亏损股排在盈利股之后。估值来自腾讯。港股 PB 缺失或滚动 PE 非正时，采用东方财富同日同价的 PB，无法核实时显示“—”。</p>
+    </div><div class="drawer-foot"><button id="qReset" class="btn">恢复综合列</button>
+    <button class="btn primary" id="qApply">应用</button></div>`,'仅影响看盘列表')
+  const seq=$('#qSequence'),checks=$$('.quote-editor .q-options:not(.q-layout) input')
+  function render(target){
+    seq.innerHTML=draft.map(k=>`<button type="button" data-key="${k}" draggable="true" title="左右移动，按 Delete 移除">${labels[k]}<span aria-hidden="true">×</span></button>`).join('')||'<small>仅显示名称和最新价</small>'
+    checks.forEach(el=>el.checked=draft.includes(el.value))
+    if(target)seq.querySelector('[data-key="'+target+'"]')?.focus()
+  }
+  const move=(k,n)=>{
+    if(n<0||n>=draft.length||!draft.includes(k))return
+    draft.splice(draft.indexOf(k),1);draft.splice(n,0,k);render(k)
+  }
+  const drop=k=>{draft=draft.filter(v=>v!==k);render()}
+  $('.quote-editor').onchange=e=>{
+    if(!checks.includes(e.target))return
+    if(e.target.checked){draft.push(e.target.value);render()}
+    else drop(e.target.value)
+  }
+  seq.onclick=e=>{if(e.target.matches('span'))drop(e.target.parentElement.dataset.key)}
+  seq.onkeydown=e=>{
+    const k=e.target.dataset.key
+    if(e.key==='Delete')drop(k)
+    if(['ArrowLeft','ArrowRight'].includes(e.key)){
+      e.preventDefault();move(k,draft.indexOf(k)+(e.key==='ArrowLeft'?-1:1))
+    }
+  }
+  let held
+  seq.ondragstart=e=>{held=e.target.closest('button')?.dataset.key}
+  seq.ondragover=e=>e.preventDefault()
+  seq.ondrop=e=>{e.preventDefault();move(held,draft.indexOf(e.target.closest('button')?.dataset.key));held=null}
+  $('#qReset').onclick=()=>{draft=presets.overview.slice(1);render()}
+  $('#qApply').onclick=()=>{
+    const layout={compact:$('#qCompact').checked,showRange:$('#qRange').checked}
+    $('#drawer').close()
+    apply(draft,layout)
+  }
+  render()
+}

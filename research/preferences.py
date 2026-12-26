@@ -1,0 +1,194 @@
+"""Desktop watchlist and an optional portable backup of display choices and plans."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import re
+
+from .paths import LOCAL, PREFERENCES, WATCHLIST, checked_file, ensure_directory
+from .rules import FACTORS, MODELS, Settings
+from .storage import save_bytes
+from .themes import watchlists
+
+LIMIT = 256 * 1024
+WATCH_FORMAT = "guanlan.watchlist.1"
+FORMAT = "guanlan.preferences.1"
+PERIODS = {"line","day","week","month","m1","m5","m15","m30","m60"}
+PANES = {"volume","amount","macd","rsi","kdj","cci","obv","dmi","atr","activity","flow",
+         "aroon","roc","trix","mfi","cmf","force","emv",
+         "connors","mom63","multi","tsi","kst","williams","stochrsi","bias","streak"}
+
+
+def require(value):
+    if not value:
+        raise ValueError("设置格式不正确，已保留原有内容")
+
+
+def validate_codes(codes):
+    if not (isinstance(codes,list) and codes and all(isinstance(k,str) and
+            re.fullmatch(r"(?:[01356][0-9]{5}|[0-9]{5})",k) for k in codes)
+            and len(set(codes))==len(codes)):
+        raise ValueError("自选代码无效或重复，已保留原名单")
+    return codes
+
+
+def read_watch():
+    """A missing list is different from a damaged file. Never silently reset the latter."""
+    path=checked_file(WATCHLIST)
+    if not path.is_file():
+        return {"codes":[],"revision":""}
+    with path.open("rb") as f:
+        raw=f.read(LIMIT+1)
+    try:
+        require(len(raw)<=LIMIT)
+        obj=json.loads(raw.decode("utf-8-sig"))
+        require(isinstance(obj,dict) and set(obj)=={"format","codes"} and obj["format"]==WATCH_FORMAT)
+        codes=validate_codes(obj["codes"])
+    except (ValueError,TypeError,RecursionError):
+        raise ValueError("local/watchlist.json 无法识别，已保留原文件") from None
+    stat=path.stat()
+    return {"codes":codes,"revision":f"{stat.st_mtime_ns}-{stat.st_size}"}
+
+
+def save_watch(codes,previous):
+    validate_codes(codes)
+    old=read_watch()
+    if old["codes"]==codes:
+        return old
+    if old["revision"]!=previous:
+        raise ValueError("其他页面已更新自选，请刷新后重试")
+    data=(json.dumps({"format":WATCH_FORMAT,"codes":codes},separators=(",",":"))+"\n").encode()
+    if len(data)>LIMIT:
+        raise ValueError("自选文件过大，已保留原名单")
+    ensure_directory(LOCAL)
+    save_bytes(WATCHLIST,data)
+    return read_watch()
+
+
+def validate_chart(scope, chart):
+    require(isinstance(chart,dict) and set(chart)=={
+        "count","main","style","size","signals","model","lengths","hidden","panels"})
+    require(type(chart["count"]) is int and 0<=chart["count"]<=100000)
+    require(chart["main"] in ("ma","ema","none","boll","donchian","kama","supertrend","keltner","chandelier","sar","turtle") or
+            (scope=="replay" and chart["main"]=="strategy"))
+    require(chart["style"] in ("solid","hollow","close") and chart["size"] in ("compact","normal","large"))
+    require(type(chart["signals"]) is bool and (chart["model"]=="" or chart["model"] in MODELS))
+    lengths = chart["lengths"]
+    require(isinstance(lengths,list) and 1<=len(lengths)<=8 and
+            all(type(n) is int and 1<=n<=1000 for n in lengths) and lengths==sorted(set(lengths)))
+    panes = PANES if scope in ("day","replay") else PANES-{"activity","flow"}
+    if scope.split(".")[-1]=="line" or scope.startswith("close-index."):
+        panes = {"volume","amount","macd","rsi","obv"}
+    if scope.startswith("hk-index."):
+        panes -= {"volume","obv","mfi","cmf","force","emv"}
+    if scope.startswith("close-index."):
+        require(chart["style"]=="close" and chart["main"] in ("ma","ema","boll","none","kama"))
+    for items,allowed in ((chart["hidden"],lengths),(chart["panels"],panes)):
+        require(isinstance(items,list) and len(items)<=len(allowed)
+                and all(type(k) is (int if allowed is lengths else str) and k in allowed for k in items)
+                and len(items)==len(set(items)))
+
+
+GRID_FIELDS={"price","change","move","amount","volume","turnover","ratio","amplitude","pe","pb",
+             "market_cap","float_cap","pe_dynamic","pe_static","open","high","low","prev",
+             "average","upper","lower","quote_at"}
+
+
+def validate_grid(grid):
+    keys={"mode","custom","metric","order","asc"}
+    require(isinstance(grid,dict) and keys<=set(grid)<=keys|{"market","compact","showRange"})
+    require(all(type(grid[k]) is bool for k in ("compact","showRange") if k in grid))
+    require(grid.get("market","cn") in ("cn","all","hk"))
+    require(grid["mode"] in ("overview","activity","value","custom") and type(grid["asc"]) is bool)
+    require(isinstance(grid["order"],str) and grid["order"] in GRID_FIELDS|{"name","code",""})
+    require(isinstance(grid["metric"],str) and grid["metric"] in GRID_FIELDS-{"price"})
+    cols=grid["custom"]
+    require(isinstance(cols,list) and all(isinstance(k,str) and k in GRID_FIELDS-{"price"} for k in cols)
+            and len(set(cols))==len(cols))
+
+
+def validate(values):
+    keys={"watch","group","period","theme","price","plans","charts"}
+    require(isinstance(values,dict) and keys<=set(values)<=keys|{"grid","indices","stars"})
+
+    def check_order(ids, allowed):
+        require(isinstance(ids,list) and all(isinstance(k,str) and k in allowed for k in ids)
+                and len(ids)==len(set(ids)))
+
+    if "indices" in values or "stars" in values:
+        from .benchmarks import catalog
+        if "indices" in values:
+            check_order(values["indices"], catalog())
+        if "stars" in values:
+            stars=values["stars"]
+            require(isinstance(stars,dict) and set(stars)=={"indices","strategies"})
+            check_order(stars["indices"], catalog())
+            check_order(stars["strategies"], MODELS | FACTORS)
+    if "grid" in values:
+        validate_grid(values["grid"])
+    validate_codes(values["watch"])
+    require(values["group"] in ("我的自选","港股观察") or values["group"] in watchlists())
+    require(values["period"] in PERIODS and values["theme"] in ("light","dark"))
+    price=values["price"]
+    require(isinstance(price,dict) and set(price)=={"basis","marks"}
+            and price["basis"] in ("raw","qfq","hfq") and type(price["marks"]) is bool)
+    charts=values["charts"]
+    extra={"index."+s for s in PERIODS}|{"hk-index."+s for s in ("line","day","week","month")}
+    extra.update("close-index."+s for s in ("day","week","month"))
+    require(isinstance(charts,dict) and set(charts)<=PERIODS|{"replay","fund"}|extra)
+    for scope,chart in charts.items():
+        validate_chart(scope,chart)
+    plans=values["plans"]
+    require(isinstance(plans,list) and len(plans)<=24)
+    keys=set(Settings().dump())
+    names=set()
+    for p in plans:
+        require(isinstance(p,dict) and set(p)=={"name","settings"})
+        name=p["name"]
+        require(isinstance(name,str) and 1<=len(name)<=32 and name==name.strip() and name not in names
+                and not re.search(r"[\x00-\x1f\x7f]",name))
+        names.add(name)
+        require(isinstance(p["settings"],dict) and set(p["settings"])==keys)
+        require(Settings.parse(p["settings"]).dump()==p["settings"])
+    return values
+
+
+def revision():
+    if not checked_file(PREFERENCES).is_file():
+        return ""
+    stat=PREFERENCES.stat()
+    return f"{stat.st_mtime_ns}-{stat.st_size}"
+
+
+def read_backup():
+    if not revision():
+        raise ValueError("还没有设置备份")
+    with PREFERENCES.open("rb") as f:
+        raw = f.read(LIMIT+1)
+    require(len(raw)<=LIMIT)
+    data=json.loads(raw.decode("utf-8"))
+    require(isinstance(data,dict) and set(data)=={"format","saved","values"} and data["format"]==FORMAT)
+    require(isinstance(data["saved"],str) and dt.datetime.fromisoformat(data["saved"]).tzinfo is not None)
+    validate(data["values"])
+    return data
+
+
+def save_backup(values, previous):
+    validate(values)
+    if revision()!=previous:
+        raise ValueError("备份已变化，请刷新后重试")
+    if previous:
+        # Never replace an unrecognised user file, even when its name happens to match.
+        try:
+            old=read_backup()
+        except (ValueError,TypeError,KeyError):
+            raise ValueError("已有文件无法识别，请先将 local/settings.json 另存") from None
+        if old["values"]==values:
+            return {"changed":False,"saved":old["saved"]}
+    saved=dt.datetime.now().astimezone().isoformat(timespec="seconds")
+    blob=json.dumps({"format":FORMAT,"saved":saved,"values":values},ensure_ascii=False,
+                    allow_nan=False,separators=(",",":")).encode("utf-8")
+    require(len(blob)<=LIMIT)
+    ensure_directory(LOCAL)
+    save_bytes(PREFERENCES,blob)
+    return {"changed":True,"saved":saved}

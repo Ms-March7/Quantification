@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>观澜 · 策略研究台</title>
+<link rel="icon" href="/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/strategies.css">
+<link rel="stylesheet" href="/workspace.css">
+<link rel="stylesheet" href="/indexboard.css">
+<link rel="stylesheet" href="/stars.css">
+<link rel="stylesheet" href="/matcher.css">
+<link rel="stylesheet" href="/desktop.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">跳至内容</a>
+<header class="head"><div class="frame top">
+  <a href="#live" class="brand" aria-label="观澜首页"><img alt="" src="/mark.svg"><b>观澜</b><span>策略研究台</span></a>
+  <nav id="nav" aria-label="主要页面"></nav>
+  <div class="tools" id="tools"></div>
+</div></header>
+<main id="main" class="frame" tabindex="-1" aria-busy="true">
+  <section class="loading" role="status"><img alt="" src="/mark.svg"><h1>正在读取本地行情</h1><p>首次计算需要几秒钟，行情和回测都留在本机。</p></section>
+</main>
+<footer class="frame"><span>观澜 <em>·</em> 本地研究台</span><span>日线代理模型 <em>·</em> 历史模拟 <em>·</em> 不提供交易指令</span><button data-a="about" class="link">方法与数据</button></footer>
+<dialog id="drawer" aria-label="研究设置"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<noscript>研究台需要浏览器启用 JavaScript。</noscript>
+</body></html>

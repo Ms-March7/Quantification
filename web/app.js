@@ -1,0 +1,332 @@
+import {S,isFactor,$,$$,api,button,css,date,drawer,empty,esc,icon,loading,main,notify,num,resetTable} from './ui.js'
+import {setupStars,showStars,toggleStar} from './starred.js'
+import {personal} from './watchlist.js'
+import {showQuickFind} from './quickfind.js'
+import {initializeWatch,syncWatch,renderLive,liveAction,liveChange,addTicker,suggestions,matchNames,loadMatchNames} from './live.js'
+import {renderTest,renderTab,renderOrders,redrawEquity,shiftScan} from './dashboard.js'
+
+const pages={live:['pulse','行情看板'],pool:['filter','预选池'],strategies:['layers','策略库'],test:['chart','策略回测'],replay:['bars','个股复盘'],cases:['book','案例核验']}
+const theme=document.documentElement.classList
+if(!globalThis.GuanlanMobile)theme.add('desktop')
+try{if(localStorage.getItem('gl.theme')==='dark')theme.add('dark')}catch{}
+function headers(){
+  const primary={live:'行情',pool:'预选池',strategies:'策略库',test:'回测'}
+  if(!S.info.mobile&&!Object.hasOwn(primary,S.page))primary[S.page]=pages[S.page][1]
+  css($('#nav'),Object.entries(primary).map(([key,label])=>`<button data-a="page" data-v="${key}" class="${S.page===key?'active':''}" ${S.page===key?'aria-current="page"':''}>${icon(pages[key][0],19)}${label}</button>`).join(''))
+  const starred=S.info.mobile?'':button('starred','',icon('star',17)+'<span>已标星</span>','star-hub','已标星 · 查看与排序')
+  const find=S.info.mobile?'':button('quickFind','',icon('search',16)+'<span>搜证券、指数、策略</span><kbd>Ctrl K</kbd>','find-open','全局搜索 · Ctrl K 或 /')
+  css($('#tools'),find+starred+button('theme','',icon(theme.contains('dark')?'sun':'moon',19),'iconbtn','切换明暗主题')+
+    button('more','',icon('menu',20),'iconbtn more-btn','更多功能'))
+  document.title=pages[S.page][1]+' · 观澜'
+  document.body.dataset.page=S.page
+}
+export function more(){
+  const item=(action,key,pic,title,desc)=>button(action,key,icon(pic,20)+'<span><b>'+title+'</b><small>'+desc+'</small></span>'+icon('right',16),'menu-line')
+  drawer('更多',`<div class="drawer-body app-menu">
+    ${item('page','replay','bars','个股复盘','按日期查看历史信号和 K 线')}
+    ${item('page','cases','book','案例核验','逐条比较公开记录和模型输出')}
+    ${item('planList','','bookmark','我的策略','查看本地方案或导入参数')}
+    ${S.info.mobile?'':item('storage','','database','本地管理','数据校验、设置备份和缓存')}
+    ${item('about','','info','方法与数据','行情来源、指标与回测说明')}
+    ${S.info.mobile?`<div class="local-note">${icon('database',15)}<span>内置日线至 ${S.info.end}</span></div>`:
+     `<div class="local-note">${icon('database',15)}<span>项目文件 ${num(S.info.storage.bytes/1048576,2)} MiB</span>
+    ${button('stop','','停止服务','link')}</div>`}
+    </div>`,'观澜 · 本地研究版')
+}
+function showError(e){
+  main().innerHTML=`<section class="loading"><h2>暂时不能显示本页</h2><p>${esc(e.message)}</p>${button('reload','','重新加载','btn')}</section>`
+}
+function clear(){
+  S.stopViewer?.();S.stopPlot?.();S.stopLive?.();S.stopViewer=S.stopPlot=S.stopLive=null
+  S.epoch=(S.epoch||0)+1
+}
+export async function ensureEvidence(){
+  if(!S.evidence){
+    S.evidenceReq??=api('evidence').finally(()=>S.evidenceReq=null)
+    S.evidence=await S.evidenceReq
+  }
+}
+function comparison(){
+  if(S.compare||S.compareReq)return
+  const target=S.params
+  S.compareReq=api('compare',target).then(result=>{
+    if(S.params!==target)return
+    S.compare=result
+    if(S.page==='test'&&['event','compare'].includes(S.tab))renderTab()
+  }).catch(e=>{
+    if(S.params===target&&S.page==='test'&&$('#tabbody')&&['event','compare'].includes(S.tab))css($('#tabbody'),empty(e.message))
+  }).finally(()=>{if(S.params===target)S.compareReq=null})
+}
+async function paint(){
+  clear();headers()
+  const epoch=S.epoch
+  main().setAttribute('aria-busy','true')
+  try{
+    if(S.page==='live'){renderLive();return}
+    if(S.page==='strategies'){
+      const lab=await import('./strategies.js')
+      if(epoch===S.epoch)await lab.renderLab()
+      return
+    }
+    if(S.info.available?.[S.page]===false){
+      if(S.page==='pool'){
+        const module=await import('./pool.js')
+        if(epoch===S.epoch)module.renderPool()
+      }else main().innerHTML=S.setupNotice
+      return
+    }
+    if(S.page==='pool'){
+      main().innerHTML=loading('核对观察池收盘数据…')
+      const module=await import('./pool.js')
+      S.poolReq??=api('pool').catch(e=>{S.poolReq=null;throw e})
+      S.pool=await S.poolReq
+      if(epoch===S.epoch)module.renderPool()
+      return
+    }
+    if(S.page==='test'){
+      if(!S.data){
+        main().innerHTML=`<section class="panel loading"><i class="spinner"></i><h2>正在计算组合净值</h2><p>从本地载入 150 只股票，按交易日撮合。首次约需数秒。</p></section>`
+        const cfg=S.params
+        S.runReq??=api('run',cfg).finally(()=>S.runReq=null)
+        const result=await S.runReq
+        if(cfg!==S.params)return
+        S.data=result
+      }
+      if(epoch!==S.epoch)return
+      renderTest()
+      if(!S.info.mobile||['event','compare'].includes(S.tab))comparison()
+      return
+    }
+    main().innerHTML=loading('载入日线和证据…')
+    const [cases]=await Promise.all([import('./cases.js'),ensureEvidence()])
+    if(epoch!==S.epoch)return
+    if(S.page==='cases')cases.renderCases()
+    else await cases.renderReplay(epoch)
+  }catch(e){if(epoch===S.epoch)showError(e)}
+  finally{if(epoch===S.epoch)main().setAttribute('aria-busy','false')}
+}
+function navigate(){
+  $('#quickFind')?.close()
+  const [tab,code,day]=location.hash.slice(1).split('/')
+  const page=Object.hasOwn(pages,tab)?tab:'live'
+  if($('#drawer').open)$('#drawer').close()
+  if(page==='replay'&&S.info.symbols[code]&&code!=='hs300'){
+    S.code=code;S.date=/^\d{4}-\d{2}-\d{2}$/.test(day||'')?day:S.info.end
+    if(S.trade&&S.trade.code!==code)S.trade=null
+  }
+  if(S.page!==page){resetTable();window.scrollTo({top:0,behavior:'instant'})}
+  S.page=page
+  paint()
+  if(tab==='storage'&&!S.info.mobile){
+    history.replaceState(null,'','#live')
+    handle('storage','').catch(e=>notify(e.message))
+  }
+}
+function go(tab){
+  if(location.hash==='#'+tab)navigate()
+  else location.hash=tab
+}
+function openStock(k,d,trade=null){
+  S.trade=trade;S.code=k;S.date=d
+  go('replay/'+k+'/'+d)
+}
+async function rerun(config,forceTest=false){
+  const apply=$('#runTest')||$('[data-a="labRun"]')
+  if(apply){apply.disabled=true;apply.textContent='计算中…'}
+  try{
+    const data=await api('run',config)
+    S.data=data;S.params=data.settings;S.trade=null
+    if(!isFactor(S.params.model))S.lastStudy=S.params
+    S.scenario=isFactor(S.params.model)?'models':'filters'
+    if(isFactor(S.params.model)&&S.tab==='event')S.tab='trades'
+    S.lab={...S.params};S.labPins=[S.params.model,...(S.labPins||[]).filter(k=>k!==S.params.model)].slice(0,3)
+    S.compare=null;S.compareReq=null;S.scan=null;S.scanDate='';S.zoom=0;resetTable()
+    if($('#drawer').open)$('#drawer').close()
+    if(S.page==='test'){await paint();window.scrollTo({top:0,behavior:'instant'})}
+    else if(!forceTest&&['replay','cases'].includes(S.page))await paint()
+    else go('test')
+    notify('回测已更新')
+  }catch(e){
+    if(apply){apply.disabled=false;apply.textContent=apply.id==='runTest'?'运行回测':'进入回测'}
+    if($('#formError'))$('#formError').textContent=e.message
+    else notify(e.message)
+  }
+}
+export function quickFind(initial=''){
+  if(!S.info||S.info.mobile||$('.panel.expanded'))return
+  showQuickFind({
+    models:S.info.models,search:q=>matchNames(q,true),load:loadMatchNames,
+    choose:(action,key)=>{
+      if(action==='route')return go(key)
+      if(action==='replay')return handle('page','replay')
+      if(['openIndex','openResult'].includes(action)){
+        if(S.page==='live')return liveAction(action,key)
+        return go('live/'+(action==='openIndex'?'index/':'quote/')+key+'/day')
+      }
+      return handle(action,'')
+    }
+  },initial)
+}
+async function handle(a,v,b){
+  if(a==='quickFind')return quickFind()
+  if(a==='setup'){drawer('使用本地日线',S.setupNotice);return}
+  if(a==='copySetup'){
+    const command=b.closest('.setup-command').querySelector('code')
+    try{await navigator.clipboard.writeText(command.textContent);b.textContent='已复制'}
+    catch{
+      const range=document.createRange()
+      range.selectNodeContents(command)
+      const selection=window.getSelection()
+      selection.removeAllRanges();selection.addRange(range)
+      b.textContent='请按 Ctrl C'
+    }
+    return
+  }
+  if(a==='starred')return showStars(v)
+  if(['indexStar','strategyStar','watchStar'].includes(a)||a==='saveResult'&&personal.codes.includes(v))
+    return toggleStar(a,v)
+  if(a==='more'){more();return}
+  if(a==='storage')return (await import('./storage.js')).storageAction(v,b)
+  if(a==='page'){
+    if($('#drawer').open)$('#drawer').close()
+    if(v==='replay'){S.trade=null;go('replay/'+S.code+'/'+S.date)}
+    else go(v)
+    return
+  }
+  if(a==='switchLab'){
+    S.lab={...S.params};S.labPins=[S.params.model,...(S.labPins||['band']).filter(k=>k!==S.params.model)].slice(0,3)
+    go('strategies');return
+  }
+  if(a.startsWith('match')&&!S.info.mobile)return (await import('./matcher.js')).matchAction(a,v)
+  if(a.startsWith('plan'))return (await import('./presets.js')).planAction(a,v,rerun,go)
+  if(a.startsWith('lab'))return (await import('./strategies.js')).labAction(a,v,rerun)
+  if(a==='reload'){location.reload();return}
+  if(a==='theme'){
+    theme.toggle('dark')
+    try{localStorage.setItem('gl.theme',theme.contains('dark')?'dark':'light')}catch{}
+    headers();return
+  }
+  if(a==='close'){$('#drawer').close();return}
+  if(['about','export','settings','csv','defaults','dates','stop','stopYes','quick'].includes(a)){
+    return (await import('./settings.js')).settingsAction(a,v,rerun)
+  }
+  if(a==='stock'){const [code,day]=v.split(':');openStock(code,day);return}
+  if(a==='trade'){
+    const [type,i]=v.split(':'),trade=S.data[type][+i]
+    openStock(trade.code,trade.signal,trade);return
+  }
+  if(a==='next'||a==='prev'){
+    S.tablePage+=a==='next'?1:-1
+    if(S.page==='test')renderTab()
+    else (await import('./cases.js')).caseList()
+    return
+  }
+  if(S.page==='pool')return (await import('./pool.js')).poolAction(a,v,go)
+  if(S.page==='live')return liveAction(a,v)
+  if(S.page==='test'){
+    switch(a){
+      case 'legend':
+        if(v==='nav'&&S.shown.nav&&!S.shown.bench&&!S.shown.equal){notify('至少保留一条曲线');break}
+        S.shown[v]=!S.shown[v]
+        if(!Object.values(S.shown).some(Boolean))S.shown.nav=true
+        redrawEquity();break
+      case 'zoom':S.zoom=+v;redrawEquity();break
+      case 'tab':
+        if(v==='compare'&&isFactor(S.params.model)&&b.closest('.funnel'))S.scenario='stress'
+        S.tab=v;resetTable();S.sort=v==='open'?'entry':'exit';renderTab()
+        if(['event','compare'].includes(v))comparison()
+        if(!b.closest('#details'))$('#details').scrollIntoView({block:'start'})
+        break
+      case 'sort':
+        S.ascending=S.sort===v?!S.ascending:false;S.sort=v;S.tablePage=0;renderOrders();break
+      case 'scenario':S.scenario=v;renderTab();break
+      case 'applyVariant':await rerun(S.compare.variants[+v].settings);break
+      case 'scanPrev':case 'scanNext':shiftScan(a==='scanNext'?1:-1);break
+    }
+  }else return (await import('./cases.js')).caseAction(a,v,openStock)
+}
+document.addEventListener('keydown',e=>{
+  if(!S.info||S.info.mobile||e.defaultPrevented||e.repeat||e.altKey||e.isComposing||e.keyCode===229||
+    $('dialog[open],.panel.expanded')||e.target.closest('input,textarea,select,[contenteditable=true]'))return
+  const mod=e.ctrlKey||e.metaKey
+  if(!e.shiftKey&&(mod&&e.key.toLowerCase()==='k'||!mod&&e.key==='/')){
+    e.preventDefault()
+    quickFind()
+  }
+})
+document.addEventListener('click',e=>{
+  if(e.target.closest('a[href]'))return
+  const el=e.target.closest('[data-a]')
+  if($('#suggest')&&!e.target.closest('#addStock'))$('#suggest').hidden=true
+  if(el&&!el.disabled)handle(el.dataset.a,el.dataset.v||'',el).catch(err=>notify(err.message))
+})
+document.addEventListener('compositionend',e=>{
+  if(S.page!=='live')return
+  if(e.target.id==='watchInput')suggestions()
+  if(e.target.id==='idxFind')liveChange('idxFind',e.target.value)
+})
+document.addEventListener('input',async e=>{
+  const t=e.target
+  if(t.id==='watchInput'&&!e.isComposing)suggestions()
+  if(['hkQuery','idxFind'].includes(t.id)&&!e.isComposing&&S.page==='live')liveChange(t.id,t.value)
+  if(t.id==='poolSearch'&&S.page==='pool')(await import('./pool.js')).poolSearch(t.value)
+  if(t.id==='query'){
+    S.query=t.value;S.tablePage=0
+    if(S.page==='test')renderOrders()
+    else (await import('./cases.js')).caseList()
+  }
+})
+document.addEventListener('change',async e=>{
+  const {id,value:v}=e.target
+  if(id==='planImport')return (await import('./presets.js')).importPlan(e.target.files?.[0])
+  if(id==='showHK'&&S.page==='live')return liveChange(id,e.target.checked)
+  if(id==='hkPage'&&S.page==='live')return liveChange(id,v)
+  if(id==='poolSort'&&S.page==='pool')(await import('./pool.js')).poolAction('poolSort',v)
+  else if(['quickDelay','detailDelay','delay','basis','minute','compactMetric','idxSection','etfOrder'].includes(id)&&S.page==='live')liveChange(id,v)
+  else if(id==='result'){S.filter=v;S.tablePage=0;renderOrders()}
+  else if(id==='scanDate'&&v){S.scanDate=v;renderTab()}
+  else if(['cases','replay'].includes(S.page)&&!e.target.closest('dialog'))(await import('./cases.js')).caseChange(id,v,openStock)
+})
+document.addEventListener('submit',async e=>{
+  e.preventDefault()
+  if(e.target.id==='addStock')await addTicker()
+  if(e.target.id==='planForm')return (await import('./presets.js')).storePlan()
+  if(e.target.id==='configuration'){
+    const p=(await import('./settings.js')).readForm()
+    if(e.target.dataset.mode==='lab'){
+      try{
+        const cfg=await api('validate',p)
+        if(!$('#configuration'))return
+        $('#drawer').close()
+        await (await import('./strategies.js')).loadLab(cfg)
+      }catch(e){if($('#formError'))$('#formError').textContent=e.message;else notify(e.message)}
+    }else await rerun(p)
+  }
+  if(e.target.id==='reviewStock')(await import('./cases.js')).findStock(openStock)
+})
+$('#drawer').addEventListener('click',e=>{
+  const r=e.currentTarget.getBoundingClientRect()
+  if(e.target===e.currentTarget&&(e.clientX<r.left||e.clientX>r.right))e.currentTarget.close()
+})
+async function boot(){
+  try{
+    const [info]=await Promise.all([api('info'),initializeWatch()])
+    S.info=info
+    if(!info.mobile)setupStars(info)
+    S.params=S.info.settings;S.lastStudy=S.params
+    S.info.available??={live:true,strategies:true,pool:true,replay:true,test:true,cases:true}
+    S.setupNotice=info.historyIssue?`<section class="panel fresh-setup">
+      <h2>本地日线库读取失败</h2><p>请先校验数据，检查文件和备份。原始文件已保留。</p>
+      ${button('storage','',icon('database',16)+'本地管理','btn primary')}</section>`:
+      `<section class="panel fresh-setup"><div class="setup-heading">${icon('database',22)}
+       <h2>准备历史日线</h2><small>全库还缺 ${info.missing} 条序列</small></div>
+      <p>看行情、浏览预选股和阅读策略都可以直接使用。计算历史指标或运行组合回测时，需要先在项目目录的终端运行下面的命令。</p>
+      <div class="setup-command"><code>python -B -m research.market</code>${button('copySetup','','复制命令','link')}</div>
+      <p>请在有权使用数据源时联网运行。已完成的证券会跳过，行情库上限 32 MiB。完成后重启服务，再打开本页。</p>
+      <div class="setup-actions">${button('page','live','查看行情','btn primary')+button('reload','',icon('refresh',15)+'重新检查','btn')}</div></section>`
+    window.addEventListener('hashchange',navigate)
+    window.addEventListener('storage',e=>{if(e.key==='gl.watch.disk')syncWatch()})
+    navigate()
+  }catch(e){showError(e)}
+}
+boot()

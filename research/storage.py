@@ -1,0 +1,153 @@
+"""Project disk accounting and local-only verification. No network or background cleanup."""
+from __future__ import annotations
+
+import argparse
+from contextlib import closing
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import tempfile
+import zlib
+
+from .codec import decode, digest
+from .paths import ACTIONS, BASE, DATA, DB, LOCAL, PREFERENCES, WATCHLIST, REPORTS, checked_file, linked
+
+MIB = 1024**2
+DATA_CAP = 32*MIB
+MIN_FREE = 2*1024*MIB
+# Do not traverse version-control metadata, editor state or dependency trees.
+EXCLUDED = {".git", ".idea", ".vscode", ".venv", "venv", "node_modules", "oh_modules", ".hvigor"}
+
+
+def usage():
+    breakdown = dict(market=0, actions=0, reports=0, settings=0, watchlist=0, localOther=0, evidence=0, other=0)
+    report_count = 0
+    for path, folders, files in os.walk(BASE, followlinks=False):
+        folder = Path(path)
+        folders[:] = [s for s in folders if s not in EXCLUDED and not linked(folder/s)]
+        for name in files:
+            f = folder/name
+            try:
+                if linked(f) or not f.is_file():
+                    continue
+                size = f.stat().st_size
+            except OSError:
+                continue
+            if f == DB or (folder == LOCAL and name in {DB.name+x for x in ("-wal","-journal","-shm")}):
+                section = "market"
+            elif f == ACTIONS:
+                section = "actions"
+            elif f == WATCHLIST:
+                section = "watchlist"
+            elif f == PREFERENCES:
+                section = "settings"
+            elif f.is_relative_to(REPORTS):
+                section = "reports"
+                report_count += 1
+            elif f.is_relative_to(LOCAL):
+                section = "localOther"
+            else:
+                section = "evidence" if f.is_relative_to(DATA) else "other"
+            breakdown[section] += size
+    total = sum(breakdown.values())
+    return dict(bytes=total, localBytes=total-breakdown["evidence"]-breakdown["other"],
+                breakdown=breakdown, reports=report_count, free=shutil.disk_usage(BASE).free,
+                cap=DATA_CAP, reserve=MIN_FREE, canOpen=hasattr(os,"startfile"))
+
+
+def check_space(additional=0):
+    if shutil.disk_usage(BASE).free < MIN_FREE+additional+4*MIB:
+        raise RuntimeError("剩余空间接近 2 GiB，已暂停写入。现有数据仍可读取。")
+
+
+def guard(db,additional=0):
+    check_space(additional)
+    page = db.execute("PRAGMA page_size").fetchone()[0]
+    db.execute(f"PRAGMA max_page_count={DATA_CAP//page}")
+    if DB.exists() and DB.stat().st_size > DATA_CAP:
+        raise RuntimeError("行情库已达到 32 MiB 预算。请先检查历史范围。")
+
+
+def save_bytes(path, data):
+    """Write one fixed project file atomically. Leave existing bytes alone on failure."""
+    checked_file(path)
+    if path.is_file() and path.stat().st_size == len(data) and path.read_bytes() == data:
+        return False
+    check_space(len(data))
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".guanlan-", suffix=".tmp", delete=False) as f:
+        try:
+            f.write(data)
+            f.close()
+            os.replace(f.name,path)
+        finally:
+            f.close()
+            Path(f.name).unlink(missing_ok=True)
+    return True
+
+
+def check_records(db):
+    if db.execute("PRAGMA integrity_check").fetchone() != ("ok",):
+        raise ValueError("SQLite 完整性校验失败")
+    checks = {}
+    for code,n,expected,blob,first,last in db.execute("SELECT code,rows,sha256,raw_gz,first,last FROM daily"):
+        rows = decode(blob)
+        if (not rows or len(rows) != n or digest(rows) != expected
+                or (rows[0][0],rows[-1][0]) != (first,last)):
+            raise ValueError(f"{code} 日线条数、日期或内容与入库记录不符")
+        checks[code] = n,expected
+    return checks
+
+
+def verify():
+    """Verify stored content against its own ingest records, independently of current market prices."""
+    from .market import ASOF, connect, membership
+    from .distributions import date_of, read_index
+    expected = set(membership())
+    result = dict(series=0,bars=0,missing=len(expected),distributions=0,actions="missing",
+                  daily="missing",asof=ASOF,first="",last="")
+    if DB.is_file():
+        try:
+            with closing(connect()) as db:
+                db.execute("BEGIN")
+                counts = check_records(db)
+                covered = {k for k,day in db.execute("SELECT code,asof FROM daily") if day and day>=ASOF}
+                first,last = db.execute("SELECT min(first),max(last) FROM daily").fetchone()
+                result.update(series=len(counts),bars=sum(n for n,_ in counts.values()),
+                              missing=len(expected-covered),first=first or "",last=last or "",
+                              daily="ok" if expected<=covered else "partial")
+        except (sqlite3.Error,OSError,ValueError,EOFError,TypeError,IndexError,zlib.error,OverflowError):
+            result["daily"]="invalid"
+    if ACTIONS.is_file():
+        try:
+            index = read_index()
+            stocks = index["stocks"]
+            for code,items in stocks.items():
+                if not isinstance(items,list) or not isinstance(code,str) or not code.isdigit():
+                    raise ValueError("分红索引结构不合法")
+                dates = [item["date"] for item in items]
+                if (any(not date_of(d) or d>index["asof"] for d in dates)
+                        or dates != sorted(set(dates))):
+                    raise ValueError("分派日期无效、重复或乱序")
+            complete = expected-{"hs300"} <= set(stocks) and index["asof"]>=ASOF
+            result.update(distributions=sum(map(len,stocks.values())),actions="ok" if complete else "partial")
+        except (OSError,TypeError,KeyError,ValueError,EOFError,zlib.error):
+            result["actions"]="invalid"
+    return result
+
+
+if __name__=="__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--check",action="store_true",help="离线校验行情记录和分红索引")
+    args = cli.parse_args()
+    data = usage()
+    print(f"项目 {data['bytes']/MIB:.2f} MiB · local {data['localBytes']/MIB:.2f} MiB · 可用 {data['free']/MIB/1024:.1f} GiB")
+    for k,size in data["breakdown"].items():
+        print(f"{k:<12} {size/MIB:.3f} MiB")
+    print("行情库上限 32 MiB，保留 2 GiB 可用空间。五档和界面回测不落盘。")
+    if args.check:
+        answer = verify()
+        print(f"日线 {answer['daily']} · {answer['series']} 条序列 · {answer['bars']:,} 根 K 线 · 缺 {answer['missing']} 条序列")
+        print(f"分红 {answer['actions']} · {answer['distributions']:,} 条记录")
+        if answer["daily"]!="ok" or answer["actions"]=="invalid":
+            raise SystemExit(1)

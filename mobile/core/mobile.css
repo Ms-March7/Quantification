@@ -1,0 +1,20 @@
+/* Native tabs own the bottom safe area. Keep the HTML tabs in the standalone renderer. */
+.device-tabs #nav{display:none}
+.device-tabs body{padding-bottom:6px}
+.device-tabs #toast{bottom:18px}
+.device-tabs .head .top{justify-content:space-between;flex-wrap:nowrap;padding-block:0}
+.device-tabs .tools{margin-left:auto}
+:root{--font:"HarmonyOS Sans SC","Noto Sans CJK SC","Roboto",sans-serif;--num:"Roboto","HarmonyOS Sans",sans-serif}
+html{-webkit-text-size-adjust:100%;overscroll-behavior-y:contain}
+button,.btn,a,summary,select{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+button:active,.btn:active{opacity:.76}
+input[type=search]{font-size:16px}
+@media(max-width:720px){
+  .device-tabs .drawer-foot{padding-bottom:18px}
+  .device-tabs .top{height:50px}
+  .device-tabs .iconbtn{min-width:36px;min-height:36px}
+  .device-tabs .watch-tools .iconbtn,.device-tabs .chart-head .iconbtn{min-width:30px;min-height:30px}
+  .device-tabs #liveError .alert{font-size:12px;align-items:center;gap:6px}
+  .device-tabs #liveError .alert .link{margin-left:auto}
+  .device-tabs footer{margin-bottom:8px}
+}
