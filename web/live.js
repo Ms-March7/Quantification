@@ -1,4 +1,4 @@
-import {S,breadth,study,isFactor,$,$$,api,groupFromId,groupIds,button,css,date,drawer,ext,empty,esc,icon,loading,main,name,notify,num,opts,pageTitle,row,segment,signed,tag,tone,cash} from './ui.js'
+import {S,breadth,study,isFactor,$,$$,api,groupFromId,groupIds,button,css,date,drawer,ext,empty,esc,icon,loading,main,name,notify,num,opts,remember,pageTitle,row,segment,signed,tag,tone,cash} from './ui.js'
 import {watchPlot} from './charts.js'
 import {bases,priceMenu,eventDialog,setPriceView} from './rights.js'
 import {tapeChart,lots,digits,buildTape} from './livechart.js'
@@ -8,7 +8,7 @@ import {overlays,inks} from './technicals.js'
 import {bindViewer,bindSize,chartTools,expandChart,paneButtons,loadProfile,saveProfile,profile,scrubBar,zoomBar,updateZoom} from './chartprefs.js'
 
 import {personal,valid,hk,hkGroup,symbol,quoteBatches,liveGroups,marketCodes,visibleMode,matchingSymbols} from './watchlist.js'
-import {labels,readGrid,saveGrid,fields,nextSort,ordered,reading,gridBar,gridFooter,gridHead,gridRows,compactHeading,configureGrid} from './watchgrid.js'
+import {labels,readGrid,saveGrid,readPoll,pollKey,speeds,fields,nextSort,ordered,reading,gridBar,gridFooter,gridHead,gridRows,compactHeading,configureGrid} from './watchgrid.js'
 
 import {HKMarket,marketHeading,marketFooter,marketEmpty,marketSearch,pageSize,scopes as hkScopes} from './hkmarket.js'
 
@@ -29,6 +29,7 @@ const L={watch,personal:[...watch],group:'我的自选',selected:watch[0],books:
     error:'',stopped:true,loading:null}
 export async function initializeWatch(){
   L.grid=readGrid()
+  if(!globalThis.GuanlanMobile)Object.assign(L,readPoll())
   L.personal=[...await personal.open()]
   L.watch=[...L.personal];L.selected=L.watch[0]
 }
@@ -60,7 +61,7 @@ async function changePersonal(action,k){
   L.personal=[...next]
   if(own())rebuildWatch()
 }
-const periods={line:'分时',day:'日 K',week:'周 K',month:'月 K',m1:'1 分',m5:'5 分',m15:'15 分',m30:'30 分',m60:'60 分'}
+export const periods={line:'分时',day:'日 K',week:'周 K',month:'月 K',m1:'1 分',m5:'5 分',m15:'15 分',m30:'30 分',m60:'60 分'}
 const isDay=()=>['day','week','month'].includes(L.period)
 const primary=()=>!!L.index&&L.index.symbol===L.selected
 const chartBasis=()=>isDay()&&!primary()?S.adjust:'raw'
@@ -97,13 +98,13 @@ function redrawNav(){
   const bar=$('.groupline')
   if(bar){bar.outerHTML=groupNav();revealGroup()}
 }
-function changeMarket(mode){
+function changeMarket(mode,jump=true){
   if(globalThis.GuanlanMobile)return
   const wasDetail=L.detail,active=L.selected,old=L.group
   savePosition()
   let g=old
   if(mode==='cn'&&g===hkGroup)g=L.previousGroup||'我的自选'
-  if(mode!=='cn'&&!L.hkCount&&S.info.hkStocks?.length){L.previousGroup=old;g=hkGroup}
+  if(jump&&mode!=='cn'&&!L.hkCount&&S.info.hkStocks?.length){L.previousGroup=old;g=hkGroup}
   setMarket(mode)
   const keep=wasDetail&&old===g&&marketCodes([active],mode).length
   setGroup(g,keep?active:'',true)
@@ -344,7 +345,6 @@ function changeIndices(ids){
   }
   I.refreshTimer=setTimeout(update,180)
 }
-const speeds={3:'3 秒',5:'5 秒',10:'10 秒',30:'30 秒'}
 function quickSpeed(id){
   const choices=Object.fromEntries(Object.entries(speeds).map(([v,t])=>[v,'每 '+t+'刷新']))
   return `<label class="quick-speed">${icon('down',13)}<select id="${id}" aria-label="盘中刷新频率">${opts({...choices,pause:'暂停刷新'},L.auto?L.delay:'pause')}</select></label>`
@@ -1125,6 +1125,7 @@ async function removeTicker(v){
 }
 function updateGrid(){
   saveGrid(L.grid)
+  if(L.stopped||L.index)return
   if(wide())L.positions.delete(posKey())
   if(inMarket()&&wide()){
     HK.cancel()
@@ -1133,6 +1134,38 @@ function updateGrid(){
     }
   }
   liveAction('watchRefresh','')
+}
+// The same controls are available even when no quote list is mounted.
+export function watchPreferences(){
+  const indices=S.info.benchmarks||[]
+  const active=!L.stopped&&!L.index
+  let period='line'
+  try{period=localStorage.getItem('gl.period')}catch{}
+  if(active)period=L.period
+  return {grid:L.grid,delay:L.delay,auto:L.auto,period:Object.hasOwn(periods,period)?period:'line',
+    indices:selectedIndices(indices,L.stopped?readChoices():I.choices,!L.stopped&&hkStrip()).length}
+}
+export function setWatchPreference(key,v){
+  if(key==='delay')return liveChange('delay',v)
+  if(key==='period'&&Object.hasOwn(periods,v)){
+    if(!L.stopped&&!L.index&&!listing()&&L.period!==v)return liveAction('period',v)
+    if(!L.index)L.period=v
+    remember('gl.period',v)
+  }
+  if(key==='market'&&['cn','all'].includes(v)){
+    if(L.stopped||L.index||L.lookup){
+      setMarket(v)
+      // Otherwise restoring the Hong Kong group would immediately re-enable its filter.
+      if(v==='cn')try{
+        if(localStorage.getItem('gl.group')===hkGroup)remember('gl.group','我的自选')
+      }catch{}
+    }else changeMarket(v,false)
+  }
+  if(key==='mode')return liveAction('gridMode',v)
+  if(['compact','showRange'].includes(key)&&typeof v==='boolean'){
+    L.grid[key]=v
+    updateGrid()
+  }
 }
 export function liveChange(key,v){
   if(L.index&&['idxFind','idxSection','etfOrder'].includes(key)){
@@ -1161,6 +1194,8 @@ export function liveChange(key,v){
     const before=L.auto
     L.auto=v!=='pause'
     if(L.auto)L.delay=+v
+    if(!globalThis.GuanlanMobile)remember(pollKey,JSON.stringify({delay:L.delay,auto:L.auto}))
+    if(L.stopped)return
     $('.marketline').outerHTML=controls()
     display()
     if(L.auto&&!before)refresh()
@@ -1182,7 +1217,10 @@ export function liveAction(action,v){
     case 'etfTab':
       if((v==='stars')!==(I.order==='stars'))I.change(L,'etfOrder',v==='stars'?'stars':I.lastOrder||'amount')
       break
-    case 'chooseIndices':chooseIndices(I.items,I.choices,hkStrip(),changeIndices,!!(L.index&&I.onlyStars()&&indexStars.ids.length));break
+    case 'chooseIndices':
+      if(L.stopped)chooseIndices(S.info.benchmarks||[],readChoices(),false,ids=>{I.choices=ids})
+      else chooseIndices(I.items,I.choices,hkStrip(),changeIndices,!!(L.index&&I.onlyStars()&&indexStars.ids.length))
+      break
     case 'openResult':openResult(v);break
     case 'saveResult':return saveResult(v)
     case 'addSearch':return commitLookup(true)
@@ -1301,7 +1339,7 @@ export function liveAction(action,v){
     case 'period':
       if(!Object.hasOwn(periods,v)||v===L.period||primary()&&supportedPeriod(L.index,v)!==v)break
       L.period=v;L.skip=0;address();configure();loadTape(true)
-      if(!L.index)try{localStorage.setItem('gl.period',v)}catch{}
+      if(!L.index)remember('gl.period',v)
       if(v==='day')preview(liveBook())
       break
     case 'ma':{
@@ -1337,7 +1375,7 @@ export function renderLive(){
   HK.setFocus(S.info.hkStocks||[])
   L.hkCore=Object.fromEntries((S.info.hkStocks||[]).map(r=>[r.code,r.name]))
   I.catalog(S.info)
-  if(I.choices===undefined)I.choices=readChoices()
+  I.choices=readChoices()
   const next=route==='index'?I.get(p):null
   const lookup=route==='quote'&&I.items.length>0&&valid(p)
   const reset=!!L.index||!!next||!!L.lookup||lookup
@@ -1426,7 +1464,7 @@ export function renderLive(){
   const temporary=lookup&&id==='day'&&/^[036]\d{5}$/.test(p)&&child?.startsWith('study-')&&!S.info.mobile?child.slice(6):''
   if(!listing())configure(Object.hasOwn(S.info.trends,temporary)?{model:temporary,period:'day',skip:0}:null)
   S.stopViewer=bindViewer($('.middle'),{
-    state:()=>({scope:L.period,cfg:L.cfg,view:liveView(),fund:fund(),hk:selectedHK()}),move,apply,
+    state:()=>({scope:L.period,cfg:listing()?null:L.cfg,view:liveView(),fund:fund(),hk:selectedHK()}),move,apply,
     reset:()=>{if(liveView())move(windowOf(L.raw.length,profile(L.period).count))}
   })
   display()

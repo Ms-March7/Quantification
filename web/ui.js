@@ -93,6 +93,8 @@ export const icons={
   sun:'M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0',
   info:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v5m0-9v.3',
   help:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 4 2.9c-1 .6-1 1.1-1 2.1m0 3v.2',
+  gear:'M10 2h4l.55 2.32 1.72.72 2.02-1.26 2.83 2.83-1.24 2.03.7 1.7L23 11v2l-2.42.66-.7 1.7 1.24 2.03-2.83 2.83-2.02-1.26-1.72.72L14 22h-4l-.55-2.32-1.72-.72-2.02 1.26-2.83-2.83 1.24-2.03-.7-1.7L1 13v-2l2.42-.66.7-1.7-1.24-2.03 2.83-2.83 2.02 1.26 1.72-.72Z M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0',
+  monitor:'M3 4h18v13H3zM12 17v4m-5 0h10',
   sliders:'M4 7h7m5 0h4M4 17h4m5 0h7M16 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M13 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0',
   export:'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
   calendar:'M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm2-2v4m10-4v4M3 10h18',
@@ -125,6 +127,18 @@ export function notify(t){
   clearTimeout(S.notice)
   S.notice=setTimeout(()=>e.classList.remove('show'),3700)
 }
+export function remember(key,value){
+  try{localStorage.setItem(key,value);return true}
+  catch{
+    if(typeof document!=='undefined'){
+      const message='仅本次生效，浏览器未能保存设置'
+      const status=$('#drawer[open] #preferenceStatus')
+      if(status){status.textContent=message;status.classList.add('warntext')}
+      else if($('#toast'))notify(message)
+    }
+    return false
+  }
+}
 export function saveCSV(title,rows){
   const file=rows.map(r=>r.map(v=>{
     const x=typeof v==='string'&&/^[=+@-]/.test(v)?"'"+v:String(v??'')
@@ -150,8 +164,13 @@ export const search=(label='搜索代码或名称')=>`<label class="search">${ic
 export const filtered=k=>!S.query.trim()||((k+name(k)).toLowerCase().includes(S.query.trim().toLowerCase()))
 export function drawer(title,html,note=''){
   const el=$('#drawer')
+  const origin=el.open&&(el.querySelector('#workspaceSettings')?.dataset.section||el.querySelector('.prefs-back')?.dataset.v)
   el.setAttribute('aria-labelledby','drawerTitle')
   el.innerHTML=`<div class="drawer-top"><div><h2 id="drawerTitle">${title}</h2>${note?' <p>'+note+'</p>':''}</div>${button('close','',icon('close',21),'iconbtn','关闭')}</div>${html}`
+  if(origin&&!el.querySelector('#workspaceSettings')){
+    const back=button('preferences',origin,icon('left',14)+'设置','link prefs-back','返回设置')
+    el.querySelector('.drawer-top').insertAdjacentHTML('afterbegin',back)
+  }
   if(!el.open)el.showModal()
   el.scrollTop=0
 }

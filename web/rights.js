@@ -1,4 +1,4 @@
-import {S,button,date,drawer,empty,esc,ext,icon,num,opts,tag} from './ui.js'
+import {S,button,date,drawer,empty,esc,ext,icon,num,opts,remember,tag} from './ui.js'
 
 export const bases={raw:'不复权',qfq:'前复权',hfq:'后复权'}
 try{
@@ -9,7 +9,7 @@ try{
 export function setPriceView(basis=S.adjust,marks=S.marks){
   if(!Object.hasOwn(bases,basis)||typeof marks!=='boolean')return
   S.adjust=basis;S.marks=marks
-  try{localStorage.setItem('gl.price',JSON.stringify({basis,marks}))}catch{}
+  return remember('gl.price',JSON.stringify({basis,marks}))
 }
 export function priceMenu(id,basis,visible){
   const labels={...bases,distributions:'分红送转记录',marks:visible?'隐藏除权标记':'显示除权标记'}

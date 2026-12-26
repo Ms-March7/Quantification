@@ -109,7 +109,12 @@ def validate_grid(grid):
 
 def validate(values):
     keys={"watch","group","period","theme","price","plans","charts"}
-    require(isinstance(values,dict) and keys<=set(values)<=keys|{"grid","indices","stars"})
+    require(isinstance(values,dict) and keys<=set(values)<=keys|{"grid","indices","stars","poll"})
+    if "poll" in values:
+        poll=values["poll"]
+        require(isinstance(poll,dict) and set(poll)=={"auto","delay"}
+                and type(poll["auto"]) is bool and type(poll["delay"]) is int
+                and poll["delay"] in (3,5,10,30))
 
     def check_order(ids, allowed):
         require(isinstance(ids,list) and all(isinstance(k,str) and k in allowed for k in ids)
@@ -128,7 +133,7 @@ def validate(values):
         validate_grid(values["grid"])
     validate_codes(values["watch"])
     require(values["group"] in ("我的自选","港股观察") or values["group"] in watchlists())
-    require(values["period"] in PERIODS and values["theme"] in ("light","dark"))
+    require(values["period"] in PERIODS and values["theme"] in ("light","dark","system"))
     price=values["price"]
     require(isinstance(price,dict) and set(price)=={"basis","marks"}
             and price["basis"] in ("raw","qfq","hfq") and type(price["marks"]) is bool)

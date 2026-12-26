@@ -1,7 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {preferences,restore} from '../web/storage.js'
-import {profile} from '../web/chartprefs.js'
+import {chartLayouts,profile,profileKey,saveProfile} from '../web/chartprefs.js'
+import {chartTarget} from '../web/preferences.js'
+import {gridModes,gridOptions,readPoll,pollKey} from '../web/watchgrid.js'
+import {initializeWatch,setWatchPreference,watchPreferences} from '../web/live.js'
+import {personal} from '../web/watchlist.js'
+import {S} from '../web/ui.js'
 
 class Store{
   constructor(){
@@ -20,6 +25,91 @@ const example=s=>({
   price:{basis:'qfq',marks:false},charts:{replay:profile('replay',{count:111,panels:[]}),
     day:profile('day',{lengths:[9,11,30],hidden:[11],panels:['volume','kdj','rsi']})},
   plans:[{name:'测试',settings:{model:'cross'}}]
+})
+
+test('Desktop refresh defaults are safe, and legacy restore keeps a newer pause preference',()=>{
+  const s=new Store(),legacy=preferences(s)
+  delete legacy.poll
+  for(const raw of [null,'{','false','[]','{"delay":0,"auto":true}','{"delay":"3","auto":true}','{"delay":3,"auto":1}']){
+    s.setItem(pollKey,raw)
+    assert.deepEqual(readPoll(s),{delay:5,auto:true})
+  }
+  const next={...legacy,poll:{delay:30,auto:false},theme:'system'}
+  restore(s,next)
+  assert.deepEqual(preferences(s),next)
+  restore(s,legacy)
+  assert.deepEqual(preferences(s).poll,next.poll)
+  s.failOnce=pollKey
+  assert.throws(()=>restore(s,{...next,poll:{delay:10,auto:true}}),/已恢复原设置/)
+  assert.deepEqual(preferences(s).poll,next.poll)
+})
+
+test('Without a mounted quote table, desktop changes survive a new session and leave personal codes intact',async()=>{
+  const s=new Store(),old=[globalThis.localStorage,personal.store,personal.request,S.info]
+  globalThis.localStorage=personal.store=s
+  S.info={benchmarks:[{group:'主要指数',symbol:'sh000001'}]}
+  const requests=[]
+  personal.request=async ({action})=>{
+    requests.push(action)
+    return {revision:'one',codes:['600519','00700']}
+  }
+  try{
+    await initializeWatch()
+    setWatchPreference('delay','10')
+    setWatchPreference('delay','pause')
+    setWatchPreference('delay','1')
+    setWatchPreference('mode','value')
+    s.setItem('gl.group','港股观察')
+    setWatchPreference('market','all')
+    setWatchPreference('market','cn')
+    assert.equal(s.getItem('gl.group'),'我的自选')
+    setWatchPreference('market','all')
+    setWatchPreference('compact',true)
+    setWatchPreference('showRange',false)
+    setWatchPreference('period','week')
+    await initializeWatch()
+    const p=watchPreferences()
+    assert.deepEqual([p.delay,p.auto,p.period,p.indices],[10,false,'week',1])
+    assert.deepEqual(p.grid,gridOptions({mode:'value',market:'all',compact:true,showRange:false}))
+    assert.deepEqual(preferences(s).grid,p.grid)
+    assert.deepEqual(preferences(s).watch,['600519','00700'])
+    assert.deepEqual(requests,['watchRead','watchRead'])
+    setWatchPreference('delay','3')
+    assert.deepEqual(preferences(s).poll,{delay:3,auto:true})
+    assert.equal(gridModes(p.grid).custom,undefined)
+    assert.equal(gridModes({...p.grid,custom:['pe','pb']}).custom,'自定义')
+  }finally{[globalThis.localStorage,personal.store,personal.request,S.info]=old}
+})
+
+test('Chart choices map to unique portable layouts and editing another period preserves the active view',()=>{
+  const s=new Store(),before=globalThis.localStorage
+  globalThis.localStorage=s
+  try{
+    const changes=[]
+    const active={scope:'day',id:'day',cfg:profile('day',{count:98}),view:{total:900},apply:p=>changes.push(p)}
+    const here=chartTarget('',active)
+    assert.equal(here.cfg.count,98)
+    assert.equal(here.view.total,900)
+    const week=chartTarget('week',active)
+    assert.equal(week.view,null)
+    week.apply(saveProfile(week.scope,{count:53,panels:['macd','kdj']},week.fund))
+    assert.deepEqual(changes,[])
+    assert.equal(chartTarget('week',null).cfg.count,53)
+    here.apply({...here.cfg,count:127})
+    assert.deepEqual(changes.map(c=>c.count),[127])
+    assert.equal(chartTarget('close-index.day',null).cfg.style,'close')
+    assert.deepEqual(chartTarget('hk-index.day',null).cfg.panels,['amount'])
+    assert.equal(chartTarget('unknown',null).id,'day')
+    for(const {id,scope,fund} of chartLayouts){
+      assert.equal(profileKey(scope,fund),id)
+      saveProfile(scope,{count:90},fund)
+    }
+    assert.equal(chartLayouts.length,27)
+    assert.equal(Object.keys(preferences(s).charts).length,chartLayouts.length)
+    const copied=new Store()
+    restore(copied,preferences(s))
+    assert.deepEqual(preferences(copied),preferences(s))
+  }finally{globalThis.localStorage=before}
 })
 
 test('Empty profile reads only named app keys and never writes',()=>{

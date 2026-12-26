@@ -32,7 +32,7 @@ WEB=BASE/"web"
 ASSETS={"/":("index.html","text/html"),"/style.css":("style.css","text/css"),
         "/app.js":("app.js","text/javascript"),"/charts.js":("charts.js","text/javascript"),
         "/mark.svg":("mark.svg","image/svg+xml")}
-for script in ("ui","dashboard","cases","live","settings","livechart","pool","strategies","presets","rights","plots","technicals","panels","chartprefs","viewport","storage","watchlist","watchgrid","hkmarket","indexboard","markettools","stars","starred","matcher","quickfind"):
+for script in ("ui","dashboard","cases","live","settings","livechart","pool","strategies","presets","rights","plots","technicals","panels","chartprefs","viewport","storage","watchlist","watchgrid","hkmarket","indexboard","markettools","stars","starred","matcher","quickfind","preferences"):
     ASSETS[f"/{script}.js"]=(script+".js","text/javascript")
 ASSETS["/strategies.css"]=("strategies.css","text/css")
 ASSETS["/workspace.css"]=("workspace.css","text/css")
@@ -40,6 +40,7 @@ ASSETS["/indexboard.css"]=("indexboard.css","text/css")
 ASSETS["/matcher.css"]=("matcher.css","text/css")
 ASSETS["/stars.css"]=("stars.css","text/css")
 ASSETS["/desktop.css"]=("desktop.css","text/css")
+ASSETS["/preferences.css"]=("preferences.css","text/css")
 APP="guanlan-local-1"
 work=threading.RLock()
 

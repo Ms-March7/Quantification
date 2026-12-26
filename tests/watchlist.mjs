@@ -663,6 +663,11 @@ test('Quick search works without a quote connection and links to the right strat
   assert.equal(quickResults('沪指权重',models)[0].key,'live/list/000001')
   assert.equal(quickResults('上证综指',models,lookUp('上证综指',[],indices))[0].action,'openIndex')
   assert.equal(quickResults('备份',models)[0].action,'storage')
+  for(const [word,section] of [['设置','appearance'],['刷新','appearance'],['副图','chart'],['前复权','chart'],['行距','quotes']]){
+    const result=quickResults(word,models)[0]
+    assert.equal(result.action,'preferences')
+    assert.equal(result.key,section)
+  }
   assert.equal(quickResults('策略优选',models)[0].action,'matchPick')
   assert.equal(quickResults('',models).length,4)
   assert.deepEqual(quickResults('<bad>',models),[])

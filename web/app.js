@@ -1,4 +1,4 @@
-import {S,isFactor,$,$$,api,button,css,date,drawer,empty,esc,icon,loading,main,notify,num,resetTable} from './ui.js'
+import {S,isFactor,$,$$,api,button,css,date,drawer,empty,esc,icon,loading,main,notify,num,remember,resetTable} from './ui.js'
 import {setupStars,showStars,toggleStar} from './starred.js'
 import {personal} from './watchlist.js'
 import {showQuickFind} from './quickfind.js'
@@ -8,15 +8,28 @@ import {renderTest,renderTab,renderOrders,redrawEquity,shiftScan} from './dashbo
 const pages={live:['pulse','行情看板'],pool:['filter','预选池'],strategies:['layers','策略库'],test:['chart','策略回测'],replay:['bars','个股复盘'],cases:['book','案例核验']}
 const theme=document.documentElement.classList
 if(!globalThis.GuanlanMobile)theme.add('desktop')
-try{if(localStorage.getItem('gl.theme')==='dark')theme.add('dark')}catch{}
+const systemTheme=window.matchMedia('(prefers-color-scheme: dark)')
+function setTheme(mode,save=true){
+  if(!['light','dark','system'].includes(mode))return
+  S.theme=mode
+  const dark=mode==='dark'||mode==='system'&&systemTheme.matches
+  theme.toggle('dark',dark)
+  const toggle=$('#tools [data-a="theme"]')
+  if(toggle)css(toggle,icon(dark?'sun':'moon',19))
+  if(save)remember('gl.theme',mode)
+}
+S.theme=theme.contains('dark')?'dark':'light'
+try{setTheme(localStorage.getItem('gl.theme'),false)}catch{}
+systemTheme.addEventListener?.('change',()=>{if(S.theme==='system')setTheme('system',false)})
 function headers(){
   const primary={live:'行情',pool:'预选池',strategies:'策略库',test:'回测'}
   if(!S.info.mobile&&!Object.hasOwn(primary,S.page))primary[S.page]=pages[S.page][1]
   css($('#nav'),Object.entries(primary).map(([key,label])=>`<button data-a="page" data-v="${key}" class="${S.page===key?'active':''}" ${S.page===key?'aria-current="page"':''}>${icon(pages[key][0],19)}${label}</button>`).join(''))
   const starred=S.info.mobile?'':button('starred','',icon('star',17)+'<span>已标星</span>','star-hub','已标星 · 查看与排序')
   const find=S.info.mobile?'':button('quickFind','',icon('search',16)+'<span>搜证券、指数、策略</span><kbd>Ctrl K</kbd>','find-open','全局搜索 · Ctrl K 或 /')
+  const settings=S.info.mobile?'':button('preferences','',icon('gear',17)+'<span>设置</span>','settings-open','设置 · Ctrl + ,')
   css($('#tools'),find+starred+button('theme','',icon(theme.contains('dark')?'sun':'moon',19),'iconbtn','切换明暗主题')+
-    button('more','',icon('menu',20),'iconbtn more-btn','更多功能'))
+    settings+button('more','',icon('menu',20),'iconbtn more-btn','更多功能'))
   document.title=pages[S.page][1]+' · 观澜'
   document.body.dataset.page=S.page
 }
@@ -26,6 +39,7 @@ export function more(){
     ${item('page','replay','bars','个股复盘','按日期查看历史信号和 K 线')}
     ${item('page','cases','book','案例核验','逐条比较公开记录和模型输出')}
     ${item('planList','','bookmark','我的策略','查看本地方案或导入参数')}
+    ${S.info.mobile?'':item('preferences','','gear','设置','外观、刷新、行情列、K 线与副图')}
     ${S.info.mobile?'':item('storage','','database','本地管理','数据校验、设置备份和缓存')}
     ${item('about','','info','方法与数据','行情来源、指标与回测说明')}
     ${S.info.mobile?`<div class="local-note">${icon('database',15)}<span>内置日线至 ${S.info.end}</span></div>`:
@@ -105,9 +119,16 @@ async function paint(){
   }catch(e){if(epoch===S.epoch)showError(e)}
   finally{if(epoch===S.epoch)main().setAttribute('aria-busy','false')}
 }
-function navigate(){
+function navigate(event){
   $('#quickFind')?.close()
   const [tab,code,day]=location.hash.slice(1).split('/')
+  if((tab==='storage'||tab==='settings')&&!S.info.mobile){
+    const previous=event?.oldURL&&new URL(event.oldURL).hash
+    history.replaceState(null,'',previous||'#live')
+    if(!S.epoch)navigate()
+    handle(tab==='storage'?'storage':'preferences',tab==='settings'?code:'').catch(e=>notify(e.message))
+    return
+  }
   const page=Object.hasOwn(pages,tab)?tab:'live'
   if($('#drawer').open)$('#drawer').close()
   if(page==='replay'&&S.info.symbols[code]&&code!=='hs300'){
@@ -117,10 +138,6 @@ function navigate(){
   if(S.page!==page){resetTable();window.scrollTo({top:0,behavior:'instant'})}
   S.page=page
   paint()
-  if(tab==='storage'&&!S.info.mobile){
-    history.replaceState(null,'','#live')
-    handle('storage','').catch(e=>notify(e.message))
-  }
 }
 function go(tab){
   if(location.hash==='#'+tab)navigate()
@@ -158,6 +175,7 @@ export function quickFind(initial=''){
     models:S.info.models,search:q=>matchNames(q,true),load:loadMatchNames,
     choose:(action,key)=>{
       if(action==='route')return go(key)
+      if(action==='preferences')return handle(action,key)
       if(action==='replay')return handle('page','replay')
       if(['openIndex','openResult'].includes(action)){
         if(S.page==='live')return liveAction(action,key)
@@ -169,6 +187,12 @@ export function quickFind(initial=''){
 }
 async function handle(a,v,b){
   if(a==='quickFind')return quickFind()
+  if(a==='preferences'&&!S.info.mobile){
+    const epoch=S.epoch
+    const {showPreferences}=await import('./preferences.js')
+    if(S.epoch===epoch)showPreferences(v,setTheme)
+    return
+  }
   if(a==='setup'){drawer('使用本地日线',S.setupNotice);return}
   if(a==='copySetup'){
     const command=b.closest('.setup-command').querySelector('code')
@@ -201,11 +225,7 @@ async function handle(a,v,b){
   if(a.startsWith('plan'))return (await import('./presets.js')).planAction(a,v,rerun,go)
   if(a.startsWith('lab'))return (await import('./strategies.js')).labAction(a,v,rerun)
   if(a==='reload'){location.reload();return}
-  if(a==='theme'){
-    theme.toggle('dark')
-    try{localStorage.setItem('gl.theme',theme.contains('dark')?'dark':'light')}catch{}
-    headers();return
-  }
+  if(a==='theme')return setTheme(theme.contains('dark')?'light':'dark')
   if(a==='close'){$('#drawer').close();return}
   if(['about','export','settings','csv','defaults','dates','stop','stopYes','quick'].includes(a)){
     return (await import('./settings.js')).settingsAction(a,v,rerun)
@@ -249,6 +269,11 @@ document.addEventListener('keydown',e=>{
   if(!S.info||S.info.mobile||e.defaultPrevented||e.repeat||e.altKey||e.isComposing||e.keyCode===229||
     $('dialog[open],.panel.expanded')||e.target.closest('input,textarea,select,[contenteditable=true]'))return
   const mod=e.ctrlKey||e.metaKey
+  if(!e.shiftKey&&mod&&e.key===','){
+    e.preventDefault()
+    handle('preferences','').catch(err=>notify(err.message))
+    return
+  }
   if(!e.shiftKey&&(mod&&e.key.toLowerCase()==='k'||!mod&&e.key==='/')){
     e.preventDefault()
     quickFind()

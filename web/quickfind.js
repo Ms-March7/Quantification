@@ -13,6 +13,9 @@ const shortcuts=[
   ['我的策略','planList','bookmark','导入 参数'],
   ['个股复盘','replay','bars','交易记录'],
   ['案例核验','cases','book','先锋复现'],
+  ['设置','appearance','gear','偏好 主题 浅色 深色 外观 刷新 自动刷新 间隔'],
+  ['行情列表设置','quotes','sliders','行距 列设置 价格位置 顶部指数'],
+  ['K 线与副图','chart','bars','图表设置 均线 复权 前复权 后复权 不复权 分红 除权 副图 K线根数'],
   ['本地管理','storage','database','备份 数据 缓存'],
   ['方法与数据','about','info','说明 帮助']
 ]
@@ -21,7 +24,7 @@ const direct=new Set(['storage','starred','planList','about','matchPick','replay
 export function quickResults(query,models,quotes=[]){
   const q=normalize(query)
   const routes=shortcuts.map(([name,key,pic,words])=>({
-    name,kind:'功能',key,pic,words,action:direct.has(key)?key:'route'
+    name,kind:'功能',key,pic,words,action:['appearance','quotes','chart'].includes(key)?'preferences':direct.has(key)?key:'route'
   }))
   if(!q)return routes.slice(0,4)
   const rows=quotes.map(r=>({

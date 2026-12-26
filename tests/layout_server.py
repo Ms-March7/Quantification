@@ -17,6 +17,7 @@ SCENES={"live","test","cases","replay","night","proof","trades","fees","guide","
         "ixstarpool","ixstarlist","ixstarpick","ixstarfind","ixstarmove","ixstarlablist","ixstarzero",
         "ixstarpicker","ixstarscope","ixstarselected","ixstarflow","ixstarmini","ixstarcase",
         "ixmatchexits","ixmatchopts","ixmatchbase","ixmatchroll","ixmatchcustom","ixmatch3y","ixmatchgap",
+        "ixsettings","ixsettingsquotes","ixsettingschart","ixsettingsdata","ixsettingslive","ixsettingsdark","ixsettingsprice",
         "ixdense","ixoil","ixdarkquote","ixwindow","ixfindhome","ixfindstock","ixfindrule","ixsort","ixmaster","ixmom","ixreverse","ixrevfactor","ixplaysar","ixplaymulti","ixplayconnors",
         "ixmatch","ixmatchday","ixmatchall","ixmatchnone","ixmatchshort","ixmatchtrades",
         "ixmatchmethod","ixmatchrule","ixmatchpick","ixmatchlive","ixmatchetf","ixmatchhk","ixlabmore","ixlabdark","ixtry","ixtryexit","ixtryswitch","ixtrylink","ixtryline","ixtrytrix","ixconcentrated","ixreplayext","ixreplaykc","ixstudyselect"}
@@ -63,7 +64,9 @@ class RenderOnly(Handler):
             import {windowOf} from './viewport.js'
             const mode=new URL(import.meta.url).searchParams.get('mode')
             if(['night','labnight','storagedark','quotenight'].includes(mode))document.documentElement.classList.add('dark')
-            const scenes={ixdense:'live/list/memory',ixoil:'live/601857/day/000001',ixdarkquote:'live/603986/day/memory',ixwindow:'test',
+            const scenes={ixsettings:'settings',ixsettingsdark:'settings',ixsettingsquotes:'settings/quotes',
+              ixsettingschart:'settings/chart',ixsettingslive:'live/601857/day/000001',ixsettingsprice:'live/index/sh000510/day',
+              ixsettingsdata:'settings/data',ixdense:'live/list/memory',ixoil:'live/601857/day/000001',ixdarkquote:'live/603986/day/memory',ixwindow:'test',
               ixfindhome:'live/list/my',ixfindstock:'live/list/my',ixfindrule:'live/list/my',ixstars:'live/index/sh000510/day',ixstarsdark:'live/index/sh000510/day',
               ixconcentrated:'live/quote/300750/day/match',ixreplayext:'replay/000829/2021-07-30',
               ixreplaykc:'replay/000829/2021-07-30',ixstudyselect:'live/quote/688981/day/match',
@@ -131,6 +134,11 @@ class RenderOnly(Handler):
             if(mode.startsWith('ix')){
               const {personal}=await import('./watchlist.js')
               personal.request=async obj=>{if(obj.action!=='watchRead')throw Error('read-only fixture');return {codes:['600519','588170','000001','00700','00981'],revision:'fixture'}}
+              if(['ixsettingsdark','ixsettingslive'].includes(mode)){
+                localStorage.setItem('gl.theme','dark')
+                localStorage.setItem('gl.poll',JSON.stringify({delay:10,auto:true}))
+                localStorage.setItem('gl.view.day',JSON.stringify({panels:['volume','macd','rsi'],size:'compact',count:88}))
+              }
               if(['ixdark','ixstarsdark','ixmatchday','ixmatchnone','ixlabdark','ixreverse','ixmatchbase','ixplaysar','ixfindrule','ixoil','ixdarkquote'].includes(mode))document.documentElement.classList.add('dark')
               if(mode.startsWith('ixstar')&&!['ixstarzero','ixstarsnone'].includes(mode)){
                 const {starKeys}=await import('./stars.js')
@@ -182,6 +190,10 @@ class RenderOnly(Handler):
                 if(!find(selector)){setTimeout(()=>when(selector,run),75);return}
                 run(find(selector))
               }
+              if(['ixsettingslive','ixsettingsprice'].includes(mode))when('#chartControls .chart-tools',async()=>{
+                const {showPreferences}=await import('./preferences.js')
+                showPreferences('chart',()=>{})
+              })
               if(mode==='ixsort')when('.lab-sheet',async sheet=>{
                 const {labAction}=await import('./strategies.js')
                 sheet.open=true

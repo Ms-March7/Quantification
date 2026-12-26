@@ -1,15 +1,14 @@
 import {S,$,api,button,drawer,esc,icon,num,notify} from './ui.js'
 import {defaults,personal} from './watchlist.js'
 import {KEY} from './presets.js'
-import {gridKey} from './watchgrid.js'
+import {gridKey,pollKey,readPoll} from './watchgrid.js'
 import {choicesKey} from './markettools.js'
 import {starKeys} from './stars.js'
+import {chartLayouts} from './chartprefs.js'
 
-const periods=['line','day','week','month','m1','m5','m15','m30','m60']
-const scopes=[...periods,'replay','fund',...periods.map(k=>'index.'+k),
-  ...periods.slice(0,4).map(k=>'hk-index.'+k),...periods.slice(1,4).map(k=>'close-index.'+k)]
+const scopes=chartLayouts.map(layout=>layout.id)
 const rootKey=k=>'gl.view.'+k
-const controls=['gl.watch','gl.group','gl.period','gl.theme','gl.price',KEY,gridKey,choicesKey,...Object.values(starKeys),...scopes.map(rootKey)]
+const controls=['gl.watch','gl.group','gl.period','gl.theme',pollKey,'gl.price',KEY,gridKey,choicesKey,...Object.values(starKeys),...scopes.map(rootKey)]
 
 // Read only the named keys that belong to the research desk, never the whole browser profile.
 export function preferences(store){
@@ -24,7 +23,7 @@ export function preferences(store){
   }
   const grid=read(gridKey,null),indices=read(choicesKey,null)
   const stars=Object.fromEntries(Object.entries(starKeys).map(([k,key])=>[k,read(key,[])]))
-  return {stars,...(indices?{indices}:{}),...(grid?{grid}:{}),watch:read('gl.watch',[...defaults]),group:store.getItem('gl.group')||'我的自选',
+  return {stars,poll:readPoll(store),...(indices?{indices}:{}),...(grid?{grid}:{}),watch:read('gl.watch',[...defaults]),group:store.getItem('gl.group')||'我的自选',
     period:store.getItem('gl.period')||'line',theme:store.getItem('gl.theme')||'light',
     price:read('gl.price',{basis:'raw',marks:true}),plans:read(KEY,[]),charts}
 }
@@ -34,6 +33,7 @@ export function restore(store,next){
   const after=new Map([['gl.watch',JSON.stringify(next.watch)],['gl.group',next.group],
     ['gl.period',next.period],['gl.theme',next.theme],['gl.price',JSON.stringify(next.price)],
     [KEY,JSON.stringify(next.plans)]])
+  after.set(pollKey,next.poll?JSON.stringify(next.poll):before.get(pollKey))
   // A backup from before stars existed should leave new personal choices alone.
   for(const [k,key] of Object.entries(starKeys)){
     if(next.stars)after.set(key,JSON.stringify(next.stars[k]))
@@ -104,7 +104,7 @@ function storageView(data,values){
     <section>
       <h3>个人设置</h3>
       <div class="storage-summary">${values?summary(values):'暂时无法读取当前浏览器的偏好'}</div>
-      <p>${data.revision===null?'设置文件路径异常，已停用写入。':backed?'上次备份 '+esc(when)+'。':'尚未备份。'}自选自动保存在本机。备份另含指数和策略星标及顺序、顶部指数、行情列与排序、分组、主题、图表、复权和策略。</p>
+      <p>${data.revision===null?'设置文件路径异常，已停用写入。':backed?'上次备份 '+esc(when)+'。':'尚未备份。'}自选自动保存在本机。备份另含指数和策略星标及顺序、顶部指数、行情列与排序、分组、主题、刷新、图表、复权和策略。</p>
       <div class="storage-actions">
         <button class="btn primary" data-a="storage" data-v="save" ${!values||data.revision===null?'disabled':''}>${icon('download',16)}备份设置</button>
         <button class="btn" data-a="storage" data-v="restore" ${!backed?'disabled':''}>${icon('reset',16)}恢复设置</button>

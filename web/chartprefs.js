@@ -1,16 +1,16 @@
-import {S,$,$$,button,drawer,esc,icon,opts,modelOptions,notify} from './ui.js'
+import {S,$,$$,button,drawer,esc,icon,opts,modelOptions,notify,remember} from './ui.js'
 import {baseLengths,panesFor,inks,newOverlays} from './technicals.js'
 import {bindWindow,resized,stepped,windowOf} from './viewport.js'
 import {setPriceView,bases} from './rights.js'
 
-const periods={day:'日 K',week:'周 K',month:'月 K',m1:'1 分钟',m5:'5 分钟',m15:'15 分钟',m30:'30 分钟',m60:'60 分钟',line:'分时',replay:'历史复盘'}
-const styles={solid:'实心 K',hollow:'空心阳线',close:'收盘线'}
+export const periods={day:'日 K',week:'周 K',month:'月 K',m1:'1 分钟',m5:'5 分钟',m15:'15 分钟',m30:'30 分钟',m60:'60 分钟',line:'分时',replay:'历史复盘'}
+export const styles={solid:'实心 K',hollow:'空心阳线',close:'收盘线'}
 const mainTypes={ma:'均线 MA',ema:'指数均线 EMA',boll:'布林带 BOLL',donchian:'唐奇安通道',...globalThis.GuanlanMobile?{}:newOverlays,none:'不叠加'}
 const sizes={compact:'紧凑',normal:'标准',large:'宽松'}
 const read=(scope)=>{
   try{return JSON.parse(localStorage.getItem('gl.view.'+scope))||{}}catch{return {}}
 }
-const mainOptions=(scope,fund)=>scope==='replay'?{strategy:'策略参考线',...mainTypes}:
+export const mainOptions=(scope,fund)=>scope==='replay'?{strategy:'策略参考线',...mainTypes}:
   fund==='close-index'?Object.fromEntries(Object.entries(mainTypes).filter(([k])=>['ma','ema','boll','kama','none'].includes(k))):mainTypes
 const unique=list=>[...new Set(list)]
 export function profile(scope,p={},fund=false){
@@ -29,12 +29,23 @@ export function profile(scope,p={},fund=false){
     model:typeof source.model==='string'&&Object.hasOwn(S.info?.trends||{},source.model)?source.model:'',
     lengths,hidden:Array.isArray(source.hidden)?lengths.filter(n=>source.hidden.includes(n)):[],panels}
 }
-const key=(scope,fund)=>typeof fund==='string'?fund+'.'+scope:scope==='day'&&fund?'fund':scope
-export function hasProfile(scope,fund=false){return !!Object.keys(read(key(scope,fund))).length}
-export function loadProfile(scope,fund=false){return profile(scope,read(key(scope,fund)),fund)}
+export const profileKey=(scope,fund)=>typeof fund==='string'?fund+'.'+scope:scope==='day'&&fund?'fund':scope
+// One list describes every saved layout, including instruments with restricted chart data.
+const allPeriods=Object.keys(periods).filter(p=>p!=='replay')
+const longer=['day','week','month']
+export const chartLayouts=[
+  ['股票与基金',false,allPeriods],['港股与 ETF',true,['day']],
+  ['内地指数','index',allPeriods],['港股指数','hk-index',[...longer,'line']],
+  ['收盘指数','close-index',longer],['个股复盘',false,['replay']]
+].flatMap(([group,fund,scopes])=>scopes.map(scope=>({
+  id:profileKey(scope,fund),scope,fund,group,
+  label:scope==='replay'?'个股复盘':(scope==='day'&&!fund?'沪深股票':group)+' · '+periods[scope]
+})))
+export function hasProfile(scope,fund=false){return !!Object.keys(read(profileKey(scope,fund))).length}
+export function loadProfile(scope,fund=false){return profile(scope,read(profileKey(scope,fund)),fund)}
 export function saveProfile(scope,p,fund=false){
   const cfg=profile(scope,p,fund)
-  try{localStorage.setItem('gl.view.'+key(scope,fund),JSON.stringify(cfg))}catch{}
+  remember('gl.view.'+profileKey(scope,fund),JSON.stringify(cfg))
   return cfg
 }
 export function panelAction(panels,action,i,v,options){
@@ -55,7 +66,7 @@ export function panelAction(panels,action,i,v,options){
   return next
 }
 export function chartTools(){
-  return `<div class="chart-tools">${button('chartOptions','',icon('sliders',16)+'<span>设置</span>','chart-options','图表设置')+
+  return `<div class="chart-tools">${button('chartOptions','',icon('sliders',16)+(globalThis.GuanlanMobile?'<span>设置</span>':'<span>图表设置</span>'),'chart-options','图表设置')+
     button('expandChart','',icon('expand',16),'chart-expand','展开或收起图表 · F')}</div>`
 }
 export function zoomBar(){
@@ -116,8 +127,8 @@ export function bindChartKeys(panel){
 
 const segments=(name,choices,value)=>`<div class="pref-pick">${Object.entries(choices).map(([k,label])=>
   `<label><input type="radio" name="${name}" value="${k}" ${k===value?'checked':''}><span>${label}</span></label>`).join('')}</div>`
-const allowedBasis=(scope,fund)=>typeof fund!=='string'&&['day','week','month','replay'].includes(scope)
-export function chartSettings({scope,view,cfg,fund=false,hk=false,panelsFirst=false,apply}){
+export const allowedBasis=(scope,fund)=>typeof fund!=='string'&&['day','week','month','replay'].includes(scope)
+export function chartSettings({scope,view,cfg,fund=false,hk=false,panelsFirst=false,label,apply}){
   const replay=scope==='replay',intra=scope==='line',daily=scope==='day'&&!fund
   const choices=panesFor(scope,fund)
   const main=mainOptions(scope,fund)
@@ -150,7 +161,7 @@ export function chartSettings({scope,view,cfg,fund=false,hk=false,panelsFirst=fa
      ${!intra?'<p class="hint-gestures">滚轮或双指缩放，左右拖动查看历史。双击恢复默认范围，按 F 展开图表。</p>':''}</section>
      </div><div class="drawer-foot"><button type="button" class="subtle" id="prefReset">${icon('reset',15)}恢复默认</button>
      <button type="submit" class="btn primary">应用设置 ${icon('check',16)}</button></div></form>`
-    drawer('图表设置',content,periods[scope]+' · 按周期记住布局')
+    drawer('图表设置',content,(label||periods[scope])+' · 按周期记住布局')
     const form=$('#chartPrefs'),fields=form.elements
     function paneList(){
       $('#paneCount').textContent=draft.panels.length+' 幅'
@@ -236,6 +247,9 @@ export function chartSettings({scope,view,cfg,fund=false,hk=false,panelsFirst=fa
 
 // Scope all chart controls to one stable panel. Redrawing an SVG never resets a drag or an edited number.
 export function bindViewer(panel,{state,move,apply,reset}){
+  // Share the current viewport and apply callback with the desktop settings window.
+  const active=()=>({...state(),apply})
+  S.activeChart=active
   const ac=new AbortController(),target=$('.plot',panel)
   const on=(type,fn)=>panel.addEventListener(type,fn,{signal:ac.signal})
   const expand=()=>expandChart(panel)
@@ -284,5 +298,5 @@ export function bindViewer(panel,{state,move,apply,reset}){
     el.value=next.count
     move(next)
   })
-  return ()=>{unbind();unkey();ac.abort()}
+  return ()=>{if(S.activeChart===active)S.activeChart=null;unbind();unkey();ac.abort()}
 }

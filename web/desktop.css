@@ -34,6 +34,7 @@
 .desktop .head :focus-visible{outline-color:var(--nav-line);outline-offset:-2px}
 .desktop .tools{color:var(--nav-dim);gap:6px;min-width:0}
 .desktop .tools>button{flex:none}
+.desktop .tools .settings-open{height:33px;padding:0 9px;gap:6px;border-radius:8px;color:inherit;font-size:13px}
 .desktop .tools .star-hub,.desktop .tools .iconbtn{color:inherit}
 .desktop .tools .star-hub .icon{color:#ffcb72}
 .desktop .tools button:hover{background:#ffffff17;color:#fff}
@@ -44,18 +45,30 @@
   .desktop .top nav button{font-size:15px}
   .desktop .top nav .icon{width:18px;height:18px}
 }
-@media(max-width:1040px){
-  .desktop .top{gap:22px}
+/* Allow for a fifth tab during replay, without hiding Settings or More. */
+@media(max-width:1300px){
+  .desktop .top{gap:20px}
   .desktop .top nav button{padding-inline:10px}
-  .find-open{width:174px;margin-right:4px}
+  .desktop .tools{gap:4px}
+}
+@media(max-width:1180px){
+  .find-open{width:174px;margin-right:2px}
   .find-open kbd{display:none}
 }
-@media(max-width:860px){
+@media(max-width:965px){
   .desktop .top{gap:14px}
   .desktop .top nav{gap:0}
   .desktop .top nav button{padding-inline:9px}
   .find-open{width:32px;padding:0;justify-content:center;border:none;background:transparent;margin-right:0}
   .find-open span{display:none}
+}
+@media(min-width:721px) and (max-width:810px){
+  .desktop .top nav button{padding-inline:7px;gap:4px}
+  .desktop .top nav .icon{display:none}
+}
+@media(max-width:360px){
+  .desktop .tools .settings-open{padding:0 4px}
+  .desktop .tools [data-a=theme]{display:none}
 }
 @media(max-width:720px){
   .desktop .top nav button{padding:0 4px;gap:3px;font-size:13px}

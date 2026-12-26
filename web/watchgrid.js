@@ -1,9 +1,19 @@
 import {starButton} from './stars.js'
-import {$,$$,button,drawer,esc,icon,num,opts,signed,tone} from './ui.js'
+import {$,$$,button,drawer,esc,icon,num,opts,remember,signed,tone} from './ui.js'
 import {digits} from './livechart.js'
 import {hk,symbol} from './watchlist.js'
 
 export const gridKey='gl.quoteGrid.v1'
+export const pollKey='gl.poll'
+export const speeds={3:'3 秒',5:'5 秒',10:'10 秒',30:'30 秒'}
+export function readPoll(store){
+  try{
+    const p=JSON.parse((store||localStorage).getItem(pollKey))
+    if(Number.isInteger(p?.delay)&&Object.hasOwn(speeds,p.delay)&&typeof p.auto==='boolean')
+      return {delay:p.delay,auto:p.auto}
+  }catch{}
+  return {delay:5,auto:true}
+}
 export const labels={
   price:'最新价',change:'涨跌幅',move:'涨跌额',amount:'成交额',volume:'成交量',
   turnover:'换手率',ratio:'量比',amplitude:'振幅',pe:'PE (TTM)',pb:'PB',market_cap:'总市值',
@@ -40,7 +50,7 @@ export function readGrid(){
   try{return gridOptions(JSON.parse(localStorage.getItem(gridKey)))}catch{return gridOptions()}
 }
 export function saveGrid(grid){
-  try{localStorage.setItem(gridKey,JSON.stringify(gridOptions(grid)))}catch{}
+  return remember(gridKey,JSON.stringify(gridOptions(grid)))
 }
 export function fields(grid){
   const keys=grid.mode==='custom'?['price',...grid.custom]:[...presets[grid.mode]]
@@ -147,12 +157,15 @@ export function gridRows(codes,books,grid,{edit,own,issues,names,saved,selected,
        </div></td>${keys.map(k=>fieldCell(b,k,grid)).join('')}${edit?'<td class="q-action">'+button('remove',code,icon('minus',16),'q-remove','移除 '+code)+'</td>':''}</tr>`
   }).join('')
 }
+export function gridModes(grid){
+  return Object.fromEntries(Object.entries(modes).filter(([k])=>k!=='custom'||grid.mode===k||grid.custom.join()!==presets.overview.slice(1).join()))
+}
 export function gridBar(group,count,grid,search,edit,own,heading=''){
   return `<div class="q-toolbar">
     <div class="q-caption">${heading||`<h2>${esc(group)} <small>${count} 只</small></h2>
       <div class="groupstats" id="groupStats"></div>`}</div>
     <div class="q-tools">${search}
-      <div class="segment q-modes">${Object.entries(modes).filter(([k])=>k!=='custom'||grid.mode===k||grid.custom.join()!==presets.overview.slice(1).join()).map(([k,v])=>button('gridMode',k,v,k===grid.mode?'selected':'')).join('')}</div>
+      <div class="segment q-modes">${Object.entries(gridModes(grid)).map(([k,v])=>button('gridMode',k,v,k===grid.mode?'selected':'')).join('')}</div>
       ${button('gridSettings','',icon('sliders',16)+'列设置','btn','选择行情列和显示顺序')}
       ${heading?'':own?button('starred','watch',icon('sort',15)+'排序','link','调整我的自选顺序')+button('manage','',edit?'完成':'管理','link'):button('groupInfo','','成分','link')}
       ${button('refresh','',icon('refresh',16),'iconbtn watch-reload','刷新行情')}</div>

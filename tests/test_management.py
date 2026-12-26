@@ -67,6 +67,24 @@ class ManagementTest(unittest.TestCase):
         self.assertTrue(app.manage(dict(action="save",values=values,revision=stamp))["changed"])
         self.assertEqual(preferences.read_backup()["values"],values)
 
+    def test_display_preferences_validate_refresh_and_accept_legacy_backups(self):
+        values=example()
+        preferences.save_backup(values,"")
+        self.assertNotIn("poll",preferences.read_backup()["values"])
+        for delay in (3,5,10,30):
+            values.update(theme="system",poll={"delay":delay,"auto":delay!=30})
+            preferences.save_backup(values,preferences.revision())
+            self.assertEqual(app.manage({"action":"read"})["values"],values)
+        before=self.file.read_bytes()
+        for invalid in (None,{},{"delay":5},{"delay":5,"auto":1},{"delay":"5","auto":False},
+                        {"delay":3.0,"auto":True},{"delay":1,"auto":True},{"delay":-5,"auto":True},
+                        {"delay":5,"auto":True,"extra":1}):
+            with self.subTest(poll=invalid),self.assertRaises(ValueError):
+                preferences.save_backup(dict(values,poll=invalid),preferences.revision())
+        with self.assertRaises(ValueError):
+            preferences.save_backup(dict(values,theme="unknown"),preferences.revision())
+        self.assertEqual(before,self.file.read_bytes())
+
     def test_backup_includes_independent_ordered_favorites_and_accepts_older_settings(self):
         original=example()
         preferences.save_backup(original,"")
