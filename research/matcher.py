@@ -262,7 +262,7 @@ def rolling_check(code, bars, start, gaps, models, warning):
 
 
 def evaluate(code, raw, *, source="", warning="", through=None, sessions=(),
-             catalog="auto", period="default", start=""):
+             catalog="auto", period="default", start="", brief=False):
     """所有策略共享日期和预热期。回看起点只截取收益，指标仍由之前的已知历史预热。"""
     check_options(catalog, period, start, through)
     period = "custom" if start else period
@@ -319,14 +319,27 @@ def evaluate(code, raw, *, source="", warning="", through=None, sessions=(),
     rows = shortlist(code, segments, gaps, models)
     candidates = [row["model"] for row in rows if row["selected"]]
     test = bars[cut-1:]
-    hold = trial(code, test, None, details=True)
+    hold = trial(code, test, None, details=not brief)
+    summary = []
     for row in rows:
-        stat = trial(code, test, row["model"], details=True, gaps=gaps)
+        if brief and not row["selected"]:
+            continue
+        stat = trial(code, test, row["model"], details=not brief, gaps=gaps)
         reasons = validate(stat, hold) if row["selected"] else []
+        if brief:
+            summary.append(dict(model=row["model"],reasons=reasons,passed=not reasons and not warning,
+                                total=stat["total"],drawdown=stat["drawdown"],closed=stat["closed"]))
+            continue
         # 对长线规则单独复核只靠 S 退出的路径。初筛、验证和排名仍使用原来的 20 日上限。
         signal_only = trial(code, test, row["model"], gaps=gaps, max_hold=0)
         row.update(test=stat, reasons=reasons, passed=row["selected"] and not reasons and not warning,
                    signalOnly={k: signal_only[k] for k in ("total", "drawdown", "closed", "open")})
+    if brief:
+        picked = [s["model"] for s in summary if s["passed"]]
+        reason = warning or ("" if picked else summary[0]["reasons"][0] if summary else "未通过初筛")
+        return dict(result, rows=summary, candidates=candidates, picked=picked, reason=reason,
+                    hold=hold["total"], start=bars[start].date, split=bars[cut].date,
+                    state="stale" if warning else "ok" if picked else "none")
     picked = [row["model"] for row in rows if row["passed"]]
     # 图表只使用验证段。前复权锚点只影响展示，不参与交易和筛选。
     candles = []
@@ -367,7 +380,7 @@ def _history(symbol, latest, revision, slot):
 
 
 @lru_cache(maxsize=6)
-def _match(symbol, latest, revision, slot, catalog, period, start, through):
+def _match(symbol, latest, revision, slot, catalog, period, start, through, brief=False):
     raw, source, warning, sessions = _history(symbol, latest, revision, slot)
     if not raw:
         raise ValueError("暂无日线")
@@ -376,12 +389,12 @@ def _match(symbol, latest, revision, slot, catalog, period, start, through):
     if through < latest and through <= raw[-1][0]:
         warning = ""  # 当前尾部更新失败不影响已完整覆盖的历史区间。
     data = evaluate(symbol[2:], raw, source=source, warning=warning, through=through,
-                    sessions=sessions, catalog=catalog, period=period, start=start)
+                    sessions=sessions, catalog=catalog, period=period, start=start, brief=brief)
     data["latest"] = min(latest, raw[-1][0])
     return data
 
 
-def match(code, *, catalog="auto", period="default", start="", end=""):
+def match(code, *, catalog="auto", period="default", start="", end="", brief=False):
     check_options(catalog, period, start, end)
     symbol = quotes.normalize(code)
     now = quotes.now()
@@ -392,7 +405,43 @@ def match(code, *, catalog="auto", period="default", start="", end=""):
         raise SelectionError("结束日期不能晚于最近收盘日")
     revision = DB.stat().st_mtime_ns if DB.is_file() else 0
     return _match(symbol, latest, revision, int(now.timestamp()) // 300,
-                  catalog, period, start, end or latest)
+                  catalog, period, start, end or latest, brief)
+
+
+def closes(code):
+    """Comparable end-of-day closes. Index points stay raw, stocks use continuous ratios."""
+    from . import benchmarks
+    now = quotes.now()
+    if code in benchmarks.catalog():
+        item = benchmarks.lookup(code)
+        latest = cutoff(now,"hk" if item["mode"]=="hk" else "cn")
+        if code=="sh000300" and DB.is_file():
+            rows = tape._local("hs300",latest,DB.stat().st_mtime_ns)
+            if rows and not tape.has_weekday(dt.date.fromisoformat(rows[-1][0]),dt.date.fromisoformat(latest)+dt.timedelta(days=1)):
+                return dict(code=code,rows=[[r[0],r[2]] for r in rows],source="本地指数",warning="")
+        chart=benchmarks.chart(code,"day")
+        data=[[r["time"],r["c"]] for r in chart["rows"] if r["time"]<=latest]
+        source,warning=chart["source"],chart.get("warning","")
+    else:
+        if not code.isascii() or not code.isdigit() or len(code) not in (5,6):
+            raise ValueError("无效代码")
+        symbol=quotes.normalize(code)
+        latest=cutoff(now,market_of(code))
+        raw,source,warning,_=_history(symbol,latest,DB.stat().st_mtime_ns if DB.is_file() else 0,
+                                      int(now.timestamp())//300)
+        data=[]
+        previous=None
+        factor=1.
+        for day,_,close,_,_,ref,volume,*_ in raw:
+            if day>latest or not volume:
+                continue
+            if previous is not None:
+                factor*=previous/ref
+            previous=close
+            data.append([day,round(close*factor,8)])
+    if len(data)<2 or any(not isfinite(c) or c<=0 for _,c in data):
+        raise ValueError("收盘数据不足")
+    return dict(code=code,rows=data,source=source,warning=warning)
 
 
 def release():

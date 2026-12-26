@@ -38,22 +38,24 @@ def hk_stocks():
         return list(csv.DictReader(f))
 
 
-@lru_cache(maxsize=1)
-def overview():
+@lru_cache(maxsize=2)
+def overview(end=ASOF):
     """Dated research snapshot, never an input to portfolio selection."""
     groups=watchlists()
     symbols=list(dict.fromkeys(r["code"] for group in groups.values() for r in group))
-    days=list(series("hs300"))[-21:]
-    if len(days)<21 or days[-1]!=ASOF:
+    days=[d for d in series("hs300") if d<=end][-21:]
+    if len(days)<21 or days[-1]!=end:
         raise ValueError("观察池的公共交易日历不完整")
     rows={}
     for k in symbols:
         bars=series(k)
-        b=bars.get(ASOF)
+        b=bars.get(end)
         if b is None:
             continue
         trend={}
         for item in reversed(bars.values()):
+            if item.date>end:
+                continue
             for m in MODELS:
                 if m not in trend and item.signal(m):
                     trend[m]=[item.signal(m),item.date]
@@ -69,4 +71,4 @@ def overview():
                      path=path,amount=round(b.amount*10000,2),volume=b.hands,turnover=b.turnover,
                      relative=round(b.relative,4) if len(bars)>5 else None,
                      activity=b.activity,flows={m:b.score(m) for m in FLOWS},trend=trend)
-    return dict(date=ASOF,days=days,rows=rows,missing=[k for k in symbols if k not in rows])
+    return dict(date=end,days=days,rows=rows,missing=[k for k in symbols if k not in rows])

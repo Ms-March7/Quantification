@@ -158,7 +158,7 @@ export function chartSettings({scope,view,cfg,fund=false,hk=false,panelsFirst=fa
     const content=`<form id="chartPrefs"><div class="drawer-body">
      ${panelsFirst?panels:''}${intra?'':span}${price}${panelsFirst?'':panels}
      <section><h3>图表高度</h3>${segments('size',sizes,draft.size)}
-     ${!intra?'<p class="hint-gestures">滚轮或双指缩放，左右拖动查看历史。双击恢复默认范围，按 F 展开图表。</p>':''}</section>
+     ${!intra?'<p class="hint-gestures">滚轮或双指缩放，左右拖动查看历史。按 F 展开图表，双击操作可在看板布局中设置。</p>':''}</section>
      </div><div class="drawer-foot"><button type="button" class="subtle" id="prefReset">${icon('reset',15)}恢复默认</button>
      <button type="submit" class="btn primary">应用设置 ${icon('check',16)}</button></div></form>`
     drawer('图表设置',content,(label||periods[scope])+' · 按周期记住布局')

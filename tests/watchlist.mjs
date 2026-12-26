@@ -7,7 +7,11 @@ import {dayPosition,fields,gridOptions,gridRows,gridHead,metric,nextSort,ordered
 import {preferences,restoreAll,restore} from '../web/storage.js'
 import {buildTape,digits,lots} from '../web/livechart.js'
 import {showReading} from '../web/panels.js'
-import {pollDelay} from '../web/live.js'
+import {pollDelay,preferredPeriod,liveAction} from '../web/live.js'
+import {members} from '../web/watchlist.js'
+import {folderPlan} from '../web/folders.js'
+import {aligned,batchSources,evaluateBatch} from '../web/studies.js'
+import {freshness} from '../web/watchgrid.js'
 import {profile} from '../web/chartprefs.js'
 import {selectedIndices,moveIndex,choicesKey,readChoices,saveChoices,lookUp,makeCompanies,searchMenu} from '../web/markettools.js'
 import {bindOrder,indexStars,mergeOrder,moveItem,StarList,starButton,starKeys,strategyStars} from '../web/stars.js'
@@ -703,4 +707,117 @@ test('Closing-only indices in the initial viewport load before an intersection n
   const box={querySelectorAll:()=>['cs931723','cn980138'].map(v=>({dataset:{v}}))}
   board.observeCloses({},box)
   assert.deepEqual(queued,['cs931723'])
+})
+
+test('Search outside the active watchlist keeps the preferred chart period',()=>{
+  const before=[globalThis.document,globalThis.location,globalThis.localStorage]
+  try{
+    globalThis.localStorage=storage({'gl.period':'week'})
+    globalThis.document={querySelector:()=>null}
+    globalThis.location={hash:'#live/list/my'}
+    liveAction('openResult','603986')
+    assert.equal(location.hash,'#live/quote/603986/week')
+    localStorage.setItem('gl.period','constructor')
+    assert.equal(preferredPeriod(),'day')
+  }finally{[globalThis.document,globalThis.location,globalThis.localStorage]=before}
+})
+
+test('Quote time includes seconds and the stale badge is scoped to the current session',()=>{
+  const b={quote_at:'2026-12-25T10:23:48+08:00',age_s:1,flags:[],trading:true}
+  assert.equal(freshness(b),'')
+  assert.match(reading(b,'quote_at'),/10:23:48/)
+  assert.match(freshness({...b,age_s:43}),/滞后 43 秒/)
+  assert.match(freshness({...b,refreshFailed:true}),/上次快照/)
+  assert.match(freshness({...b,flags:['来源时间倒退']}),/待核/)
+  assert.equal(freshness({...b,age_s:1000,trading:false}),'')
+})
+
+test('48 results render before the 49th quote and stale callbacks are discarded',async()=>{
+  const codes=many.slice(0,49)
+  let release,active=true
+  const wait=new Promise(done=>release=done)
+  const frames=[]
+  const result=quoteBatches(codes,async path=>{
+    const batch=path.split('codes=')[1].split(',')
+    if(batch.length===1)await wait
+    return {books:batch,issues:{},trading:true}
+  },()=>active,null,(packet,chunk,first)=>frames.push([packet.books.length,chunk.length,first]))
+  await new Promise(setImmediate)
+  assert.deepEqual(frames,[[48,48,true]])
+  active=false;release()
+  assert.equal(await result,null)
+  assert.equal(frames.length,1)
+})
+
+test('Folder membership follows user order, may overlap, and survives refresh/undo without stale writes',async()=>{
+  const codes=['601857','688825','00700']
+  const a={name:'  自定义  ',id:'g1',codes:['00700','601857','00700']}
+  const b={name:'港股',id:'g2',codes:['00700']}
+  let doc={codes,revision:'1',folders:folderPlan(folderPlan([],a),b)}
+  const write=async obj=>{
+    if(obj.action==='watchSave'){
+      assert.equal(obj.revision,doc.revision)
+      const folders=obj.folders??doc.folders.map(g=>({...g,codes:g.codes.filter(k=>obj.codes.includes(k))}))
+      doc={folders,codes:obj.codes,revision:String(+doc.revision+1)}
+    }
+    return structuredClone(doc)
+  }
+  const s=storage(),first=new PersonalList(s,write)
+  await first.open()
+  assert.deepEqual(members(codes,first.folders[0]),['601857','00700'])
+  assert.equal(first.folders[0].name,'自定义')
+  assert.throws(()=>folderPlan(first.folders,{...a,id:'g3'}),/重复/)
+  assert.throws(()=>folderPlan([], {...a,name:' '}))
+  const old=first.revision
+  await first.change('remove','00700')
+  assert.deepEqual(first.folders[1].codes,[])
+  await first.change('insert',{code:'00700',at:2,memberships:['g1','g2']})
+  await assert.rejects(first.change('folders',{folders:[],revision:old}),/变化/)
+  const reopened=new PersonalList(s,write)
+  await reopened.open()
+  assert.deepEqual(reopened.folders,first.folders)
+  assert.deepEqual(reopened.folders[1].codes,['00700'])
+  const removed=folderPlan(reopened.folders,a,true)
+  await reopened.change('folders',{folders:removed,revision:reopened.revision})
+  assert.deepEqual(reopened.codes,codes)
+  assert.deepEqual(preferences(s).folders,[b])
+})
+
+test('Relative prices share an exact calendar, inception and interval count, without missing-day fills',()=>{
+  const first={code:'600000',rows:[['2025-12-31',100],['2026-01-05',101],['2026-01-06',98],['2026-01-07',110]]}
+  const second={code:'00700',rows:[['2025-12-31',50],['2026-01-06',60],['2026-01-07',75],['2026-01-08',0]]}
+  const all=aligned([first,second],'ytd')
+  assert.deepEqual(all.dates,['2025-12-31','2026-01-06','2026-01-07'])
+  assert.deepEqual(all.lines.map(s=>s.values[0]),[0,0])
+  assert.equal(all.lines[1].values.at(-1),.5)
+  assert.equal(aligned([first,second],'1').lines[1].values.at(-1),.25)
+  assert.deepEqual(aligned([first,{rows:[]}]).dates,[])
+})
+
+test('Batch selection respects scope, no stock-count cap, and pause/resume keeps only completed items',async()=>{
+  const folders=[{id:'g1',codes:many.slice(0,2),name:'常看'}]
+  const groups=batchSources({title:'当前',codes:['sh000300','00700','00700']},{folders,codes:many})
+  assert.deepEqual(groups[0].codes,['00700'])
+  assert.equal(groups[1].codes.length,151)
+  const plan={codes:['00700','601857','603986','688825'],done:new Map()}
+  const task=new AbortController(),events=[]
+  await evaluateBatch(plan,async code=>{
+    if(code==='601857')task.abort()
+    return {code,state:'none'}
+  },task.signal,code=>events.push(code))
+  assert.deepEqual([...plan.done.keys()],['00700'])
+  assert.deepEqual(events,['00700','','601857'])
+  const pending=[]
+  await evaluateBatch(plan,async code=>{
+    pending.push(code)
+    if(code==='603986')throw Error('模拟断网')
+    return {code,state:code==='688825'?'short':'ok'}
+  },new AbortController().signal,()=>{})
+  assert.deepEqual(pending,plan.codes.slice(1))
+  assert.deepEqual([...plan.done.values()].map(d=>d.state),['none','ok','error','short'])
+})
+
+test('Quick search exposes all desktop research tools',()=>{
+  for(const [word,key] of [['分组','folders'],['走势对比','compareQuotes'],['批量优选','batchMatch'],['看板布局','layout']])
+    assert.ok(quickResults(word,{}).some(r=>r.key===key))
 })

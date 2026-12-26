@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {preferences,restore} from '../web/storage.js'
+import {getLayout,layoutKey,layoutOf,savedPage,widths} from '../web/layout.js'
+import {preferences,restore,historyCard} from '../web/storage.js'
 import {chartLayouts,profile,profileKey,saveProfile} from '../web/chartprefs.js'
 import {chartTarget} from '../web/preferences.js'
 import {gridModes,gridOptions,readPoll,pollKey} from '../web/watchgrid.js'
@@ -164,4 +165,42 @@ test('A backup can move or clear both star lists, while an older backup preserve
   assert.deepEqual(s.content,before)
   restore(s,{...values,stars:{indices:[],strategies:[]}})
   assert.deepEqual(preferences(s).stars,{indices:[],strategies:[]})
+})
+
+test('Board layout and group backup round trip, old backups preserve local layout, and route history stays private',()=>{
+  const s=new Store(),layout={font:'large',colors:'green',left:270,right:240,resume:true,double:'expand'}
+  const values={...example(s),layout,folders:[{id:'g1',name:'观察',codes:['300308']}]}
+  s.setItem('gl.lastLocation','#live/quote/603986/day')
+  restore(s,values)
+  assert.deepEqual(getLayout(s),layout)
+  assert.deepEqual(preferences(s),values)
+  assert.equal(JSON.stringify(preferences(s)).includes('603986'),false)
+  const old={...values}
+  delete old.layout;delete old.folders
+  restore(s,old)
+  assert.deepEqual(getLayout(s),layout)
+  assert.deepEqual(preferences(s).folders,values.folders)
+  s.setItem(layoutKey,'invalid')
+  assert.deepEqual(getLayout(s),layoutOf())
+  assert.deepEqual(layoutOf({font:'foo',left:5000,right:5,resume:'yes',colors:null}),layoutOf())
+})
+test('Layout restores only known app pages and keeps a readable center column',()=>{
+  for(const hash of ['#strategies/turtle','#pool/stars','#live/list/my/gabc','#live/601857/week/000001','#live/quote/00700/day','#live/index/hkHSI/day','#pool','#test','#replay/601857/2026-12-25'])
+    assert.equal(savedPage(hash),hash)
+  for(const hash of ['#live/quote/601857/day/match','#live/quote/601857/day/study-ma','#stop','#settings','https://example.org','#live/list/<img>','#live/../../foo'])
+    assert.equal(savedPage(hash),'')
+  for(const total of [1040,1200,1440,1920])for(const side of ['left','right'])for(const ix of [true,false]){
+    const size=widths(total,13,{left:440,right:380},ix,side)
+    assert.ok(size.left>=size.leftMin&&size.right>=size.rightMin)
+    assert.ok(total-size.left-size.right-26>=535)
+    assert.ok(size.left<=size.leftMax&&size.right<=size.rightMax)
+  }
+})
+test('Maintenance offers a local check before any download, escaped failure detail and an explicit refresh',()=>{
+  const h={total:263,done:0,end:'2026-12-25',target:'2026-12-28',sessions:0,phase:'idle',limit:4309255}
+  assert.doesNotMatch(historyCard(h,h.end),/historyStart/)
+  assert.match(historyCard({...h,sessions:1},h.end),/historyStart/)
+  assert.match(historyCard({...h,phase:'running'},h.end),/historyCancel/)
+  assert.match(historyCard({...h,phase:'done',end:h.target},h.end),/reload/)
+  assert.doesNotMatch(historyCard({...h,phase:'failed',message:'<bad>'},h.end),/<bad>/)
 })

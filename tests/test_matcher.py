@@ -28,6 +28,45 @@ class ProtocolTests(unittest.TestCase):
         cls.raw = series(850)
         cls.report = evaluate("600000", cls.raw)
 
+    def test_brief_batch_matches_the_detailed_holdout_without_trades(self):
+        for args in ({},{"catalog":"base"},{"warning":"行情待核"}):
+            full=evaluate("600000",self.raw,**args) if args else self.report
+            summary=evaluate("600000",self.raw,brief=True,**args)
+            for key in ("code","state","picked","candidates","first","end","split","start","catalog","available","models"):
+                self.assertEqual(summary[key],full[key],key)
+            self.assertEqual(summary["hold"],full["hold"]["total"])
+            self.assertNotIn("candles",summary)
+            self.assertEqual([r["model"] for r in summary["rows"]],full["candidates"])
+            for short in summary["rows"]:
+                match=next(r for r in full["rows"] if r["model"]==short["model"])
+                self.assertEqual(short["passed"],match["passed"])
+                self.assertEqual(short["reasons"],match["reasons"])
+                for key in ("total","drawdown","closed"):
+                    self.assertEqual(short[key],match["test"][key])
+        self.assertEqual(evaluate("600000",self.raw[:100],brief=True)["state"],"short")
+
+    def test_comparison_reinvests_reference_change_and_excludes_open_day(self):
+        raw=[["2026-12-22",10.,10.,10.,10.,10.,100,1.,None],
+             ["2026-12-23",5.,5.,5.,5.,5.,200,1.,None],
+             ["2026-12-24",5.,5.5,5.5,5.,5.,150,1.,None],
+             ["2026-12-25",5.,6.,6.,5.,5.5,200,1.,None]]
+        with patch.object(matcher.quotes,"now",return_value=dt.datetime(2026,12,25,14,1)), \
+             patch.object(matcher,"_history",return_value=(raw,"mock","",())):
+            a=matcher.closes("600000")
+            self.assertEqual(a["rows"],[["2026-12-22",10.],["2026-12-23",10.],["2026-12-24",11.]])
+            b=matcher.closes("00700")
+            self.assertEqual(a["rows"],b["rows"])
+            for code in ("","abc","６０００００","sh600000"):
+                with self.assertRaises(ValueError):
+                    matcher.closes(code)
+
+    def test_index_comparison_uses_points_and_hk_cutoff(self):
+        chart=dict(rows=[dict(time=f"2026-12-{d}",c=d*100) for d in (22,23,24,25)],source="mock")
+        with patch.object(matcher.quotes,"now",return_value=dt.datetime(2026,12,25,15,45)), \
+             patch("research.benchmarks.chart",return_value=chart):
+            self.assertEqual(matcher.closes("hkHSI")["rows"][-1],["2026-12-24",2400])
+            self.assertEqual(matcher.closes("sh000001")["rows"][-1],["2026-12-25",2500])
+
     def test_covers_only_single_asset_rules_and_reconciles_nav(self):
         d = self.report
         keys = {r["model"] for r in d["rows"]}

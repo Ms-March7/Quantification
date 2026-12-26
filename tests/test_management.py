@@ -41,6 +41,35 @@ class ManagementTest(unittest.TestCase):
                 if hasattr(mod,name):
                     self.stack.enter_context(patch.object(mod,name,value))
 
+    def test_watch_folders_share_one_revision_and_survive_legacy_clients(self):
+        codes=["600519","00700","00981"]
+        groups=[dict(name="常看",id="g1",codes=codes[:2]),dict(name="港股",id="ghk",codes=codes[1:])]
+        first=app.manage(dict(action="watchSave",codes=codes,revision="",folders=groups))
+        self.assertEqual(app.manage({"action":"watchRead"})["folders"],groups)
+        with self.assertRaises(ValueError):
+            app.manage(dict(action="watchSave",codes=codes,revision="",folders=[]))
+        next_list=app.manage(dict(action="watchSave",codes=codes[::2],revision=first["revision"]))
+        self.assertEqual([g["codes"] for g in next_list["folders"]],[["600519"],["00981"]])
+        removed=app.manage(dict(action="watchSave",codes=next_list["codes"],revision=next_list["revision"],folders=[]))
+        self.assertEqual(removed["codes"],next_list["codes"])
+        self.assertEqual(removed.get("folders",[]),[])
+
+    def test_backup_accepts_optional_layout_and_scoped_folders(self):
+        layout=dict(font="large",colors="green",double="expand",resume=True,left=0,right=260)
+        folder=dict(name="芯片",id="gchip",codes=["600519"])
+        v=dict(example(),folders=[folder],layout=layout,theme="system")
+        preferences.save_backup(v,"")
+        self.assertEqual(preferences.read_backup()["values"],v)
+        for patch_value in (dict(left=-1),dict(font="invalid"),dict(right=True),dict(resume=1),dict(extra="field")):
+            with self.subTest(patch=patch_value),self.assertRaises(ValueError):
+                preferences.validate(dict(v,layout=dict(layout,**patch_value)))
+        for patch_value in (dict(id="g!"),dict(codes=["00981"]),dict(name=" "),(dict(codes=["600519"]*2)),dict(name="全部自选")):
+            with self.subTest(patch=patch_value),self.assertRaises(ValueError):
+                preferences.validate(dict(v,folders=[dict(folder,**patch_value)]))
+        for item in (dict(folder,id="g2"),dict(folder,name="芯片2")):
+            with self.assertRaises(ValueError):
+                preferences.validate(dict(v,folders=[folder,item]))
+
     def test_read_only_start_does_not_create_local(self):
         self.assertEqual(storage.usage()["localBytes"],0)
         self.assertEqual(preferences.revision(),"")

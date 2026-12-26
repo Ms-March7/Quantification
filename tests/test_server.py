@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from app import APP,ASSETS,LocalHTTP,main
-from research.market import ASOF,DB
+from research.market import ASOF,DB,connect,history_end
 from research.rules import Settings
 
 
@@ -65,6 +65,28 @@ class LocalServiceTest(unittest.TestCase):
         self.assertIn(b"matchAction",self.req("/matcher.js"))
         self.assertIn(b".match-summary",self.req("/matcher.css"))
 
+    def test_lightweight_comparison_and_batch_routes(self):
+        sample={"code":"601857","state":"short"}
+        with patch("app.matcher.match",return_value=sample) as match:
+            self.assertEqual(self.req("/api/match-summary?code=601857&period=3y&catalog=all"),sample)
+            match.assert_called_once_with("601857",period="3y",catalog="all",brief=True)
+            self.req("/api/match-summary?code=001",status=400)
+        with patch("app.matcher.closes",return_value=sample) as closes:
+            self.assertEqual(self.req("/api/closes?code=sh000300"),sample)
+            closes.assert_called_once_with("sh000300")
+        with patch("app.matcher.closes",side_effect=ValueError("bad")):
+            self.req("/api/closes?code=600000",status=502)
+
+    def test_history_update_needs_an_explicit_local_post(self):
+        origin={"Origin":f"http://127.0.0.1:{self.http.server_port}"}
+        with patch("app.history_updates.start",return_value={"phase":"checking"}) as start:
+            self.req("/api/storage",{"action":"historyStart"},status=403)
+            self.req("/api/storage",{"action":"historyStart","path":"other"},headers=origin,status=400)
+            self.req("/api/storage",{"action":"historyStatus"},headers=origin)
+            start.assert_not_called()
+            self.assertEqual(self.req("/api/storage",{"action":"historyStart"},headers=origin)["phase"],"checking")
+            start.assert_called_once_with()
+
     def test_repeat_launch_uses_one_service(self):
         port=self.http.server_port
         with self.assertRaises(OSError):
@@ -74,6 +96,9 @@ class LocalServiceTest(unittest.TestCase):
              patch("app.webbrowser.open") as launch:
             main()
             launch.assert_called_once_with(f"http://127.0.0.1:{port}/#pool")
+        with patch("sys.argv",["app.py","--port",str(port),"--open"]), patch("app.webbrowser.open") as launch:
+            main()
+            launch.assert_called_once_with(f"http://127.0.0.1:{port}/")
         self.assertEqual(self.req("/api/ready")["app"],APP)
 
     def test_hk_board_catalog_and_rank_routes(self):
@@ -201,11 +226,18 @@ class LocalServiceTest(unittest.TestCase):
     @unittest.skipUnless(DB.is_file(),"requires the local daily panel")
     def test_summary_and_pool(self):
         info=self.req("/api/info")
-        self.assertEqual((info["series"],info["bars"]),(265,369261))
+        from contextlib import closing
+        with closing(connect()) as db:
+            count=db.execute("SELECT sum(rows) FROM daily").fetchone()[0]
+            latest=db.execute("SELECT last FROM daily WHERE code='300308'").fetchone()[0]
+        self.assertEqual((info["series"],info["bars"]),(265,count))
+        self.assertEqual((info["referenceEnd"],info["end"],info["settings"]["end"]),(ASOF,history_end(),history_end()))
         self.assertEqual(len(info["universe"]),150)
-        self.assertEqual(len(self.req("/api/pool")["rows"]),60)
+        pool=self.req("/api/pool")
+        self.assertEqual(len(pool["rows"])+len(pool["missing"]),60)
+        self.assertEqual(pool["date"],info["end"])
         bars=self.req("/api/stock?code=300308")
-        self.assertEqual(bars["bars"][-1][0],ASOF)
+        self.assertEqual(bars["bars"][-1][0],min(latest,info["end"]))
         self.assertEqual(len(bars["keys"]),len(bars["bars"][0]))
         self.assertEqual(self.req("/api/evidence")["external"]["groups"]["all"]["n"],40)
         self.req("/api/stock?code=unknown",status=400)

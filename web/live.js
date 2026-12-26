@@ -1,4 +1,5 @@
 import {S,breadth,study,isFactor,$,$$,api,groupFromId,groupIds,button,css,date,drawer,ext,empty,esc,icon,loading,main,name,notify,num,opts,remember,pageTitle,row,segment,signed,tag,tone,cash} from './ui.js'
+import {bindBoard} from './layout.js'
 import {watchPlot} from './charts.js'
 import {bases,priceMenu,eventDialog,setPriceView} from './rights.js'
 import {tapeChart,lots,digits,buildTape} from './livechart.js'
@@ -7,8 +8,8 @@ import {centered,windowOf} from './viewport.js'
 import {overlays,inks} from './technicals.js'
 import {bindViewer,bindSize,chartTools,expandChart,paneButtons,loadProfile,saveProfile,profile,scrubBar,zoomBar,updateZoom} from './chartprefs.js'
 
-import {personal,valid,hk,hkGroup,symbol,quoteBatches,liveGroups,marketCodes,visibleMode,matchingSymbols} from './watchlist.js'
-import {labels,readGrid,saveGrid,readPoll,pollKey,speeds,fields,nextSort,ordered,reading,gridBar,gridFooter,gridHead,gridRows,compactHeading,configureGrid} from './watchgrid.js'
+import {personal,members,valid,hk,hkGroup,symbol,quoteBatches,liveGroups,marketCodes,visibleMode,matchingSymbols} from './watchlist.js'
+import {labels,readGrid,saveGrid,readPoll,pollKey,speeds,fields,nextSort,ordered,reading,freshness,patchGrid,folderButton,gridBar,gridFooter,gridHead,gridRows,compactHeading,configureGrid} from './watchgrid.js'
 
 import {HKMarket,marketHeading,marketFooter,marketEmpty,marketSearch,pageSize,scopes as hkScopes} from './hkmarket.js'
 
@@ -47,7 +48,7 @@ function viewGrid(){
   }
   return grid
 }
-const posKey=()=>L.group+'/'+L.grid.market+(inMarket()?'/'+HK.key:'')
+const posKey=()=>L.group+'/'+(activeFolder()?.id||'')+'/'+L.grid.market+(inMarket()?'/'+HK.key:'')
 function savePosition(){
   const box=$('#quoteScroll')
   if(box)L.positions.set(posKey(),[box.scrollLeft,box.scrollTop,window.scrollY])
@@ -73,7 +74,17 @@ const own=()=>L.group==='我的自选'
 const includeHK=()=>!globalThis.GuanlanMobile&&L.grid.market!=='cn'
 const groups=(show=includeHK())=>liveGroups(S.info.groups||{},S.info.hkStocks,show)
 const groupRow=k=>groups()[L.group]?.find(r=>r.code===k)
-const groupCodes=g=>g==='我的自选'?L.personal:(groups(true)[g]||[]).map(r=>r.code)
+export function activeFolder(){
+  return own()&&!L.lookup&&!L.index?personal.folders.find(g=>g.id===L.folder):null
+}
+export function openFolder(id){
+  $('#drawer')?.close()
+  const group=personal.folders.find(g=>g.id===id)
+  const path='#live/list/my'+(group?'/'+id:'')
+  if(group?.codes.length&&group.codes.every(hk)&&!includeHK())setMarket('all')
+  if(location.hash!==path)location.hash=path
+}
+const groupCodes=g=>g==='我的自选'?members(L.personal,activeFolder()):(groups(true)[g]||[]).map(r=>r.code)
 function setMarket(mode){
   if(L.grid.market===mode)return
   L.grid.market=mode
@@ -88,6 +99,7 @@ function rebuildWatch(k){
     if(!HK.failure&&(!HK.ready||L.namesRetry<=Date.now()))loadHKNames()
     return
   }
+  if(k&&own()&&!activeFolder()?.codes.includes(k))L.folder=''
   const codes=groupCodes(L.group)
   setMarket(visibleMode(L.grid.market,L.group,codes,k))
   L.hkCount=codes.filter(hk).length
@@ -157,6 +169,7 @@ function setGroup(g,k,marketChanged=false){
   if(!marketChanged)savePosition()
   HK.cancel();clearTimeout(L.hkInput)
   if(g===hkGroup&&L.group!==hkGroup)L.previousGroup=L.group
+  if(g!=='我的自选')L.folder=''
   L.lookup=false;L.group=g;L.edit=false;L.hkSide=null;rebuildWatch(k)
   L.selected=L.watch.includes(k)?k:L.watch[0]
   L.skip=0;L.packet=null;L.error=''
@@ -191,6 +204,12 @@ export function loadStarNames(){
   if(calls.length)return Promise.all(calls)
 }
 // 与行情共用证券名录，策略优选既不改自选也不切换看板。
+export function studyContext(){
+  const live=S.page==='live'&&!L.stopped
+  const codes=live?watchOrder().filter(valid):personal.codes.slice()
+  return {title:live?(activeFolder()?.name||L.group)+(inMarket()?'第 '+HK.page+' 页':''):'我的自选',
+    selected:live&&L.detail?L.selected:codes[0],codes}
+}
 export function matchSecurity(){
   if(!L.detail||primary()||!valid(L.selected))return null
   return {code:L.selected,name:liveBook()?.name||starName(L.selected)||L.selected}
@@ -363,6 +382,7 @@ function controls(){
    </div>`
 }
 function detailHeader(){
+  const compare=globalThis.GuanlanMobile?'':button('compareQuotes','',icon('chart',15)+'对比','link compare-link','与股票或指数对比走势')
   const match=globalThis.GuanlanMobile||primary()?'':button('matchCurrent','',icon('target',15)+'策略优选','match-launch','用这只证券的日线自动比较策略')
   if(L.index){
     const group={sh000001:'上证综指',sh000016:'上证50'}[L.index.symbol]
@@ -371,14 +391,14 @@ function detailHeader(){
       button('selectTicker',L.index.symbol,icon('left',15)+'返回'+esc(L.index.name),'link')
     const label=primary()?'指数':'ETF'
     return `<div class="detail-nav"><div>${origin}</div><div>
-      ${match}${button('neighbor','-1',icon('left',16),'iconbtn','上一个'+label)}${label}
+      ${compare}${match}${button('neighbor','-1',icon('left',16),'iconbtn','上一个'+label)}${label}
       ${button('neighbor','1',icon('right',16),'iconbtn','下一个'+label)}
       ${button('refresh','',icon('refresh',17),'iconbtn','刷新行情')}</div></div>`
   }
   const back=L.lookup&&L.lookupBack?.startsWith('#live/index/')?'返回指数':'返回列表'
   return `<div class="detail-nav">${button('watchHome','',icon('left',17)+back,'link')}<div>
     ${L.trial?button('endStudy','',esc(S.info.models[L.trial.model])+' · 试看'+icon('close',14),'match-trial','退出试看，恢复原图'):''}
-    ${match}${button('neighbor','-1',icon('left',18),'iconbtn','前一只')+button('neighbor','1',icon('right',18),'iconbtn','后一只')}
+    ${compare}${match}${button('neighbor','-1',icon('left',18),'iconbtn','前一只')+button('neighbor','1',icon('right',18),'iconbtn','后一只')}
     ${button('refresh','',icon('refresh',17),'iconbtn','刷新行情')}</div></div>`
 }
 function setDetail(active,force=false){
@@ -405,7 +425,7 @@ function mobileList(){
 }
 function searchInput(){
   if(I.items.length)return `<form id="addStock" class="search company-find">${icon('search',16)}
-    <input id="watchInput" type="search" aria-label="输入公司名称、拼音首字母或证券代码" placeholder="查公司或加入自选" title="也可输入沪深股票拼音首字母" maxlength="48" autocomplete="off" aria-controls="suggest" aria-expanded="false">
+    <input id="watchInput" type="search" aria-label="输入公司名称、拼音首字母或证券代码" placeholder="名称或代码" title="也可输入沪深股票拼音首字母" maxlength="48" autocomplete="off" aria-controls="suggest" aria-expanded="false">
     <button type="button" data-a="addSearch" aria-label="加入自选" title="加入自选">${icon('plus',17)}</button>
     <div id="suggest" aria-label="匹配结果" hidden></div></form>`
   return `<form id="addStock" class="search">${icon('search',16)}<input id="watchInput" type="search" aria-label="输入沪深六位代码、港股五位代码或名称" placeholder="代码或名称" maxlength="24" autocomplete="off">
@@ -414,13 +434,13 @@ function searchInput(){
 function watchHTML(){
   if(L.index)return I.sidebar()
   const count=L.watch.length===L.total?L.total:L.watch.length+' / '+L.total
-  const market=inMarket(),title=market?'港股市场':L.group
+  const market=inMarket(),title=activeFolder()?.name||(market?'港股市场':L.group)
   if(wide())return `<aside class="panel watchlist watch-wide${market?' hk-market':''}">
     ${gridBar(title,count,viewGrid(),market?marketSearch(HK):searchInput(),L.edit,own(),market?marketHeading(HK):'')}
     <div class="quote-scroll" id="quoteScroll"><table aria-label="${esc(title)}行情" class="q-table${L.grid.compact?' q-compact':''}">
     <thead id="gridHead"></thead><tbody id="gridRows"></tbody></table></div>
     <div class="q-note" id="gridFoot"></div></aside>`
-  return `<aside class="panel watchlist"><div class="section-top"><h2>${esc(title)} <small>${count} 只</small></h2>
+  return `<aside class="panel watchlist"><div class="section-top"><h2>${own()&&!globalThis.GuanlanMobile?folderButton(title):esc(title)} <small>${count} 只</small></h2>
     <div class="watch-tools">${button('refresh','',icon('refresh',16),'iconbtn watch-reload','刷新行情')+ (own()?(globalThis.GuanlanMobile?'':button('starred','watch','排序','link','调整我的自选顺序'))+button('manage','',L.edit?'完成':'管理','link'):L.lookup?'':market?button('watchHome','','列表','link'):button('groupInfo','','成分','link'))}</div></div>
     ${searchInput()}
     <div class="groupstats" id="groupStats"></div><div class="watchcapt"></div>
@@ -452,10 +472,10 @@ function watchRows(){
     }
     const box=$('#quoteScroll'),x=box.scrollLeft,y=box.scrollTop
     const focused=$('#gridRows').contains(document.activeElement)?document.activeElement.dataset:null
-    const rows=gridRows(watchOrder(),L.books,grid,{edit:L.edit,own:own(),issues,names:securityName,
-      saved:isFavorite,selected:L.lastOpened.get(L.group),date})
-    const blank=inMarket()?marketEmpty(HK):button('market','all','显示已保存的 '+L.hkCount+' 只港股','link')
-    css($('#gridRows'),rows||`<tr><td colspan="${fields(grid).length+1}" class="q-empty">${blank}</td></tr>`)
+    const options={edit:L.edit,own:own(),issues,names:securityName,
+      saved:isFavorite,selected:L.lastOpened.get(L.group),date}
+    const blank=inMarket()?marketEmpty(HK):activeFolder()&&!L.total?button('folders','','分组暂无成员 · 编辑分组','link'):button('market','all','显示已保存的 '+L.hkCount+' 只港股','link')
+    patchGrid($('#gridRows'),watchOrder(),L.books,grid,options,`<tr><td colspan="${fields(grid).length+1}" class="q-empty">${blank}</td></tr>`)
     if(focused)$('#gridRows button[data-a="'+focused.a+'"][data-v="'+focused.v+'"]')?.focus({preventScroll:true})
     box.scrollLeft=x;box.scrollTop=y
     if(inMarket())paintHKFooter()
@@ -472,12 +492,12 @@ function watchRows(){
     const b=L.books.get(k),ok=b?.last>0&&b?.prev>0,diff=ok?(b.last/b.prev-1)*100:0
     const missing=issues[symbol(k)]
     const metric=missing?(L.packet?.offline?'无日线':'缺报'):
-      cell==='quote_at'?b?.quote_at.slice(11,16)||'—':reading(b,cell)
+      cell==='quote_at'?b?.quote_at.slice(11,19)||'—':reading(b,cell)
     const color=['change','move'].includes(cell)?tone(diff):''
     const full=b?.name||securityName(k)
     const brief=full.replace(/ETF.+$/,'ETF')
     return `<div class="watchrow ${L.selected===k?'active':''}">
-       <button data-a="selectTicker" data-v="${k}" aria-current="${k===L.selected}" title="${esc(full)}"><span class="stockname"><b>${esc(brief)}</b><small>${hk(k)?'HK ':''}${k}${b?.offline&&b.quote_at.slice(0,10)!==S.info.end?' · '+b.quote_at.slice(0,10):''}${groupRow(k)?.weight?" · "+groupRow(k).weight+"%":""}</small></span>
+       <button data-a="selectTicker" data-v="${k}" aria-current="${k===L.selected}" title="${esc(full)}"><span class="stockname"><b>${esc(brief)}</b><small>${hk(k)?'HK ':''}${k}${b?.offline&&b.quote_at.slice(0,10)!==S.info.end?' · '+b.quote_at.slice(0,10):''}${groupRow(k)?.weight?" · "+groupRow(k).weight+"%":""}${missing?'':freshness(b)}</small></span>
        <strong class="${tone(diff)}">${b?.last>0?num(b.last,digits(b)):'—'}</strong>
        <span class="delta ${color} ${cell==='change'?'':'plain'}">${esc(metric)}</span></button>
        ${L.edit?button('remove',k,icon('close',15),'remove','删除自选 '+k):''}
@@ -830,6 +850,37 @@ function nextPoll(){
   const elapsed=performance.now()-(L.packet?.trading||L.error?L.started:L.receivedAt)
   L.timer=setTimeout(()=>refresh(false),pollDelay(L.packet,L.delay,elapsed||0,!!L.error))
 }
+function applyBooks(p){
+  for(const k of Object.keys(p.issues||{}))L.books.delete(k.slice(2))
+  for(const b of p.books){
+    const code=b.code.slice(2),old=L.books.get(code)
+    const rank=inMarket()&&HK.ranks.get(code)
+    if(b.pb==null&&rank?.valuation_at&&b.quote_at===rank.quote_at&&b.last===rank.last){
+      b.pb=rank.pb;b.valuation_at=rank.valuation_at;b.valuation_source=rank.valuation_source
+    }
+    if(b.name)L.known.set(code,b.name)
+    if(old===b)continue  // Already painted by a completed transport batch.
+    const flag=old?.quote_at>b.quote_at?'来源时间倒退':(b.trading??p.trading)&&old?.quote_at===b.quote_at?'来源时间未变':''
+    if(flag&&!b.flags.includes(flag))b.flags.push(flag)
+    L.books.set(code,b)
+  }
+}
+function partialQuotes(n){
+  let frame=0
+  return (part,codes,first)=>{
+    if(L.stopped||n!==L.seq)return
+    const prior=L.packet||part, issues={...prior.issues}
+    for(const code of codes)delete issues[symbol(code)]
+    L.packet={...prior,received:part.received,trading:part.trading||prior.trading,
+      issues:{...issues,...part.issues},indices:first?part.indices:prior.indices}
+    applyBooks(part)
+    L.packet.books=L.watch.map(k=>L.books.get(k)).filter(Boolean)
+    if(!frame)frame=requestAnimationFrame(()=>{
+      frame=0
+      if(!L.stopped&&n===L.seq&&L.busy)display()
+    })
+  }
+}
 async function refresh(force=true){
   if(L.stopped||document.hidden||L.busy||!quotesVisible())return
   clearTimeout(L.timer)
@@ -838,31 +889,21 @@ async function refresh(force=true){
   const waitForBook=S.info.mobile&&isDay()
   if(!waitForBook&&(force||!L.data))loadTape(force)
   try{
-    const p=L.index?await api('index-snapshot?code='+L.index.symbol):await quoteBatches(L.watch,api,()=>!L.stopped&&n===L.seq,requestIndices())
+    const p=L.index?await api('index-snapshot?code='+L.index.symbol):await quoteBatches(L.watch,api,()=>!L.stopped&&n===L.seq,requestIndices(),S.info.mobile?null:partialQuotes(n))
     if(L.stopped||n!==L.seq)return
     L.packet=p;L.receivedAt=performance.now();L.error=''
     if(L.index){
       for(const i of I.items)if(i.mode!=='daily')L.books.delete(i.symbol)
       for(const q of p.indices)L.books.set(q.code,q)
     }
-    for(const k of Object.keys(p.issues||{}))L.books.delete(k.slice(2))
-    for(const b of p.books){
-      const code=b.code.slice(2),old=L.books.get(code)
-      const rank=inMarket()&&HK.ranks.get(code)
-      if(b.pb==null&&rank?.valuation_at&&b.quote_at===rank.quote_at&&b.last===rank.last){
-        b.pb=rank.pb;b.valuation_at=rank.valuation_at;b.valuation_source=rank.valuation_source
-      }
-      if(b.name)L.known.set(code,b.name)
-      if((b.trading??p.trading)&&old?.quote_at===b.quote_at)b.flags.push('来源时间未变')
-      if(old?.quote_at>b.quote_at)b.flags.push('来源时间倒退')
-      L.books.set(code,b)
-    }
+    applyBooks(p)
     if(waitForBook)loadTape(force||L.data?.warning==='暂缺今日快照')
     else if(!force&&L.data)loadTape(false)
     else paint()
   }catch(err){
     if(n!==L.seq||L.stopped)return
     L.error=err.message
+    for(const book of L.books.values())book.refreshFailed=true
     if(waitForBook)loadTape(force)
   }finally{
     if(n===L.seq&&!L.stopped){
@@ -873,7 +914,7 @@ async function refresh(force=true){
   }
 }
 function address(push=false){
-  const id=groupIds[L.group]||'my'
+  const id=(groupIds[L.group]||'my')+(activeFolder()?'/'+L.folder:'')
   const scope=inMarket()&&(HK.scope!=='all'||HK.page>1)?'/'+HK.scope+(HK.page>1?'/'+HK.page:''):''
   const route=L.index?indexRoute(L.index,L.period,L.selected):L.lookup?'#live/quote/'+L.selected+'/'+L.period:wide()?'#live/list/'+id+scope:mobileList()?'#live':'#live/'+L.selected+'/'+L.period+'/'+id
   if(!L.stopped&&S.page==='live'&&location.hash!==route)history[push?'pushState':'replaceState'](null,'',route)
@@ -1014,7 +1055,15 @@ function findCompany(){
   const [input,pop]=lookupFields()
   if(!input||!pop)return
   input.dataset.dismissed=''
+  L.searchFolder=activeFolder()
   finder.paint(input,pop,S.info,L,()=>loadHKNames(true))
+}
+export function preferredPeriod(){
+  try{
+    const saved=localStorage.getItem('gl.period')
+    if(Object.hasOwn(periods,saved))return saved
+  }catch{}
+  return 'day'
 }
 function openResult(k){
   if(!valid(k))return
@@ -1027,18 +1076,24 @@ function openResult(k){
     savePosition()
     if(!L.index||!I.back.startsWith('#live/quote/'))L.lookupBack=liveOrigin()
   }
-  location.hash='#live/quote/'+k+'/'+(L.detail?L.period:'day')
+  location.hash='#live/quote/'+k+'/'+(L.detail&&!L.index?L.period:preferredPeriod())
 }
 async function saveResult(k){
   if(!valid(k))return
-  if(L.personal.includes(k)){notify('已在个人自选中');return}
-  if(!L.books.has(k)&&!finder.companies?.some(x=>x.code===k)){
+  const folder=activeFolder()
+  if(L.personal.includes(k)&&(!folder||folder.codes.includes(k))){notify(folder?'已在这个分组中':'已在个人自选中');return}
+  if(!L.personal.includes(k)&&!L.books.has(k)&&!finder.companies?.some(x=>x.code===k)){
     try{
       const p=await api('quotes?codes='+k)
       if(!p.books?.some(b=>b.code===symbol(k)))throw Error('未取得该证券报价')
     }catch(e){notify('无法加入自选 · '+e.message);return}
   }
-  await favorite(k)
+  if(folder){
+    if(activeFolder()!==folder){notify('分组已变动，请重新选择');return}
+    const folders=personal.folders.map(g=>g===folder?{...g,codes:[...g.codes,k]}:g)
+    await editWatch('folders',{folders,codes:[...new Set([...personal.codes,k])],revision:personal.revision})
+    notify('已加入「'+folder.name+'」')
+  }else await favorite(k)
   const [input]=lookupFields()
   if(input?.value)findCompany()
 }
@@ -1113,6 +1168,12 @@ export async function addTicker(k){
 }
 async function removeTicker(v){
   if(!own()||!L.watch.includes(v))return
+  const folder=activeFolder()
+  if(folder){
+    const folders=personal.folders.map(g=>g===folder?{...g,codes:g.codes.filter(k=>k!==v)}:g)
+    await editWatch('folders',{folders,revision:personal.revision})
+    notify('已移出分组，仍在全部自选中');return
+  }
   if(L.personal.length===1){notify('至少保留一只自选');return}
   const i=L.watch.indexOf(L.selected)
   try{await changePersonal('remove',v)}
@@ -1287,6 +1348,7 @@ export function liveAction(action,v){
       break
     case 'market':if(['all','hk','cn'].includes(v))changeMarket(v);break
     case 'group':
+      if(v==='我的自选'&&activeFolder()){openFolder('');break}
       if(L.index||L.lookup){
         if(Object.hasOwn(groupIds,v)){
           location.hash='#live/list/'+groupIds[v]
@@ -1376,6 +1438,7 @@ export function renderLive(){
   L.hkCore=Object.fromEntries((S.info.hkStocks||[]).map(r=>[r.code,r.name]))
   I.catalog(S.info)
   I.choices=readChoices()
+  L.folder=route==='list'&&p==='my'?id:id==='my'?child:''
   const next=route==='index'?I.get(p):null
   const lookup=route==='quote'&&I.items.length>0&&valid(p)
   const reset=!!L.index||!!next||!!L.lookup||lookup
@@ -1450,7 +1513,7 @@ export function renderLive(){
    <aside class="panel depth" id="depth"></aside></section>
    <div class="hint-line live-note"><span id="snapAt">腾讯公开行情</span><span>北京时间 · 仅在连续竞价时自动刷新</span></div>`
   setDetail(L.detail);revealGroup()
-  const unfit=fitChartArea()
+  const unfit=fitChartArea(),unbindBoard=bindBoard($('.board'))
   $('#studyToggle').addEventListener('toggle',e=>{
     if(L.stopped||e.currentTarget!==$('#studyToggle'))return
     L.previewID=(L.previewID||0)+1
@@ -1481,7 +1544,7 @@ export function renderLive(){
     if(L.auto||!L.packet)refresh()
   }
   const back=e=>{
-    if($('dialog[open]'))return
+    if($('dialog[open],#quoteMenu'))return
     const target=e.target
     if(target.matches('button[data-a="selectTicker"]')&&!e.altKey&&!e.ctrlKey&&!e.shiftKey&&!e.metaKey&&
         ['ArrowDown','ArrowUp','Home','End'].includes(e.key)){
@@ -1554,7 +1617,7 @@ export function renderLive(){
   document.addEventListener('visibilitychange',visible)
   document.addEventListener('keydown',back,true)
   S.stopLive=()=>{
-    unfit();savePosition();L.pin?.disconnect();HK.cancel();clearTimeout(L.hkInput)
+    unfit();unbindBoard();savePosition();L.pin?.disconnect();HK.cancel();clearTimeout(L.hkInput)
     L.trial=null;L.stopped=true;L.previewID=(L.previewID||0)+1;clearTimeout(L.timer);L.seq++;L.nonce++;L.busy=false;L.loading=null
     clearTimeout(I.refreshTimer)
     document.removeEventListener('focusin',initLookup)

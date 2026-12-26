@@ -17,6 +17,7 @@ SCENES={"live","test","cases","replay","night","proof","trades","fees","guide","
         "ixstarpool","ixstarlist","ixstarpick","ixstarfind","ixstarmove","ixstarlablist","ixstarzero",
         "ixstarpicker","ixstarscope","ixstarselected","ixstarflow","ixstarmini","ixstarcase",
         "ixmatchexits","ixmatchopts","ixmatchbase","ixmatchroll","ixmatchcustom","ixmatch3y","ixmatchgap",
+        "ixfolders","ixfolderlist","ixcompare","ixcomparedark","ixbatch","ixbatchstart","ixlayout","ixdetailwide","ixlarge",
         "ixsettings","ixsettingsquotes","ixsettingschart","ixsettingsdata","ixsettingslive","ixsettingsdark","ixsettingsprice",
         "ixdense","ixoil","ixdarkquote","ixwindow","ixfindhome","ixfindstock","ixfindrule","ixsort","ixmaster","ixmom","ixreverse","ixrevfactor","ixplaysar","ixplaymulti","ixplayconnors",
         "ixmatch","ixmatchday","ixmatchall","ixmatchnone","ixmatchshort","ixmatchtrades",
@@ -64,7 +65,10 @@ class RenderOnly(Handler):
             import {windowOf} from './viewport.js'
             const mode=new URL(import.meta.url).searchParams.get('mode')
             if(['night','labnight','storagedark','quotenight'].includes(mode))document.documentElement.classList.add('dark')
-            const scenes={ixsettings:'settings',ixsettingsdark:'settings',ixsettingsquotes:'settings/quotes',
+            const scenes={ixfolders:'folders',ixfolderlist:'live/list/my/gchip',ixcompare:'compare/601857',
+              ixcomparedark:'compare/603986',ixbatch:'live/list/my',ixbatchstart:'batch',ixlayout:'settings/layout',
+              ixdetailwide:'live/603986/day/my/gchip',ixlarge:'live/list/my',
+              ixsettings:'settings',ixsettingsdark:'settings',ixsettingsquotes:'settings/quotes',
               ixsettingschart:'settings/chart',ixsettingslive:'live/601857/day/000001',ixsettingsprice:'live/index/sh000510/day',
               ixsettingsdata:'settings/data',ixdense:'live/list/memory',ixoil:'live/601857/day/000001',ixdarkquote:'live/603986/day/memory',ixwindow:'test',
               ixfindhome:'live/list/my',ixfindstock:'live/list/my',ixfindrule:'live/list/my',ixstars:'live/index/sh000510/day',ixstarsdark:'live/index/sh000510/day',
@@ -134,6 +138,13 @@ class RenderOnly(Handler):
             if(mode.startsWith('ix')){
               const {personal}=await import('./watchlist.js')
               personal.request=async obj=>{if(obj.action!=='watchRead')throw Error('read-only fixture');return {codes:['600519','588170','000001','00700','00981'],revision:'fixture'}}
+              if(['ixfolders','ixfolderlist','ixcompare','ixcomparedark','ixbatch','ixbatchstart','ixlayout','ixdetailwide','ixlarge'].includes(mode)){
+                const codes=['601857','603986','688825','688008','300308']
+                const folders=[{id:'gchip',name:'存储与光模块',codes:codes.slice(1)},{id:'gfollow',name:'重点跟踪',codes:codes.slice(0,3)}]
+                personal.request=async obj=>{if(obj.action!=='watchRead')throw Error('read-only fixture');return {codes,folders,revision:'fixture'}}
+                if(mode==='ixcomparedark')localStorage.setItem('gl.theme','dark')
+                if(['ixdetailwide','ixlarge'].includes(mode))localStorage.setItem('gl.layout.v1',JSON.stringify({font:'large',colors:'green',left:300,right:230}))
+              }
               if(['ixsettingsdark','ixsettingslive'].includes(mode)){
                 localStorage.setItem('gl.theme','dark')
                 localStorage.setItem('gl.poll',JSON.stringify({delay:10,auto:true}))
@@ -190,6 +201,10 @@ class RenderOnly(Handler):
                 if(!find(selector)){setTimeout(()=>when(selector,run),75);return}
                 run(find(selector))
               }
+              if(mode==='ixbatch')when('#gridRows',async()=>{
+                const {showBatch}=await import('./studies.js')
+                await showBatch()()
+              })
               if(['ixsettingslive','ixsettingsprice'].includes(mode))when('#chartControls .chart-tools',async()=>{
                 const {showPreferences}=await import('./preferences.js')
                 showPreferences('chart',()=>{})

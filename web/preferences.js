@@ -4,10 +4,12 @@ import {watchPreferences,setWatchPreference,liveAction,periods} from './live.js'
 import {fields,labels,gridModes,speeds} from './watchgrid.js'
 import {allowedBasis,chartLayouts,chartSettings,loadProfile,mainOptions,profileKey,saveProfile,styles} from './chartprefs.js'
 import {bases,setPriceView} from './rights.js'
+import {getLayout,saveLayout} from './layout.js'
 import {paneNames} from './technicals.js'
 
 const sections={
   appearance:['monitor','外观与刷新'],
+  layout:['layers','看板布局'],
   quotes:['pulse','行情列表'],
   chart:['bars','K 线与副图'],
   data:['database','策略与数据']
@@ -86,6 +88,22 @@ function chartPage(target){
     ${intra?row('分时图布局',edit('main','调整高度')):''}`
 }
 
+function layoutPage(){
+  const p=getLayout()
+  const width=(name,label,steps)=>{
+    const values=[...new Set([...steps,p[name]])].filter(Boolean).sort((a,b)=>a-b)
+    return picker(name,p[name],{0:'自动',...Object.fromEntries(values.map(n=>[n,n+' px']))},label)
+  }
+  return `<h3 class="reset-section">看盘偏好${edit('defaults','恢复本页默认')}</h3>
+    ${row('行情字号',radios('font',p.font,{small:'小',normal:'标准',large:'大'},'行情字号'),'行情列表、报价和盘口')}
+    ${row('涨跌配色',radios('colors',p.colors,{red:'红涨绿跌',green:'绿涨红跌'},'涨跌配色'))}
+    ${row('双击图表',radios('double',p.double,{reset:'还原范围',expand:'展开图表'},'双击图表'))}
+    ${row('恢复上次页面',toggle('resume',p.resume,'恢复上次页面'),'从首页启动时继续查看上次的证券或页面')}
+    <h3>详情页宽度</h3>
+    <div class="board-setting">${row('左侧列表',width('left','左侧列表宽度',[240,280,320,380,440]))}
+    ${row('右侧盘口',width('right','右侧盘口宽度',[220,260,300,340,380]))}</div>
+    <p class="setting-help">${icon('info',15)}<span>窗口宽于 1080 px 时可拖动分隔线，双击分隔线还原。</span></p>`
+}
 function dataPage(){
   const data=S.info.storage,params=['replay','cases'].includes(S.page)?study():S.params
   const ready=S.info.available.test,model=S.info.models[params.model]
@@ -99,7 +117,7 @@ function dataPage(){
     <div class="setting-usage"><div><b>日线库</b><span>${num(used,2)} / ${num(cap,0)} MiB</span></div>
       <progress aria-label="日线库用量" max="${cap}" value="${Math.min(used,cap)}"></progress>
       <small>本地数据共 ${num(data.localBytes/1048576,2)} MiB，分时和五档仅保存在内存中。</small></div>
-    ${row('本地管理',link('storage','管理与备份'),'备份或恢复设置，校验数据，释放内存缓存')}
+    ${row('本地管理',link('storage','管理与备份'),'更新回测日线、备份与恢复设置、校验数据')}
     <p class="setting-help">${icon('info',15)}<span>自选自动保存到本机。更换浏览器前，请在本地管理中备份偏好和策略。</span></p>`
 }
 
@@ -128,7 +146,7 @@ export function showPreferences(initial,setTheme){
     }
     const p=watchPreferences()
     panel.innerHTML=section==='appearance'?appearancePage(p):section==='quotes'?quotesPage(p):
-      section==='chart'?chartPage(target):dataPage()
+      section==='chart'?chartPage(target):section==='layout'?layoutPage():dataPage()
     panel.scrollTop=0
   }
   function saved(){
@@ -168,6 +186,7 @@ export function showPreferences(initial,setTheme){
     if(!b)return
     const {section:key,edit}=b.dataset
     if(key){section=key;render(true);return}
+    if(edit==='defaults'&&section==='layout'){saveLayout(null);render();saved();return}
     if(edit==='grid'||edit==='indices')liveAction(edit==='grid'?'gridSettings':'chooseIndices','')
     if(edit==='panels'||edit==='main')chartSettings({...target,panelsFirst:edit==='panels'})
     if(edit==='all')setCount($('[name=count]',panel),true)
@@ -175,6 +194,10 @@ export function showPreferences(initial,setTheme){
   root.onchange=e=>{
     const el=e.target,{name,value}=el
     if(!name)return
+    if(section==='layout'){
+      saveLayout({[name]:el.type==='checkbox'?el.checked:['left','right'].includes(name)?Number(value):value})
+      saved();return
+    }
     if(name==='layout'){
       layoutId=value;render();$('[name=layout]',panel).focus({preventScroll:true});return
     }

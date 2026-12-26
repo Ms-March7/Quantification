@@ -32,6 +32,23 @@ def validate_codes(codes):
     return codes
 
 
+def validate_folders(folders,codes):
+    require(isinstance(folders,list))
+    known=set(codes)
+    ids,names=set(),set()
+    for item in folders:
+        require(isinstance(item,dict) and set(item)=={"id","name","codes"})
+        key,name,entries=item["id"],item["name"],item["codes"]
+        require(isinstance(key,str) and re.fullmatch(r"g[a-z0-9]{1,32}",key) and key not in ids)
+        require(isinstance(name,str) and 1<=len(name)<=24 and name.strip()==name
+                and name not in ("我的自选","全部自选") and name.casefold() not in names
+                and not re.search(r"[\x00-\x1f\x7f]",name))
+        require(isinstance(entries,list) and all(isinstance(k,str) and k in known for k in entries)
+                and len(set(entries))==len(entries))
+        names.add(name.casefold())
+        ids.add(key)
+
+
 def read_watch():
     """A missing list is different from a damaged file. Never silently reset the latter."""
     path=checked_file(WATCHLIST)
@@ -42,22 +59,32 @@ def read_watch():
     try:
         require(len(raw)<=LIMIT)
         obj=json.loads(raw.decode("utf-8-sig"))
-        require(isinstance(obj,dict) and set(obj)=={"format","codes"} and obj["format"]==WATCH_FORMAT)
+        require(isinstance(obj,dict) and {"format","codes"}<=set(obj)<={"format","codes","folders"} and obj["format"]==WATCH_FORMAT)
         codes=validate_codes(obj["codes"])
+        folders=obj.get("folders",[])
+        validate_folders(folders,codes)
     except (ValueError,TypeError,RecursionError):
         raise ValueError("local/watchlist.json 无法识别，已保留原文件") from None
     stat=path.stat()
-    return {"codes":codes,"revision":f"{stat.st_mtime_ns}-{stat.st_size}"}
+    return {"codes":codes,"revision":f"{stat.st_mtime_ns}-{stat.st_size}",**({"folders":folders} if folders else {})}
 
 
-def save_watch(codes,previous):
+def save_watch(codes,previous,folders=None):
     validate_codes(codes)
     old=read_watch()
-    if old["codes"]==codes:
+    if folders is None:
+        # Older clients can still edit the watchlist. Keep memberships of the surviving codes.
+        known=set(codes)
+        folders=[dict(g,codes=[k for k in g["codes"] if k in known]) for g in old.get("folders",[])]
+    validate_folders(folders,codes)
+    if old["codes"]==codes and old.get("folders",[])==folders:
         return old
     if old["revision"]!=previous:
         raise ValueError("其他页面已更新自选，请刷新后重试")
-    data=(json.dumps({"format":WATCH_FORMAT,"codes":codes},separators=(",",":"))+"\n").encode()
+    doc={"format":WATCH_FORMAT,"codes":codes}
+    if folders:
+        doc["folders"]=folders
+    data=(json.dumps(doc,ensure_ascii=False,separators=(",",":"))+"\n").encode()
     if len(data)>LIMIT:
         raise ValueError("自选文件过大，已保留原名单")
     ensure_directory(LOCAL)
@@ -109,7 +136,15 @@ def validate_grid(grid):
 
 def validate(values):
     keys={"watch","group","period","theme","price","plans","charts"}
-    require(isinstance(values,dict) and keys<=set(values)<=keys|{"grid","indices","stars","poll"})
+    require(isinstance(values,dict) and keys<=set(values)<=keys|{"grid","indices","stars","poll","folders","layout"})
+    if "layout" in values:
+        layout=values["layout"]
+        require(isinstance(layout,dict) and set(layout)=={"font","colors","double","resume","left","right"}
+                and layout["font"] in ("small","normal","large") and layout["colors"] in ("red","green")
+                and layout["double"] in ("reset","expand") and type(layout["resume"]) is bool)
+        for side,minimum,maximum in (("left",220,440),("right",210,380)):
+            size=layout[side]
+            require(type(size) is int and (size==0 or minimum<=size<=maximum))
     if "poll" in values:
         poll=values["poll"]
         require(isinstance(poll,dict) and set(poll)=={"auto","delay"}
@@ -132,6 +167,8 @@ def validate(values):
     if "grid" in values:
         validate_grid(values["grid"])
     validate_codes(values["watch"])
+    if "folders" in values:
+        validate_folders(values["folders"],values["watch"])
     require(values["group"] in ("我的自选","港股观察") or values["group"] in watchlists())
     require(values["period"] in PERIODS and values["theme"] in ("light","dark","system"))
     price=values["price"]

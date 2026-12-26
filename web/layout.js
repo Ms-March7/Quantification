@@ -1,0 +1,173 @@
+// Desktop preferences are small, independent of the chart profiles, and safe to ignore on mobile.
+import {$,$$,button,esc,icon,notify,remember} from './ui.js'
+import {valid} from './watchlist.js'
+
+export const layoutKey='gl.layout.v1'
+const lastKey='gl.lastLocation'
+const defaults={font:'normal',colors:'red',double:'reset',resume:false,left:0,right:0}
+const clamp=(v,min,max)=>Math.max(min,Math.min(v,max))
+export function layoutOf(value){
+  const size=(v,min,max)=>Number.isInteger(v)&&v>=min&&v<=max?v:0
+  return {font:['small','large'].includes(value?.font)?value.font:'normal',
+    colors:value?.colors==='green'?'green':'red',double:value?.double==='expand'?'expand':'reset',
+    resume:value?.resume===true,left:size(value?.left,220,440),right:size(value?.right,210,380)}
+}
+export function getLayout(store){
+  try{return layoutOf(JSON.parse((store||localStorage).getItem(layoutKey)))}
+  catch{return {...defaults}}
+}
+export function savedPage(hash){
+  if(typeof hash!=='string'||hash.length>130)return ''
+  if(/^#(?:pool(?:\/stars)?|strategies(?:\/[a-z0-9_]+)?|test|cases|live)$/.test(hash)||/^#replay\/\d{6}(?:\/\d{4}-\d{2}-\d{2})?$/.test(hash))return hash
+  if(/^#live\/(list\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+){0,2}|(?:quote\/\d{5,6}|index\/[a-zA-Z0-9_-]+|\d{5,6})\/(?:line|day|week|month|m(?:1|5|15|30|60))(?:\/[a-zA-Z0-9_-]+){0,2})$/.test(hash)&&!hash.includes('/study-')&&!hash.endsWith('/match'))return hash
+  return ''
+}
+function apply(p){
+  const d=document.documentElement.dataset
+  d.font=p.font;d.colors=p.colors;d.double=p.double
+  document.dispatchEvent(new CustomEvent('desk-layout',{detail:p}))
+}
+export function saveLayout(patch){
+  const next=patch?layoutOf({...getLayout(),...patch}):{...defaults}
+  apply(next)
+  remember(layoutKey,JSON.stringify(next))
+  if(!next.resume)try{localStorage.removeItem(lastKey)}catch{}
+  return next
+}
+export function initLayout(){
+  const p=getLayout()
+  apply(p)
+  try{
+    const hash=p.resume&&!location.hash&&savedPage(localStorage.getItem(lastKey))
+    if(hash)history.replaceState(null,'',hash)
+  }catch{}
+  window.addEventListener('pagehide',()=>{
+    const hash=savedPage(location.hash)
+    if(hash&&getLayout().resume)remember(lastKey,hash)
+  })
+  window.addEventListener('storage',e=>{if(e.key===layoutKey)apply(getLayout())})
+  quoteMenu()
+}
+
+// Maintain a useful chart area even when rotating a monitor or moving between screens.
+export function widths(total,gap,p,indices=false,priority='left'){
+  const leftMin=indices?232:220,rightMin=indices?245:210
+  const budget=Math.max(leftMin+rightMin,Math.floor(total-2*gap-535))
+  let left=clamp(p.left||Math.round(total*(indices ? .204:.20)),leftMin,p.left?440:indices?304:298)
+  let right=clamp(p.right||Math.round(total*(indices ? .21:.175)),rightMin,p.right?380:indices?308:275)
+  const over=()=>Math.max(0,left+right-budget)
+  if(priority==='left')right=Math.max(rightMin,right-over())
+  left=Math.max(leftMin,left-over())
+  right=Math.max(rightMin,right-over())
+  return {left,right,leftMin,rightMin,leftMax:Math.min(440,budget-rightMin),rightMax:Math.min(380,budget-leftMin)}
+}
+export function bindBoard(board){
+  if(!board||globalThis.GuanlanMobile)return ()=>{}
+  let pref=getLayout(),drag,frames=0,priority='left'
+  const handles={},index=board.parentElement.classList.contains('index-view')
+  const ac=new AbortController(),signal=ac.signal
+  const measure=()=>widths(board.clientWidth,parseFloat(getComputedStyle(board).columnGap)||0,pref,index,priority)
+  function render(){
+    frames=0
+    const sizes=measure()
+    for(const side of ['left','right']){
+      board.style.setProperty('--'+side+'-width',sizes[side]+'px')
+      const b=handles[side]
+      for(const [k,value] of [['min',sizes[side+'Min']],['max',sizes[side+'Max']],['now',sizes[side]]])b.setAttribute('aria-value'+k,value)
+    }
+  }
+  function schedule(){if(!frames)frames=requestAnimationFrame(render)}
+  for(const side of ['left','right']){
+    const dir=side==='left'?1:-1
+    const b=handles[side]=document.createElement('div')
+    b.className='board-divider '+side;b.tabIndex=0
+    b.setAttribute('role','separator');b.setAttribute('aria-orientation','vertical')
+    b.setAttribute('aria-label',side==='left'?'左侧栏宽度':'右侧栏宽度')
+    b.title='拖动或按左右方向键调整宽度，双击还原'
+    board.append(b)
+    b.onpointerdown=e=>{
+      if(e.button!==0||drag)return
+      e.preventDefault()
+      drag={id:e.pointerId,x:e.clientX,width:measure()[side],original:pref}
+      priority=side
+      b.setPointerCapture(e.pointerId)
+      b.classList.add('dragging')
+    }
+    function size(v,save){
+      const bounds=measure()
+      const patch={[side]:clamp(Math.round(v),bounds[side+'Min'],bounds[side+'Max'])}
+      if(save)saveLayout(patch)
+      else{pref={...pref,...patch};schedule()}
+    }
+    b.onpointermove=e=>{
+      if(drag?.id===e.pointerId)size(drag.width+dir*(e.clientX-drag.x),false)
+    }
+    b.onpointerup=b.onpointercancel=b.onlostpointercapture=e=>{
+      if(drag?.id!==e.pointerId)return
+      const original=drag.original
+      drag=null
+      b.classList.remove('dragging')
+      if(e.type==='pointerup'&&original[side]!==pref[side])saveLayout({[side]:pref[side]})
+      else{pref=original;schedule()}
+    }
+    b.ondblclick=()=>saveLayout({[side]:0})
+    b.onkeydown=e=>{
+      if(!['ArrowLeft','ArrowRight','Home','End','Enter'].includes(e.key))return
+      priority=side
+      e.preventDefault()
+      if(e.key==='Enter'){saveLayout({[side]:0});return}
+      size(e.key==='Home'?0:e.key==='End'?500:measure()[side]+dir*(e.key==='ArrowLeft'?-1:1)*(e.shiftKey?30:8),true)
+    }
+  }
+  const observer=new ResizeObserver(schedule)
+  observer.observe(board)
+  document.addEventListener('desk-layout',e=>{pref=e.detail;schedule()},{signal})
+  render()
+  return ()=>{observer.disconnect();ac.abort();cancelAnimationFrame(frames)}
+}
+function quoteMenu(){
+  let menu,origin
+  function hide(focus=false){
+    if(!menu)return
+    menu.remove();menu=null
+    if(focus)origin?.focus({preventScroll:true})
+  }
+  document.addEventListener('contextmenu',e=>{
+    hide()
+    const row=e.target.closest('#gridRows tr[data-v],#watchRows .watchrow')
+    if(!row||e.shiftKey||$('#drawer').open)return
+    origin=$('button[data-a="selectTicker"]',row)
+    const code=origin?.dataset.v
+    if(!valid(code))return
+    e.preventDefault()
+    const label=$('.stockname b',row)?.textContent||code
+    menu=document.createElement('div')
+    menu.id='quoteMenu'
+    menu.setAttribute('role','group');menu.setAttribute('aria-label','证券快捷操作')
+    menu.innerHTML=`<b>${esc(label)} <small>${code}</small></b>`+
+      button('folders',code,icon('folder',16)+'加入自选分组','')+
+      button('compareQuotes',code,icon('chart',16)+'对比走势','')+
+      button('matchRow',code,icon('target',16)+'策略优选','')+
+      '<button type="button" data-copy>'+icon('book',16)+'复制代码</button>'
+    document.body.append(menu)
+    const rect=origin.getBoundingClientRect()
+    menu.style.left=clamp(e.clientX||rect.left,6,innerWidth-menu.offsetWidth-8)+'px'
+    menu.style.top=clamp(e.clientY||rect.bottom,6,innerHeight-menu.offsetHeight-8)+'px'
+    const items=$$('button',menu)
+    menu.onclick=async e=>{
+      if(!e.target.closest('button'))return
+      const copy=e.target.closest('[data-copy]')
+      hide(true)
+      if(copy)try{await navigator.clipboard.writeText(code);notify('已复制 '+code)}catch{notify('代码 '+code)}
+    }
+    menu.onkeydown=e=>{
+      if(e.key==='Escape'){e.preventDefault();e.stopPropagation();hide(true);return}
+      if(!['ArrowDown','ArrowUp'].includes(e.key))return
+      e.preventDefault();e.stopPropagation()
+      items[(items.indexOf(document.activeElement)+(e.key==='ArrowDown'?1:-1)+items.length)%items.length].focus()
+    }
+    items[0].focus({preventScroll:true})
+  })
+  for(const type of ['pointerdown','focusin','scroll'])document.addEventListener(type,e=>{if(menu&&!menu.contains(e.target))hide()},true)
+  for(const type of ['resize','hashchange','blur'])window.addEventListener(type,()=>hide())
+}

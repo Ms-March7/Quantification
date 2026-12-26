@@ -30,7 +30,11 @@ function begin(stock){
   ctx.host.tabIndex=-1
   ctx.host.focus({preventScroll:true})
   const dialog=$('#drawer')
-  dialog.addEventListener('close',()=>{if(current===ctx&&!dialog.open)cleanup()},{once:true,signal:ctx.request.signal})
+  const observer=new MutationObserver(()=>{
+    if(current===ctx&&(!dialog.open||!ctx.host.isConnected))cleanup()
+  })
+  observer.observe(dialog,{attributes:true,attributeFilter:['open'],childList:true})
+  ctx.request.signal.addEventListener('abort',()=>observer.disconnect(),{once:true})
   return ctx
 }
 const alive=ctx=>ctx===current&&ctx.host.isConnected&&$('#drawer').open
@@ -143,7 +147,10 @@ function shortState(ctx){
 
 export async function showMatcher(stock,options={},prior=null){
   if(!stock||!valid(stock.code))return pickSecurity()
+  const fromBatch=prior?.fromBatch??(current?.fromBatch&&alive(current))
   const ctx=begin(stock)
+  ctx.fromBatch=fromBatch
+  if(fromBatch)$('#drawer .drawer-top').insertAdjacentHTML('afterbegin',button('resumeBatch','',icon('left',14)+'返回批量','link batch-back'))
   ctx.options=options
   const params=new URLSearchParams({code:stock.code,...options})
   css(ctx.host,`<div class="match-state">${loading('正在比较策略…')}<span>只使用已收盘日线</span></div>`)

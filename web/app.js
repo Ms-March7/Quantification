@@ -1,8 +1,9 @@
 import {S,isFactor,$,$$,api,button,css,date,drawer,empty,esc,icon,loading,main,notify,num,remember,resetTable} from './ui.js'
 import {setupStars,showStars,toggleStar} from './starred.js'
 import {personal} from './watchlist.js'
+import {initLayout} from './layout.js'
 import {showQuickFind} from './quickfind.js'
-import {initializeWatch,syncWatch,renderLive,liveAction,liveChange,addTicker,suggestions,matchNames,loadMatchNames} from './live.js'
+import {initializeWatch,syncWatch,activeFolder,starName,renderLive,liveAction,liveChange,addTicker,suggestions,preferredPeriod,matchNames,loadMatchNames} from './live.js'
 import {renderTest,renderTab,renderOrders,redrawEquity,shiftScan} from './dashboard.js'
 
 const pages={live:['pulse','行情看板'],pool:['filter','预选池'],strategies:['layers','策略库'],test:['chart','策略回测'],replay:['bars','个股复盘'],cases:['book','案例核验']}
@@ -38,6 +39,7 @@ export function more(){
   drawer('更多',`<div class="drawer-body app-menu">
     ${item('page','replay','bars','个股复盘','按日期查看历史信号和 K 线')}
     ${item('page','cases','book','案例核验','逐条比较公开记录和模型输出')}
+    ${S.info.mobile?'':item('folders','','folder','自选分组','新建分组、选择成员或调整自选顺序')}
     ${item('planList','','bookmark','我的策略','查看本地方案或导入参数')}
     ${S.info.mobile?'':item('preferences','','gear','设置','外观、刷新、行情列、K 线与副图')}
     ${S.info.mobile?'':item('storage','','database','本地管理','数据校验、设置备份和缓存')}
@@ -122,11 +124,12 @@ async function paint(){
 function navigate(event){
   $('#quickFind')?.close()
   const [tab,code,day]=location.hash.slice(1).split('/')
-  if((tab==='storage'||tab==='settings')&&!S.info.mobile){
+  const tools={settings:'preferences',storage:'storage',compare:'compareQuotes',batch:'batchMatch',folders:'folders'}
+  if(Object.hasOwn(tools,tab)&&!S.info.mobile){
     const previous=event?.oldURL&&new URL(event.oldURL).hash
     history.replaceState(null,'',previous||'#live')
     if(!S.epoch)navigate()
-    handle(tab==='storage'?'storage':'preferences',tab==='settings'?code:'').catch(e=>notify(e.message))
+    handle(tools[tab],['settings','compare'].includes(tab)?code:'').catch(e=>notify(e.message))
     return
   }
   const page=Object.hasOwn(pages,tab)?tab:'live'
@@ -179,7 +182,7 @@ export function quickFind(initial=''){
       if(action==='replay')return handle('page','replay')
       if(['openIndex','openResult'].includes(action)){
         if(S.page==='live')return liveAction(action,key)
-        return go('live/'+(action==='openIndex'?'index/':'quote/')+key+'/day')
+        return go('live/'+(action==='openIndex'?'index/'+key+'/day':'quote/'+key+'/'+preferredPeriod()))
       }
       return handle(action,'')
     }
@@ -187,6 +190,13 @@ export function quickFind(initial=''){
 }
 async function handle(a,v,b){
   if(a==='quickFind')return quickFind()
+  if(['compareQuotes','batchMatch','resumeBatch'].includes(a)&&!S.info.mobile){
+    const studies=await import('./studies.js')
+    if(a==='compareQuotes')return studies.showComparison(v)
+    studies.showBatch(a==='resumeBatch')
+    return
+  }
+  if(a==='folders'&&!S.info.mobile)return (await import('./folders.js')).showFolders(v)
   if(a==='preferences'&&!S.info.mobile){
     const epoch=S.epoch
     const {showPreferences}=await import('./preferences.js')
@@ -207,7 +217,7 @@ async function handle(a,v,b){
     return
   }
   if(a==='starred')return showStars(v)
-  if(['indexStar','strategyStar','watchStar'].includes(a)||a==='saveResult'&&personal.codes.includes(v))
+  if(['indexStar','strategyStar','watchStar'].includes(a)||a==='saveResult'&&!activeFolder()&&personal.codes.includes(v))
     return toggleStar(a,v)
   if(a==='more'){more();return}
   if(a==='storage')return (await import('./storage.js')).storageAction(v,b)
@@ -221,6 +231,7 @@ async function handle(a,v,b){
     S.lab={...S.params};S.labPins=[S.params.model,...(S.labPins||['band']).filter(k=>k!==S.params.model)].slice(0,3)
     go('strategies');return
   }
+  if(a==='matchRow'&&!S.info.mobile)return (await import('./matcher.js')).showMatcher({code:v,name:starName(v)||v})
   if(a.startsWith('match')&&!S.info.mobile)return (await import('./matcher.js')).matchAction(a,v)
   if(a.startsWith('plan'))return (await import('./presets.js')).planAction(a,v,rerun,go)
   if(a.startsWith('lab'))return (await import('./strategies.js')).labAction(a,v,rerun)
@@ -337,7 +348,7 @@ async function boot(){
   try{
     const [info]=await Promise.all([api('info'),initializeWatch()])
     S.info=info
-    if(!info.mobile)setupStars(info)
+    if(!info.mobile){setupStars(info);initLayout()}
     S.params=S.info.settings;S.lastStudy=S.params
     S.info.available??={live:true,strategies:true,pool:true,replay:true,test:true,cases:true}
     S.setupNotice=info.historyIssue?`<section class="panel fresh-setup">

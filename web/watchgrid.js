@@ -103,7 +103,7 @@ export function reading(b,k){
   if(k==='move')return signed(v,digits(b))
   if(k==='amount'||k==='volume')return short(v)
   if(k==='market_cap'||k==='float_cap')return short(v*1e8)
-  if(k==='quote_at')return v.slice(5,16).replace('T',' ')
+  if(k==='quote_at')return v.slice(5,19).replace('T',' ')
   if(k==='turnover'||k==='amplitude')return num(v)+'%'
   if(k==='ratio'||ratios.includes(k)||k==='pb')return num(v)
   return num(v,digits(b))
@@ -140,6 +140,16 @@ export function gridHead(grid,edit){
     ${fields(grid).map(k=>`<th scope="col" aria-sort="${sort(k)}">${headerButton(grid,k,labels[k])}</th>`).join('')}
     ${edit?'<th class="q-action">移除</th>':''}</tr>`
 }
+export function freshness(book){
+  if(!book?.trading||book.offline)return ''
+  const flags=book.flags||[]
+  const late=flags.some(s=>/滞后|非当日/.test(s))||book.age_s>15
+  const uncertain=flags.some(s=>/超前|倒退|时间待核/.test(s))
+  if(!late&&!uncertain&&!book.refreshFailed)return ''
+  const age=Math.round(book.age_s)
+  const label=book.refreshFailed?'上次快照':uncertain?'待核':age>=3600?'旧报':age>=60?'滞后 '+Math.floor(age/60)+' 分':age>0?'滞后 '+age+' 秒':'滞后'
+  return `<span class="quote-age" title="来源时间 ${esc(book.quote_at.replace('T',' ').slice(0,19))}">${label}</span>`
+}
 export function gridRows(codes,books,grid,{edit,own,issues,names,saved,selected,date}){
   const keys=fields(grid)
   return codes.map(code=>{
@@ -151,20 +161,50 @@ export function gridRows(codes,books,grid,{edit,own,issues,names,saved,selected,
     const label=esc(b?.name||names(code))
     const isSaved=!own&&saved(code)
     const star=own?'':starButton('watchStar',code,b?.name||names(code),isSaved)
-    const name=`<span class="stockname"><b>${label}</b><small>${market} ${code}${suffix}</small></span>`
+    const name=`<span class="stockname"><b>${label}</b><small>${market} ${code}${suffix}${missing?'':freshness(b)}</small></span>`
     return `<tr data-a="selectTicker" data-v="${code}" class="${selected===code?'q-last':''}"><td><div>${star}
        <button type="button" aria-label="查看${label} ${code} 的行情" data-a="selectTicker" data-v="${code}">${name}</button>
        </div></td>${keys.map(k=>fieldCell(b,k,grid)).join('')}${edit?'<td class="q-action">'+button('remove',code,icon('minus',16),'q-remove','移除 '+code)+'</td>':''}</tr>`
   }).join('')
 }
+// Reuse rows by code so refreshes preserve focus and only repaint cells whose content changed.
+export function patchGrid(body,codes,books,grid,options,empty){
+  if(!codes.length){if(body.innerHTML!==empty)body.innerHTML=empty;return}
+  const prior=new Map(Array.from(body.rows,row=>[row.dataset.v,row]))
+  const scratch=document.createElement('tbody')
+  let cursor=body.firstElementChild
+  for(const code of codes){
+    const html=gridRows([code],books,grid,options)
+    let row=prior.get(code)
+    if(!row||row._quote!==html){
+      scratch.innerHTML=html
+      const next=scratch.firstElementChild
+      if(!row)row=next
+      else if(row.cells.length!==next.cells.length)row.innerHTML=next.innerHTML
+      else{
+        const cells=Array.from(next.cells)
+        cells.forEach((cell,i)=>{if(!cell.isEqualNode(row.cells[i]))row.cells[i].replaceWith(cell)})
+      }
+      row.className=next.className
+      row._quote=html
+    }
+    prior.delete(code)
+    if(row!==cursor)body.insertBefore(row,cursor)
+    cursor=row.nextElementSibling
+  }
+  for(const row of prior.values())row.remove()
+}
 export function gridModes(grid){
   return Object.fromEntries(Object.entries(modes).filter(([k])=>k!=='custom'||grid.mode===k||grid.custom.join()!==presets.overview.slice(1).join()))
 }
+export const folderButton=title=>button('folders','','<span>'+esc(title)+'</span>'+icon('down',15),'folder-select',title+' · 切换或管理自选分组')
 export function gridBar(group,count,grid,search,edit,own,heading=''){
   return `<div class="q-toolbar">
-    <div class="q-caption">${heading||`<h2>${esc(group)} <small>${count} 只</small></h2>
+    <div class="q-caption">${heading||`<h2>${own?folderButton(group):esc(group)} <small>${count} 只</small></h2>
       <div class="groupstats" id="groupStats"></div>`}</div>
     <div class="q-tools">${search}
+      <div class="q-study">${button('compareQuotes','',icon('chart',16)+'<span>对比</span>','link','多股走势对比')+
+        button('batchMatch','',icon('target',16)+'<span>批量优选</span>','link','逐只筛选并验证策略')}</div>
       <div class="segment q-modes">${Object.entries(gridModes(grid)).map(([k,v])=>button('gridMode',k,v,k===grid.mode?'selected':'')).join('')}</div>
       ${button('gridSettings','',icon('sliders',16)+'列设置','btn','选择行情列和显示顺序')}
       ${heading?'':own?button('starred','watch',icon('sort',15)+'排序','link','调整我的自选顺序')+button('manage','',edit?'完成':'管理','link'):button('groupInfo','','成分','link')}
@@ -173,7 +213,7 @@ export function gridBar(group,count,grid,search,edit,own,heading=''){
 }
 export function gridFooter(grid,hasHK,issues){
   const reset=grid.order?button('watchSort','','恢复默认顺序','link'):''
-  return `<span>${issues?'<span class="warntext">'+issues+' 只缺报</span>　':''}${reset}${reset?'　':''}点行看图表与盘口${grid.showRange?'　·　价格下方圆点表示最新价在日内高低区间的位置':''}</span>
+  return `<span>${issues?'<span class="warntext">'+issues+' 只缺报</span>　':''}${reset}${reset?'　':''}点行看图表与盘口，右键分组或对比${grid.showRange?'　·　价格下方圆点表示最新价在日内高低区间的位置':''}</span>
     <span>${hasHK?'港股按港元显示，可能延迟，排序未换汇　·　':''}成交量按股或份显示　·　缺失值排在最后</span>`
 }
 export function compactHeading(grid){

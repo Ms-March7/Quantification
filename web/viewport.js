@@ -126,7 +126,11 @@ export function bindWindow(host,{get,set,reset,expand}){
     if(blockClick&&e.detail!==0&&!control(e)){e.stopImmediatePropagation();e.preventDefault()}
     blockClick=false
   },{capture:true})
-  on('dblclick',e=>{if(!control(e))reset?.()})
+  on('dblclick',e=>{
+    if(control(e))return
+    if(expand&&globalThis.document?.documentElement?.dataset?.double==='expand')expand()
+    else reset?.()
+  })
   on('keydown',e=>{
     if(e.ctrlKey||e.altKey||e.metaKey||control(e))return
     const key=({'+':'in','=':'in','-':'out','_':'out',ArrowUp:'in',ArrowDown:'out',

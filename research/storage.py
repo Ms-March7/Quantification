@@ -101,7 +101,7 @@ def check_records(db):
 
 def verify():
     """Verify stored content against its own ingest records, independently of current market prices."""
-    from .market import ASOF, connect, membership
+    from .market import ASOF, connect, history_end, membership
     from .distributions import date_of, read_index
     expected = set(membership())
     result = dict(series=0,bars=0,missing=len(expected),distributions=0,actions="missing",
@@ -111,7 +111,8 @@ def verify():
             with closing(connect()) as db:
                 db.execute("BEGIN")
                 counts = check_records(db)
-                covered = {k for k,day in db.execute("SELECT code,asof FROM daily") if day and day>=ASOF}
+                result["asof"]=history_end(db)
+                covered = {k for k,day in db.execute("SELECT code,asof FROM daily") if day and day>=result["asof"]}
                 first,last = db.execute("SELECT min(first),max(last) FROM daily").fetchone()
                 result.update(series=len(counts),bars=sum(n for n,_ in counts.values()),
                               missing=len(expected-covered),first=first or "",last=last or "",
@@ -129,7 +130,7 @@ def verify():
                 if (any(not date_of(d) or d>index["asof"] for d in dates)
                         or dates != sorted(set(dates))):
                     raise ValueError("分派日期无效、重复或乱序")
-            complete = expected-{"hs300"} <= set(stocks) and index["asof"]>=ASOF
+            complete = expected-{"hs300"} <= set(stocks) and index["asof"]>=result["asof"]
             result.update(distributions=sum(map(len,stocks.values())),actions="ok" if complete else "partial")
         except (OSError,TypeError,KeyError,ValueError,EOFError,zlib.error):
             result["actions"]="invalid"

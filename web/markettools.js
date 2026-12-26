@@ -209,7 +209,7 @@ export function lookUp(text,companies,indices=[],known=new Map(),preferred=new S
     Number(!!a.fund)-Number(!!b.fund)||Number(!!a.index)-Number(!!b.index)||
     (a.index?0:otherMarket(a)-otherMarket(b)||a.code.localeCompare(b.code))).slice(0,10)
 }
-export function searchMenu(rows,pending,failed,active=-1){
+export function searchMenu(rows,pending,failed,active=-1,folder=null){
   const note=pending?'正在补全市场名单…':failed?'部分名称暂不可用，可输入代码':!rows.length?'未找到匹配项，试试股票简称或代码':''
   return rows.map(({name,market,code,index,fund,fav},i)=>{
     const title=market+' '+(index?code.slice(2):code)
@@ -218,7 +218,7 @@ export function searchMenu(rows,pending,failed,active=-1){
       <button type="button" data-a="${index?'openIndex':'openResult'}" data-v="${id}" title="${esc(name+' · '+title)}">
         <span class="lookup-market ${index?'is-index':market==='HK'?'is-hk':''}">${index?'指数':fund?'ETF':market==='HK'?'港股':market==='SH'?'沪市':'深市'}</span>
         <span class="lookup-name">${esc(name)}</span><small>${index?code.slice(2):id}</small></button>
-      ${index?starButton('indexStar',code,name,indexStars.has(code)):starButton('saveResult',code,name,fav)}</div>`
+      ${index?starButton('indexStar',code,name,indexStars.has(code)):folder?button('saveResult',code,icon(folder.codes.includes(code)?'check':'plus',16),'iconbtn',folder.codes.includes(code)?'已在分组中':'加入「'+folder.name+'」'):starButton('saveResult',code,name,fav)}</div>`
   }).join('')+(note?'<div class="search-note">'+note+'</div>':'')
 }
 
@@ -268,7 +268,7 @@ export class CompanySearch{
     this.rows=indexField?listed&&rows[0]?.rank>1?[]:rows.filter(r=>!r.fund&&!r.index).slice(0,5):rows
     this.active=current?this.rows.findIndex(r=>r.code===current):-1
     this.previous=text
-    const html=searchMenu(this.rows,waiting.length,L.cnPartial||!L.hkNames||latin&&!this.initials,this.active)
+    const html=searchMenu(this.rows,waiting.length,L.cnPartial||!L.hkNames||latin&&!this.initials,this.active,L.searchFolder)
     pop.hidden=listed&&!this.rows.length
     css(pop,pop.hidden?'':html)
     input.setAttribute('aria-expanded',String(!pop.hidden))

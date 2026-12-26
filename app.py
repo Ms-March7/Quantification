@@ -17,7 +17,8 @@ from urllib.parse import parse_qs,urlsplit
 from research.evidence import evidence,screen
 from research.experiments import analyze,candidates,compare,model_paths
 from research.indicators import FIRST,MODELS,FLOWS
-from research.market import BASE,ASOF,DB,connect,membership,universe
+from research.market import BASE,ASOF,DB,connect,history_end,membership,universe
+from research.updates import HistoryUpdate
 from research.quotes import snapshot,hk_rank
 from research.distributions import calendar
 from research.tape import tape
@@ -32,7 +33,7 @@ WEB=BASE/"web"
 ASSETS={"/":("index.html","text/html"),"/style.css":("style.css","text/css"),
         "/app.js":("app.js","text/javascript"),"/charts.js":("charts.js","text/javascript"),
         "/mark.svg":("mark.svg","image/svg+xml")}
-for script in ("ui","dashboard","cases","live","settings","livechart","pool","strategies","presets","rights","plots","technicals","panels","chartprefs","viewport","storage","watchlist","watchgrid","hkmarket","indexboard","markettools","stars","starred","matcher","quickfind","preferences"):
+for script in ("ui","dashboard","cases","live","settings","livechart","pool","strategies","presets","rights","plots","technicals","panels","chartprefs","viewport","storage","watchlist","watchgrid","hkmarket","indexboard","markettools","stars","starred","matcher","quickfind","preferences","folders","studies","layout"):
     ASSETS[f"/{script}.js"]=(script+".js","text/javascript")
 ASSETS["/strategies.css"]=("strategies.css","text/css")
 ASSETS["/workspace.css"]=("workspace.css","text/css")
@@ -41,6 +42,7 @@ ASSETS["/matcher.css"]=("matcher.css","text/css")
 ASSETS["/stars.css"]=("stars.css","text/css")
 ASSETS["/desktop.css"]=("desktop.css","text/css")
 ASSETS["/preferences.css"]=("preferences.css","text/css")
+ASSETS["/desktools.css"]=("desktools.css","text/css")
 APP="guanlan-local-1"
 work=threading.RLock()
 
@@ -50,15 +52,18 @@ def info():
     ready=set()
     count=bars=0
     issue=False
+    end=ASOF
     if DB.is_file():
         try:
             db=connect()
             try:
+                db.execute("BEGIN")
                 inventory=db.execute("SELECT code,rows,asof FROM daily").fetchall()
+                end=history_end(db)
             finally:
                 db.close()
             counts=sum(n for _,n,_ in inventory)
-            ready={k for k,n,d in inventory if n>0 and d>=ASOF}
+            ready={k for k,n,d in inventory if n>0 and d>=end}
             count,bars=len(inventory),counts
         except (sqlite3.Error,OSError,ValueError,TypeError):
             # The storage panel must remain reachable even if the daily file is damaged.
@@ -68,7 +73,7 @@ def info():
     pools={r["code"] for rows in watchlists().values() for r in rows}|{"hs300"}
     available=dict(test=not bool(required & missing),strategies=not bool(required & missing),
                    pool=not bool(pools & missing),cases=not missing,replay=not missing,live=True)
-    return dict(app=APP,start=FIRST,end=ASOF,settings=Settings().dump(),available=available,missing=len(missing),historyIssue=issue,
+    return dict(app=APP,start=FIRST,end=end,referenceEnd=ASOF,settings=Settings(end=end).dump(),available=available,missing=len(missing),historyIssue=issue,
                 models=MODELS | FACTORS,trends=MODELS,factors=FACTORS,filters=FILTERS,flows=FLOWS,scopes=SCOPES,
                 symbols=symbols,universe=universe(),groups=watchlists(),hkStocks=hk_stocks(),
                 benchmarks=list(benchmarks.catalog().values()),fundsAsOf=benchmarks.ASOF,series=count,bars=bars,storage=usage())
@@ -100,6 +105,9 @@ def release_memory():
         cn_directory.release()
 
 
+history_updates=HistoryUpdate(work, release_memory)
+
+
 def manage(obj):
     if not isinstance(obj,dict):
         raise ValueError("管理请求无效")
@@ -113,11 +121,19 @@ def manage(obj):
         return {"ok":True}
     if obj=={"action":"check"}:
         return verify()
+    if obj=={"action":"historyStart"}:
+        return history_updates.start()
+    if obj=={"action":"historyCancel"}:
+        return history_updates.cancel()
+    if obj=={"action":"historyStatus"}:
+        return history_updates.status()
     with work:
         if obj=={"action":"watchRead"}:
             return preferences.read_watch()
         if set(obj)=={"action","codes","revision"} and obj["action"]=="watchSave":
             return preferences.save_watch(obj["codes"],obj["revision"])
+        if set(obj)=={"action","codes","folders","revision"} and obj["action"]=="watchSave" and isinstance(obj["folders"],list):
+            return preferences.save_watch(obj["codes"],obj["revision"],obj["folders"])
         if obj=={"action":"read"}:
             return preferences.read_backup()
         if set(obj)=={"action","values","revision"} and obj["action"]=="save":
@@ -218,6 +234,7 @@ class Handler(BaseHTTPRequestHandler):
             if path=="/api/storage":
                 with work:
                     data=usage()
+                    data["history"]=history_updates.status()
                     try:
                         data["revision"]=preferences.revision()
                     except (ValueError,OSError):
@@ -225,7 +242,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(data)
             if path=="/api/pool":
                 with work:
-                    data=overview()
+                    data=overview(history_end())
                 return self.reply(data)
             if path=="/api/evidence":
                 with work:
@@ -237,7 +254,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(result)
             if path=="/api/actions":
                 try:
-                    events=calendar(q.get("code",[""])[0])
+                    events=calendar(q.get("code",[""])[0],history_end())
                 except (OSError,ValueError,LookupError,TypeError):
                     return self.reply({"error":"分红记录暂不可用，保留参考价变化标记"},502)
                 return self.reply({"events":events})
@@ -255,13 +272,20 @@ class Handler(BaseHTTPRequestHandler):
                 except (OSError,ValueError,TypeError,LookupError) as e:
                     hint=str(e)[:80] if isinstance(e,ValueError) else "指数行情暂不可用，请稍后重试"
                     return self.reply({"error":hint},502)
-            if path=="/api/match":
+            if path=="/api/closes":
+                try:
+                    return self.reply(matcher.closes(q.get("code",[""])[0]))
+                except (OSError,ValueError,TypeError,LookupError,ArithmeticError):
+                    return self.reply({"error":"暂无可比的收盘数据"},502)
+            if path in ("/api/match","/api/match-summary"):
                 code=q.get("code",[""])[0]
                 if (len(code) not in (5,6) or not code.isascii() or not code.isdigit()
                         or len(code)==6 and code[0] not in "01356"):
                     raise ValueError("请选择沪深股票、ETF 或港股")
                 try:
                     options={k:q[k][0] for k in ("catalog","period","start","end") if k in q}
+                    if path=="/api/match-summary":
+                        options["brief"]=True
                     result=matcher.match(code,**options)
                 except matcher.SelectionError as e:
                     return self.reply({"error":str(e)},400)
@@ -369,9 +393,10 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port",type=int,default=8765)
     parser.add_argument("--open",action="store_true",help="打开本地研究界面")
-    parser.add_argument("--view",choices=("live","strategies","pool","test","replay","cases"),default="live")
+    parser.add_argument("--view",choices=("live","strategies","pool","test","replay","cases"))
     args=parser.parse_args()
     address=f"http://127.0.0.1:{args.port}/"
+    launch=address+("#"+args.view if args.view else "")
     try:
         http=LocalHTTP(args.port)
     except OSError:
@@ -382,12 +407,12 @@ def main():
             ready=False
         if ready:
             if args.open:
-                webbrowser.open(address+"#"+args.view)
+                webbrowser.open(launch)
             return
         raise SystemExit(f"端口 {args.port} 已被占用。请试用 --port {args.port+1}")
     print("本地研究台",address,"  按 Ctrl+C 停止。",flush=True)
     if args.open:
-        webbrowser.open(address+"#"+args.view)
+        webbrowser.open(launch)
     try:
         http.serve_forever(poll_interval=.35)
     except KeyboardInterrupt:

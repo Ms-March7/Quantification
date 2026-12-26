@@ -6,7 +6,7 @@ from functools import lru_cache
 from math import fsum
 from typing import NamedTuple
 from .classic import ADDITIONAL, Technical
-from .market import ASOF, connect, get, universe
+from .market import connect, get, history_end, universe
 
 FIRST = "2022-09-01"
 MODELS = {"confirm": "复合均线确认", "composite": "复合均线交叉", "band": "均线通道", "breakout": "五日突破", "cross": "双均线交叉", "fast": "收盘穿线", **ADDITIONAL}
@@ -200,7 +200,8 @@ def derive(rows):
 def series(code):
     db = connect()
     try:
-        return derive([row for row in get(db,code) if row[0]<=ASOF])
+        end=history_end(db)
+        return derive([row for row in get(db,code) if row[0]<=end])
     finally:
         db.close()
 
@@ -210,14 +211,15 @@ def market():
     """Load the dated panel once and pre-index G events. Additional case stocks are not eligible."""
     universe_rows = universe()
     bench = series("hs300")
-    days = [d for d in bench if FIRST<=d<=ASOF]
-    if not days or days[0]!=FIRST or days[-1]!=ASOF or len(universe_rows)!=150:
+    end=history_end()
+    days = [d for d in bench if FIRST<=d<=end]
+    if not days or days[0]!=FIRST or days[-1]!=end or len(universe_rows)!=150:
         raise ValueError("日期或股票池不完整，请检查本地数据")
     stocks = {code:series(code) for code in universe_rows}
     signals = {m:{d:[] for d in days} for m in MODELS}
     for code, rows in stocks.items():
         for date, bar in rows.items():
-            if date<FIRST or date>ASOF:
+            if date<FIRST or date>end:
                 continue
             if date not in signals["band"]:
                 raise ValueError(f"交易日历不一致 {code} {date}")

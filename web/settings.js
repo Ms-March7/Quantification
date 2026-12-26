@@ -11,7 +11,7 @@ export function form(p,mode='run'){
   const content=`<form id="configuration" data-mode="${mode}"><div class="drawer-body">
     <section><h3>时间和股票池</h3><div class="fields">
     <label>起始日期${day('start')}</label><label>截止日期${day('end')}</label></div>
-    <div class="presets">${button('dates','all','全部区间','mini-btn')+button('dates','front','截至 2024 年','mini-btn')+button('dates','back','2025 年起','mini-btn')+button('dates','year','2026 年','mini-btn')}</div>
+    <div class="presets">${button('dates','all','全部区间','mini-btn')+button('dates','front','截至 2024 年','mini-btn')+button('dates','back','2025 年起','mini-btn')+button('dates','year',i.end.slice(0,4)+' 年','mini-btn')+(i.referenceEnd&&i.end>i.referenceEnd?button('dates','original','原始样本','mini-btn'):'')}</div>
     ${select('scope','固定股票池',i.scopes,p.scope)}
     <p>采用 2022 年中报披露时的持仓名单。每次运行从空仓开始，均线会使用区间前的历史。</p></section>
     ${ranked?`<section><h3>因子选股</h3>
@@ -133,8 +133,8 @@ export async function settingsAction(a,v,rerun){
   }
   if(a==='dates'){
     const f=$('#configuration').elements
-    f.start.value=({back:'2025-01-01',year:'2026-01-01'})[v]||S.info.start
-    f.end.value=v==='front'?'2024-12-31':S.info.end
+    f.start.value=({back:'2025-01-01',year:S.info.end.slice(0,4)+'-01-01'})[v]||S.info.start
+    f.end.value=v==='front'?'2024-12-31':v==='original'?S.info.referenceEnd:S.info.end
   }
   if(a==='quick')return rerun({...S.params,hold:Number(v)})
   if(a==='csv')download(v)

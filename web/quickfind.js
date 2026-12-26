@@ -6,25 +6,29 @@ const shortcuts=[
   ['我的自选','live/list/my','star','自选股 股票'],
   ['指数与 ETF','live/index/sh000001/day','chart','基金 宽基 指数'],
   ['策略优选','matchPick','target','个股优选 自动选策略'],
+  ['走势对比','compareQuotes','chart','多股对比 叠加 指数比较'],
+  ['批量优选','batchMatch','target','自选策略 批量选策略'],
   ['策略回测','test','bars','组合 模拟'],
   ['预选池','pool','filter','行业 主题'],
   ['策略库','strategies','layers','选策略'],
   ['已标星','starred','star','收藏 排序'],
+  ['自选分组','folders','folder','新建分组 自定义分组 管理分组'],
   ['我的策略','planList','bookmark','导入 参数'],
   ['个股复盘','replay','bars','交易记录'],
   ['案例核验','cases','book','先锋复现'],
   ['设置','appearance','gear','偏好 主题 浅色 深色 外观 刷新 自动刷新 间隔'],
+  ['看板布局','layout','layers','字号 双击 侧栏宽度 涨跌配色 恢复上次页面'],
   ['行情列表设置','quotes','sliders','行距 列设置 价格位置 顶部指数'],
   ['K 线与副图','chart','bars','图表设置 均线 复权 前复权 后复权 不复权 分红 除权 副图 K线根数'],
-  ['本地管理','storage','database','备份 数据 缓存'],
+  ['本地管理','storage','database','备份 数据 缓存 更新日线 增量补齐'],
   ['方法与数据','about','info','说明 帮助']
 ]
 const normalize=s=>s.normalize('NFKC').toLowerCase().replace(/\s/g,'')
-const direct=new Set(['storage','starred','planList','about','matchPick','replay'])
+const direct=new Set(['storage','starred','folders','planList','about','matchPick','replay','compareQuotes','batchMatch'])
 export function quickResults(query,models,quotes=[]){
   const q=normalize(query)
   const routes=shortcuts.map(([name,key,pic,words])=>({
-    name,kind:'功能',key,pic,words,action:['appearance','quotes','chart'].includes(key)?'preferences':direct.has(key)?key:'route'
+    name,kind:'功能',key,pic,words,action:['appearance','quotes','chart','layout'].includes(key)?'preferences':direct.has(key)?key:'route'
   }))
   if(!q)return routes.slice(0,4)
   const rows=quotes.map(r=>({

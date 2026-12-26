@@ -5,6 +5,7 @@ import argparse
 import csv
 import datetime as dt
 import gzip
+import io
 import hashlib
 import json
 import math
@@ -48,12 +49,14 @@ def membership():
     return symbols
 
 
-def connect(write=False):
+def connect(write=False, *, existing=False):
     checked_file(DB)
     if not write:
         return sqlite3.connect(DB.as_uri() + "?mode=ro", uri=True)
     from .storage import check_space
     check_space()
+    if existing:
+        return sqlite3.connect(DB.as_uri() + "?mode=rw", uri=True)
     ensure_directory(LOCAL)
     conn = sqlite3.connect(DB)
     initialize(conn)
@@ -68,6 +71,27 @@ def initialize(conn):
     return conn
 
 
+def history_end(conn=None):
+    """Only a complete, committed update may extend the fixed reproduction window."""
+    if conn is None:
+        if not DB.is_file():
+            return ASOF
+        conn=connect()
+        try:
+            return history_end(conn)
+        finally:
+            conn.close()
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='history_state'").fetchone():
+        return ASOF
+    row=conn.execute("SELECT through FROM history_state WHERE id=1").fetchone()
+    if not row:
+        return ASOF
+    end=dt.date.fromisoformat(row[0]).isoformat()
+    if not conn.execute("SELECT 1 FROM daily WHERE code='hs300' AND last>=? AND asof>=?",(end,end)).fetchone():
+        raise ValueError("日线更新标记与交易日历不一致")
+    return max(ASOF,end)
+
+
 def get(conn, code):
     row = conn.execute("SELECT raw_gz FROM daily WHERE code=?", (code,)).fetchone()
     if row is None:
@@ -75,7 +99,7 @@ def get(conn, code):
     return decode(row[0])
 
 
-def parse(raw, key):
+def parse(raw, key, *, closed=None):
     obj = json.loads(raw.decode("gb18030", "replace"))[0]
     if obj.get("status") != 0 or obj.get("code") != key:
         raise ValueError("source identifier or status mismatch")
@@ -92,6 +116,8 @@ def parse(raw, key):
         if not all(math.isfinite(x) for x in (o, c, change, lo, hi, v, amt, tr or 0)):
             raise ValueError("invalid number " + day)
         if v == 0 and key != "zs_000300":
+            if closed is not None:
+                closed.add(day)
             continue
         if not (0 < lo <= min(o,c) <= max(o,c) <= hi and v >= 0 and prev > 0 and amt >= 0):
             raise ValueError(f"invalid prices {day} {rec[:10]}")
@@ -101,7 +127,7 @@ def parse(raw, key):
     return result
 
 
-def download(code, end, start="2021-01-01"):
+def download(code, end, start="2021-01-01", *, limit=2_000_000, closed=None):
     if not re.fullmatch(r"[01356]\d{5}|hs300", code):
         raise ValueError("unsupported market")
     key = "zs_000300" if code == "hs300" else "cn_" + code
@@ -110,10 +136,15 @@ def download(code, end, start="2021-01-01"):
     url = (f"https://q.stock.sohu.com/hisHq?code={key}&start={start}"
            f"&end={end.replace('-','')}&stat=0&order=A&period=d&rt=json")
     with urllib.request.urlopen(url, timeout=12) as req:
-        raw = req.read(2_000_000)
+        raw = req.read(limit+1)
+    if len(raw)>limit:
+        raise ValueError("日线响应超过本次上限")
     if raw.startswith(b"\x1f\x8b"):
-        raw=gzip.decompress(raw)
-    rows = parse(raw, key)
+        with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
+            raw=stream.read(limit+1)
+        if len(raw)>limit:
+            raise ValueError("日线解压后超过本次上限")
+    rows = parse(raw, key, closed=closed)
     if rows[-1][0] > end:
         raise ValueError("unexpected future bars")
     return url, rows

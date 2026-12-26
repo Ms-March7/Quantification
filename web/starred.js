@@ -88,12 +88,13 @@ function status(message,undo){
 export async function toggleStar(action,id){
   const list=action==='indexStar'?indexStars:action==='strategyStar'?strategyStars:null
   const at=(list?list.ids:personal.codes).indexOf(id)
+  const memberships=list?[]:personal.folders.filter(g=>g.codes.includes(id)).map(g=>g.id)
   try{
     if(list){
       if(!list.allowed.has(id))return
       list.set(id,at<0)
     }else await editWatch(at<0?'add':'remove',id)
-    if(at>=0)status(list?'已取消星标':'已从我的自选移除',()=>list?list.set(id,true,at):editWatch('insert',{code:id,at}))
+    if(at>=0)status(list?'已取消星标':'已从我的自选移除',()=>list?list.set(id,true,at):editWatch('insert',{code:id,at,memberships}))
     else if(!list)status(hk(id)?'已加入我的自选 · 港股':'已加入我的自选')
     else if($('#drawer[open]'))status('已标星')
   }catch(e){status(e.message)}

@@ -71,12 +71,19 @@ function prior(store){
 
 // The file belongs to this one local service. Only a pre-upgrade browser list is merged.
 // A later reload must not resurrect a symbol removed on a different tab or browser.
+export const folderKey='gl.watchFolders'
+export function members(codes,folder){
+  if(!folder)return codes
+  const wanted=new Set(folder.codes)
+  return codes.filter(k=>wanted.has(k))
+}
 export class PersonalList{
   constructor(store,request=obj=>api('storage',obj),mobile=false){
     this.store=store
     this.request=request
     this.mobile=mobile
     this.codes=prior(store)||[...defaults]
+    this.folders=[]
     this.revision=null
     this.error=''
     this.queue=Promise.resolve()
@@ -84,10 +91,12 @@ export class PersonalList{
   commit(record){
     if(!record.codes.length||!record.codes.every(valid))throw Error('自选格式不正确')
     this.codes=[...record.codes]
+    this.folders=record.folders||[]
     this.revision=record.revision
     this.error=''
     try{
       this.store.setItem('gl.watch',JSON.stringify(this.codes))
+      this.store.setItem(folderKey,JSON.stringify(this.folders))
       this.store.setItem(diskKey,record.revision)
     }catch{} // A restricted browser can still rely on the local file.
     return this.codes
@@ -124,9 +133,13 @@ export class PersonalList{
     this.queue=update.catch(()=>{})
     return update
   }
-  change(action,value){
+  change(action,value,folders){
     const execute=async()=>{
       if(!this.mobile&&this.revision===null)throw Error('自选文件暂不可用，请刷新后重试')
+      if(action==='folders'){
+        if(value.revision!==this.revision)throw Error('名单已变化，请重新打开分组')
+        return this.commit(await this.request({action:'watchSave',codes:value.codes||this.codes,folders:value.folders,revision:this.revision}))
+      }
       const mutate=prior=>{
         if(action==='reorder'&&(!Array.isArray(value)||!value.every(valid)))throw Error('自选顺序无效')
         const codes=action==='add'?[...new Set([...prior,value])]:
@@ -142,15 +155,18 @@ export class PersonalList{
         this.store.setItem('gl.watch',JSON.stringify(codes))
         return this.codes=codes
       }
+      const rejoin=groups=>action==='insert'&&value.memberships?.length?{folders:(groups||[]).map(g=>
+        value.memberships.includes(g.id)?{...g,codes:[...new Set([...g.codes,value.code])]}:g)}:{}
       try{
-        return this.commit(await this.request({action:'watchSave',codes,revision:this.revision}))
+        const extra=action==='replace'&&folders?{folders}:rejoin(this.folders)
+        return this.commit(await this.request({action:'watchSave',codes,revision:this.revision,...extra}))
       }catch(e){
         // Never replace an entire list from an outdated restore preview. A single edit
         // or relative reorder can be reapplied to the latest version across tabs.
         if(action==='replace')throw e
         const latest=await this.request({action:'watchRead'}).catch(()=>null)
         if(!latest?.codes.length||latest.revision===this.revision)throw e
-        return this.commit(await this.request({action:'watchSave',codes:mutate(latest.codes),revision:latest.revision}))
+        return this.commit(await this.request({action:'watchSave',codes:mutate(latest.codes),revision:latest.revision,...rejoin(latest.folders)}))
       }
     }
     const update=this.queue.then(execute)
@@ -164,7 +180,7 @@ try{store=globalThis.localStorage}catch{}
 export const personal=new PersonalList(store,undefined,!!globalThis.GuanlanMobile)
 
 // Split only the transport. A bad batch never replaces valid quotes in a different batch.
-export async function quoteBatches(codes,request=api,active=()=>true,chosen=null){
+export async function quoteBatches(codes,request=api,active=()=>true,chosen=null,progress=null){
   const size=globalThis.GuanlanMobile?12:48
   if(!codes.length&&chosen?.length){
     if(!active())return null
@@ -182,6 +198,8 @@ export async function quoteBatches(codes,request=api,active=()=>true,chosen=null
       const i=cursor++
       try{results[i]=await request('quotes?'+(i?'':query)+'codes='+chunks[i].join(','))}
       catch(err){results[i]={error:err.message||'报价暂不可用'}}
+      if(progress&&chunks.length>1&&active()&&results[i].books?.length)
+        progress(results[i],chunks[i],i===0)
     }
   }
   await Promise.all(Array.from({length:Math.min(3,chunks.length)},worker))

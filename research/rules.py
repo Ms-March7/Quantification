@@ -5,7 +5,7 @@ import datetime as dt
 import math
 from dataclasses import asdict,dataclass
 from .indicators import FIRST, MODELS, FLOWS
-from .market import ASOF
+from .market import ASOF, history_end
 
 FACTORS = {"momentum":"中期动量","lowvol":"低波动","high52":"接近 52 周高点","reversal":"月度反转"}
 FILTERS = {"all":"三项共振", "g":"仅 G", "ga":"G ＋ 活跃度", "gf":"G ＋ 资金"}
@@ -44,8 +44,9 @@ class Settings:
         for s in (self.start,self.end):
             if not isinstance(s,str) or dt.date.fromisoformat(s).isoformat()!=s:
                 raise ValueError("日期应为 YYYY-MM-DD")
-        if not FIRST<=self.start<self.end<=ASOF:
-            raise ValueError(f"请在 {FIRST} 至 {ASOF} 内选择起止日期")
+        latest=ASOF if FIRST<=self.start<self.end<=ASOF else history_end()
+        if not FIRST<=self.start<self.end<=latest:
+            raise ValueError(f"请在 {FIRST} 至 {latest} 内选择起止日期")
         for k,low,high in [("window",0,60),("slots",1,30),("hold",0,252),("capital",10_000,100_000_000),
                            ("activity",0,30),("floor",-100,100),("slip",0,100),
                            ("commission",0,30),("minimum",0,30)]:
