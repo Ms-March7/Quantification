@@ -53,7 +53,7 @@ def observations(panel, ranked, entry, exit_day):
 def period(panel, model, date, ranked, entry, exit_day):
     buckets = [[] for _ in range(5)]
     x, y, raw_x, raw_y = [], [], [], []
-    direction = -1 if RULES[model]["low"] else 1
+    direction = 1 if model=="blend" else (-1 if RULES[model]["low"] else 1)
     for _, value, group, future, reason in observations(panel, ranked, entry, exit_day):
         if future is not None:
             raw_x.append(direction*round(value, 12))

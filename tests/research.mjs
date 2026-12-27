@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {S} from '../web/ui.js'
+import {customSample,choosePool,initial} from '../web/blend.js'
+import {exportRows,factorText,matchPreset,rankHistory,rankRows,weightParts,warnings} from '../web/blendview.js'
 import {burstHistory,flowLimit,flowStatus,isBurst,monitorStats,parseFlows} from '../web/fundflow.js'
 import {companies,fundRecords,chipReports,policy,reviewed} from '../web/disclosures.js'
 import {orderedRows} from '../web/national.js'
@@ -451,4 +453,92 @@ test('profit transitions do not sort as extreme percentage growth',()=>{
   assert.equal(compare(7,3).value,987)
   assert.equal(earningsChange([{...last,start:'2025-07-01'}],row).label,'+987.00%')
   assert.notEqual(earningsChange([{...last,currency:'USD'}],row).label,'扭亏')
+})
+
+const mixMetrics={pb:{name:'低 PB',group:'估值',unit:'multiple'},roe:{name:'加权 ROE',group:'财务',unit:'percent'},
+  mom60:{name:'60 日动量',group:'量价',unit:'signed'},pvlink:{name:'量价相关',group:'量价',unit:'correlation'}}
+const mixPools={all:{codes:['600001','600002','600003','600004','600005']},memory:{codes:['600001','688825','600004']}}
+const mixExample={pool:'all',basis:'strict',weights:{pb:20,roe:30,mom60:50},coverage:60}
+const mixInfo={start:'2022-09-01',end:'2026-10-28',settings:{start:'2022-09-01',slots:2,capital:100000,commission:2.5,minimum:5,slip:5},
+  blend:{metrics:mixMetrics,pools:mixPools,defaults:mixExample},symbols:{'600001':'样本甲','600004':'样本乙'}}
+
+test('blend watchlist intersects known domestic samples without replacing fixed membership',()=>{
+  const sample=customSample(['00700','600004','159516','688825','688825','123456'],mixPools)
+  assert.deepEqual(sample,['600004','688825'])
+  assert.equal(choosePool({...mixExample,slots:8},'custom',mixPools,sample).slots,1)
+  assert.equal(mixPools.all.codes.length,5)
+})
+test('blend preferences only restore valid numbers and known keys, never saved membership',()=>{
+  const stored={...mixExample,pool:'custom',basis:'lagged',start:'2023-01-01',end:'2026-07-12',latest:true,
+    slots:27,commission:44,slip:15,codes:['600003','600004']}
+  const ready=initial(mixInfo,stored,['600001','600002'])
+  assert.equal(ready.slots,1)
+  assert.equal(ready.pool,'custom')
+  assert.equal(ready.basis,'lagged')
+  assert.equal(ready.end,mixInfo.end)
+  assert.equal(ready.start,'2023-01-01')
+  assert.equal(ready.slip,15)
+  assert.equal(ready.commission,2.5)
+  assert.ok(!('codes' in ready))
+  assert.equal(initial(mixInfo,stored,[]).pool,'all')
+  assert.equal(initial(mixInfo,{...stored,weights:{unknown:34}},[]).basis,'strict')
+  assert.equal(initial(mixInfo,{...stored,weights:{pb:-1}},[]).basis,'strict')
+})
+test('relative weights, factor units and basis labels remain explicit',()=>{
+  const parts=weightParts(mixExample.weights,mixMetrics)
+  assert.deepEqual(parts.map(s=>s.text),['20%','30%','50%'])
+  assert.equal(matchPreset({...mixExample,basis:'lagged',weights:{pb:2,roe:3,mom60:5}},{one:mixExample}),'one')
+  assert.equal(matchPreset({...mixExample,weights:{roe:1}},{one:mixExample}),'own')
+  assert.equal(factorText('pb',4,mixMetrics.pb),'4.00×')
+  assert.equal(factorText('roe',.12,mixMetrics.roe),'12.00%')
+  assert.equal(factorText('mom60',.24,mixMetrics.mom60),'+24.00%')
+  assert.equal(factorText('pvlink',-.3,mixMetrics.pvlink),'-0.300')
+  assert.equal(factorText('pb',null,mixMetrics.pb),'—')
+  const r={periods:[{date:'2024-03-29'}],fixed:true,summary:{},first:'2024-05-31',effective:6}
+  assert.match(warnings(mixExample,{...r,basis:'revised'},0),/修订/)
+  assert.match(warnings(mixExample,{...r,basis:'lagged'},0),/滞后四季/)
+  assert.match(warnings(mixExample,{...r,basis:'strict'},0),/2024.05.31/)
+  assert.match(warnings(mixExample,{...r,fixed:false},0),/幸存者/)
+})
+test('blend rank export follows current view and includes failure reasons and version evidence',()=>{
+  const previous=S.info
+  try{
+    S.info=mixInfo
+    const row={code:'600001',rank:1,picked:true,raw:{pb:1,roe:.12,mom60:.25},points:{pb:90},missing:{},
+      sources:[{kind:'balance',end:'2025-03-31',notice:'2025-04-29',updated:'2025-04-29'}]}
+    const x={date:'2025-05-30',rows:[row],excluded:[{...row,code:'600004',picked:false,reason:'旧版不可核',missing:{roe:'旧版不可核'}}],review:true,valid:true}
+    assert.deepEqual(rankRows(x,'chosen','样本'),[row])
+    assert.deepEqual(rankRows(x,'all','0004'),x.excluded)
+    assert.deepEqual(rankRows(x,'missing','样本甲'),[])
+    const p=initial(mixInfo,null,[])
+    const data=exportRows({...p,fixed:true,pool:'测试',fetched:'2026-10-28'},p,'rank',x,'missing','')
+    assert.equal(data.length,2)
+    assert.equal(data[0].length,data[1].length)
+    assert.ok(data[1].includes('旧版不可核'))
+    assert.ok(data[1].includes('严格时点'))
+    assert.match(data[1].join(' '),/2025-04-29/)
+  }finally{S.info=previous}
+})
+
+test('historical rank strip truncates at the viewed date and flags gaps without future months',()=>{
+  const sample=Array.from({length:16},(_,i)=>({date:'2024-03-'+String(i+1).padStart(2,'0'),n:3,
+    valid:true,ranking:i%2?['A','B','C']:['B','C','D'],codes:[i%2?'A':'B']}))
+  const past=rankHistory(sample,'A','2024-03-14')
+  assert.equal(past.length,12)
+  assert.equal(past[0].date,'2024-03-03')
+  assert.equal(past[0].rank,0)
+  assert.equal(past.at(-1).date,'2024-03-14')
+  assert.equal(past.at(-1).rank,1)
+  assert.equal(past.filter(x=>x.picked).length,6)
+})
+test('daily NAV CSV lists nonadjacent controls in the same order as the chart legend',()=>{
+  const previous=S.info
+  try{
+    S.info=mixInfo
+    const p=initial(mixInfo,null,[])
+    const out=exportRows({...p,control:{total:.23},pool:'测试',fixed:true,curve:[['2025-01-02',1.2,1.1,.94,-.01,.75,1.3]]},p,'curve')
+    assert.deepEqual(out[1].slice(1,7),[1.2,1.1,1.3,.94,-.01,.75])
+    assert.equal(out[0].length,out[1].length)
+    assert.match(out[0][3],/估值/)
+  }finally{S.info=previous}
 })

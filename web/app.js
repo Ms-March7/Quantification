@@ -38,6 +38,7 @@ function headers(){
 export function more(){
   const item=(action,key,pic,title,desc)=>button(action,key,icon(pic,20)+'<span><b>'+title+'</b><small>'+desc+'</small></span>'+icon('right',16),'menu-line')
   drawer('更多',`<div class="drawer-body app-menu">
+    ${S.info.blend?item('page','strategies/blend','layers','多因子选股','估值、财务、量价与组合回测'):''}
     ${S.info.volumeFactors?item('page','strategies/factors','bars','量价因子','月末分组、预测力和股票排名'):''}
     ${item('page','replay','bars','个股复盘','按日期查看历史信号和 K 线')}
     ${item('page','cases','book','案例核验','逐条比较公开记录和模型输出')}
@@ -86,9 +87,16 @@ async function paint(){
     if(!S.info.mobile){
       const [,route,code,model,window]=location.hash.split('/')
       if((S.page==='national'||S.page==='test'&&route==='rotation')&&!S.info.allocations||
+          S.page==='strategies'&&route==='blend'&&!S.info.blend||
           S.page==='strategies'&&route==='factors'&&!S.info.volumeFactors){
         main().innerHTML='<section class="panel fresh-setup"><h2>当前服务仍是旧版</h2><p>双击「启动研究台」即可另开新版，当前回测会保留。如需关闭旧服务，请先导出回测。</p>'+
           button('stop','','停止旧服务','btn')+button('page','live','返回行情','link')+'</section>'
+        return
+      }
+      if(S.page==='strategies'&&route==='blend'){
+        if(!S.info.available.strategies){main().innerHTML=S.setupNotice;return}
+        const mod=await import('./blend.js')
+        if(epoch===S.epoch)await mod.renderBlend(code)
         return
       }
       if(S.page==='strategies'&&route==='factors'){

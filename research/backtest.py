@@ -72,10 +72,14 @@ def setups(panel,cfg,date,i,waiting):
     return len(new),sorted(out,key=lambda x:(-x[1].amount,x[0]))
 
 
-def run(cfg=Settings(), panel=None):
+def run(cfg=Settings(), panel=None, *, ranked=None):
     factor = cfg.model in FACTORS
+    if ranked is not None and (not factor or panel is None):
+        raise ValueError("自定义排名需要明确的股票池和因子组合")
     reviews = {}
-    if factor:
+    if ranked is not None:
+        reviews = ranked
+    elif factor:
         reviews = (factors.rankings(cfg.model,cfg.scope) if panel is None
                    else factors.build(panel,cfg.model,cfg.scope))
     panel = panel or panel_for(cfg.model)

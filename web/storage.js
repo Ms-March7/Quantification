@@ -10,7 +10,8 @@ import {chartLayouts} from './chartprefs.js'
 
 const scopes=chartLayouts.map(layout=>layout.id)
 const rootKey=k=>'gl.view.'+k
-const controls=[sectionKey,'gl.watch',folderKey,'gl.group','gl.period','gl.theme',layoutKey,pollKey,'gl.price',KEY,gridKey,choicesKey,...Object.values(starKeys),...scopes.map(rootKey)]
+const blendKey='gl.blend.v1'
+const controls=[blendKey,sectionKey,'gl.watch',folderKey,'gl.group','gl.period','gl.theme',layoutKey,pollKey,'gl.price',KEY,gridKey,choicesKey,...Object.values(starKeys),...scopes.map(rootKey)]
 
 // Read only the named keys that belong to the research desk, never the whole browser profile.
 export function preferences(store){
@@ -25,13 +26,13 @@ export function preferences(store){
   }
   const grid=read(gridKey,null),indices=read(choicesKey,null)
   const stars=Object.fromEntries(Object.entries(starKeys).map(([k,key])=>[k,read(key,[])]))
-  const layout=read(layoutKey,null),sections=read(sectionKey,null)
+  const layout=read(layoutKey,null),sections=read(sectionKey,null),blend=read(blendKey,null)
   let group=store.getItem('gl.group')||'我的自选'
   if(/^u[a-z0-9]{5,32}$/.test(group)&&!sections?.some(r=>r.id===group)){
     const first=sections?.find(r=>r.show&&sectionGroup(r.id))
     group=first?sectionGroup(first.id):'我的自选'
   }
-  return {stars,...(sections?{sections}:{}),...(layout?{layout}:{}),folders:read(folderKey,[]),poll:readPoll(store),...(indices?{indices}:{}),...(grid?{grid}:{}),watch:read('gl.watch',[...defaults]),group,
+  return {stars,...(blend?{blend}:{}),...(sections?{sections}:{}),...(layout?{layout}:{}),folders:read(folderKey,[]),poll:readPoll(store),...(indices?{indices}:{}),...(grid?{grid}:{}),watch:read('gl.watch',[...defaults]),group,
     period:store.getItem('gl.period')||'line',theme:store.getItem('gl.theme')||'light',
     price:read('gl.price',{basis:'raw',marks:true}),plans:read(KEY,[]),charts}
 }
@@ -44,6 +45,7 @@ export function restore(store,next){
   const previous=next.folders||JSON.parse(before.get(folderKey)||'[]')
   const kept=new Set(next.watch)
   after.set(folderKey,JSON.stringify(previous.map(g=>({...g,codes:g.codes.filter(k=>kept.has(k))}))))
+  after.set(blendKey,next.blend?JSON.stringify(next.blend):before.get(blendKey))
   after.set(sectionKey,next.sections?JSON.stringify(next.sections):before.get(sectionKey))
   after.set(layoutKey,next.layout?JSON.stringify(next.layout):before.get(layoutKey))
   after.set(pollKey,next.poll?JSON.stringify(next.poll):before.get(pollKey))
@@ -81,7 +83,7 @@ export async function restoreAll(store,values,watch){
 
 const mib=n=>num(n/1048576,2)+' MiB'
 const size=n=>n>=1048576?mib(n):n>=1024?num(n/1024,1)+' KiB':n+' B'
-const summary=v=>esc(v.watch.length+' 只自选 · '+(v.sections?v.sections.filter(r=>r.show).length+' 个可见栏目 · ':'')+(v.folders?.length?v.folders.length+' 个分组 · ':'')+(v.stars?v.stars.indices.length+' 个星标指数 · '+v.stars.strategies.length+' 个星标策略 · ':'')+(v.indices?v.indices.length+' 个顶部指数 · ':'')+Object.keys(v.charts).length+' 个图表布局 · '+v.plans.length+' 套策略')
+const summary=v=>esc(v.watch.length+' 只自选 · '+(v.sections?v.sections.filter(r=>r.show).length+' 个可见栏目 · ':'')+(v.folders?.length?v.folders.length+' 个分组 · ':'')+(v.stars?v.stars.indices.length+' 个星标指数 · '+v.stars.strategies.length+' 个星标策略 · ':'')+(v.indices?v.indices.length+' 个顶部指数 · ':'')+Object.keys(v.charts).length+' 个图表布局 · '+v.plans.length+' 套策略'+(v.blend?' · 多因子配置':''))
 const op=(value,label,cls='btn',title='')=>button('storage',value,label,cls,title)
 const line=(name,file,amount)=>`<div class="storage-item"><b>${name}</b><code>${file}</code><span>${amount}</span></div>`
 const post=(action,fields={})=>api('storage',{action,...fields})
@@ -143,6 +145,7 @@ function storageView(data,values){
       <div class="storage-detail">
         ${line('日线行情','market.sqlite3',num(S.info.bars,0)+' 根')}
         ${line('分红记录','actions.json.gz',b.actions?size(b.actions):'按需查询')}
+        ${b.fundamentals?line('因子财报与市值','fundamentals.json.gz',size(b.fundamentals)):''}
         ${line('回测表格','reports/',data.reports?data.reports+' 份 · '+size(b.reports):'未生成')}
         ${line('自选名单','watchlist.json',b.watchlist?size(b.watchlist):'编辑后保存')}
         ${line('设置备份','settings.json',backed?size(b.settings):'未备份')}
@@ -155,7 +158,7 @@ function storageView(data,values){
     <section>
       <h3>个人设置</h3>
       <div class="storage-summary">${values?summary(values):'暂时无法读取当前浏览器的偏好'}</div>
-      <p>${data.revision===null?'设置文件路径异常，已停用写入。':backed?'上次备份 '+esc(when)+'。':'尚未备份。'}自选与自选分组自动保存在本机文件中。行情栏目及成员保存在当前浏览器，换浏览器或端口前请备份。备份还含星标及顺序、顶部指数、行情列与排序、主题、看板布局、刷新、图表、复权和策略。</p>
+      <p>${data.revision===null?'设置文件路径异常，已停用写入。':backed?'上次备份 '+esc(when)+'。':'尚未备份。'}自选与自选分组自动保存在本机文件中。行情栏目及成员保存在当前浏览器，换浏览器或端口前请备份。备份还含星标及顺序、顶部指数、行情列与排序、主题、看板布局、刷新、图表、复权、策略和多因子配置。</p>
       <div class="storage-actions">
         <button class="btn primary" data-a="storage" data-v="save" ${!values||data.revision===null?'disabled':''}>${icon('download',16)}备份设置</button>
         <button class="btn" data-a="storage" data-v="restore" ${!backed?'disabled':''}>${icon('reset',16)}恢复设置</button>
@@ -164,7 +167,7 @@ function storageView(data,values){
     </section>
     <section class="storage-tools">
       <h3>维护</h3>
-      ${op('check',icon('shield',19)+'<span><b>校验数据</b><small>核对日线条数、内容摘要和分派日期</small></span>'+icon('right',16),'menu-line')}
+      ${op('check',icon('shield',19)+'<span><b>校验数据</b><small>核对日线、分派日期和因子财报缓存</small></span>'+icon('right',16),'menu-line')}
       ${op('release',icon('refresh',18)+'<span><b>释放内存缓存</b><small>清空服务端计算缓存，保留文件与设置</small></span>'+icon('right',16),'menu-line')}
       <div id="storageStatus" aria-live="polite"></div>
       <p>分时、五档和页面回测仅驻留内存。磁盘余量接近 2 GiB 时暂停写入。浏览器下载的文件由你自行保存。</p>
@@ -233,7 +236,10 @@ export async function storageAction(action,button){
         missing:'未准备本地日线',invalid:'日线校验失败，请检查历史库',partial:`日线缺少 ${r.missing} 条有效序列`}
       const rights={ok:`${num(r.distributions,0)} 条分派记录日期正常`,
         missing:'未建分红索引，可按需查询',partial:'分红索引未覆盖完整样本',invalid:'分红索引校验失败'}
-      status(daily[r.daily]+'。'+rights[r.actions]+'。',r.daily!=='ok'||r.actions==='invalid'||r.actions==='partial')
+      const accounts={ok:`因子财报 ${num(r.companies,0)} 只，与日线截止日一致`,
+        partial:'因子财报待更新，请在多因子选股页同步',invalid:'因子财报缓存校验失败，请先保留原文件'}
+      status(daily[r.daily]+'。'+rights[r.actions]+'。'+(accounts[r.fundamentals]?accounts[r.fundamentals]+'。':''),
+        r.daily!=='ok'||['invalid','partial'].includes(r.actions)||['invalid','partial'].includes(r.fundamentals))
     }else if(action==='save'||action==='restore'){
       const revision=S.info.storage.revision
       let current

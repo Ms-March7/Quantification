@@ -241,3 +241,18 @@ test('Only allow recognised library and single study paths when resuming the des
   for(const path of ['#etf/600000','#etf/peers','#etf/159516/unlisted','#pool/industry/../123456','#test/one/159516/sar/validation?x','#test/one/0000'])
     assert.equal(savedPage(path),'')
 })
+
+test('backing up factor choices includes no secondary stock list and supports older settings',()=>{
+  const store=new Store(),old=example(store)
+  const rules={weights:{pe:10,turn20:10},basis:'lagged',pool:'custom',preferred:8,slots:1,latest:true}
+  store.setItem('gl.blend.v1',JSON.stringify(rules))
+  const copy=preferences(store)
+  assert.deepEqual(copy.blend,rules)
+  restore(store,old)
+  assert.deepEqual(preferences(store).blend,rules)
+  store.removeItem('gl.blend.v1')
+  restore(store,copy)
+  assert.deepEqual(preferences(store).blend,rules)
+  assert.equal(savedPage('#strategies/blend/600519'),'#strategies/blend/600519')
+  assert.equal(savedPage('#strategies/blend/00700'),'')
+})

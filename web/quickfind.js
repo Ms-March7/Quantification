@@ -13,6 +13,7 @@ const shortcuts=[
   ['个股持仓','national/positions','layers','国新 诚通 证金 国家队持股 股东'],
   ['ETF 申赎','national/flows','funds','申购 赎回 折溢价 iopv 份额 ETF申购'],
   ['ETF 轮动','test/rotation','chart','配置 资产 轮动'],
+  ['多因子选股','strategies/blend','layers','财务因子 估值因子 量价选股 价值 质量 盈利 组合 回测 权重 PE PB ROE'],
   ['量价因子','strategies/factors/relvol','bars','量价 选股 因子分析 放量 缩量 换手率 流动性 RankIC IC ICIR 分组收益 因子检验'],
   ['行业选股','pool/industry','filter','成分股 按行业筛选'],
   ['编辑栏目','sections','edit','菜单 添加栏目 排序'],

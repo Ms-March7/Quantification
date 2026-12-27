@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 import app
-from research import distributions, market, paths, preferences, storage
+from research import distributions, fundamentals, market, paths, preferences, storage
 from research.codec import encode, digest
 from research.rules import Settings
 
@@ -35,11 +35,31 @@ class ManagementTest(unittest.TestCase):
         self.db=self.local/"market.sqlite3"
         self.actions=self.local/"actions.json.gz"
         names=dict(BASE=self.root,DATA=self.root/"data",LOCAL=self.local,REPORTS=self.local/"reports",
-                   DOCS=self.root/"docs",DB=self.db,ACTIONS=self.actions,PREFERENCES=self.file,WATCHLIST=self.local/'watchlist.json',FILE=self.actions)
-        for mod in (paths,storage,preferences,market,distributions,app):
+                   DOCS=self.root/"docs",DB=self.db,ACTIONS=self.actions,FUNDAMENTALS=self.local/"fundamentals.json.gz",
+                   PREFERENCES=self.file,WATCHLIST=self.local/'watchlist.json',FILE=self.actions)
+        for mod in (paths,storage,preferences,market,distributions,fundamentals,app):
             for name,value in names.items():
                 if hasattr(mod,name):
                     self.stack.enter_context(patch.object(mod,name,value))
+
+    def test_backup_preserves_blend_rules_without_an_extra_list_of_codes(self):
+        profile=dict(pool="custom",weights={"pb":2,"turn20":3},basis="lagged",slots=2,preferred=8,
+                     start="2023-01-04",end="2024-12-31",latest=True,capital=100000,coverage=70,
+                     commission=2.5,slip=7,minimum=5)
+        v=dict(example(),blend=profile)
+        preferences.save_backup(v,"")
+        self.assertEqual(preferences.read_backup()["values"],v)
+        for extra in ({"codes":["000001"]},{"weights":{"roe":False}},{"preferred":50},{"latest":1}):
+            with self.assertRaises(ValueError):
+                preferences.validate(dict(v,blend=profile|extra))
+
+    def test_check_includes_optional_financial_file_and_flags_damage(self):
+        self.stack.enter_context(patch.object(market,'membership',return_value={}))
+        self.assertEqual(storage.verify()["fundamentals"],"missing")
+        self.local.mkdir()
+        fundamentals.FUNDAMENTALS.write_bytes(b"broken")
+        self.assertEqual(storage.verify()["fundamentals"],"invalid")
+        self.assertEqual(storage.usage()["breakdown"]["fundamentals"],6)
 
     def test_watch_folders_share_one_revision_and_survive_legacy_clients(self):
         codes=["600519","00700","00981"]

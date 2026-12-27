@@ -11,6 +11,7 @@ LOCAL = BASE / "local"
 REPORTS = LOCAL / "reports"
 DB = LOCAL / "market.sqlite3"
 ACTIONS = LOCAL / "actions.json.gz"
+FUNDAMENTALS = LOCAL / "fundamentals.json.gz"
 PREFERENCES = LOCAL / "settings.json"
 WATCHLIST = LOCAL / "watchlist.json"
 LEDGERS = ("组合净值.csv", "交易清单.csv", "对照实验.csv")

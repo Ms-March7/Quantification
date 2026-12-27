@@ -12,7 +12,7 @@ import tempfile
 import zlib
 
 from .codec import decode, digest
-from .paths import ACTIONS, BASE, DATA, DB, LOCAL, PREFERENCES, WATCHLIST, REPORTS, checked_file, linked_entry
+from .paths import ACTIONS, BASE, DATA, DB, FUNDAMENTALS, LOCAL, PREFERENCES, WATCHLIST, REPORTS, checked_file, linked_entry
 
 MIB = 1024**2
 DATA_CAP = 32*MIB
@@ -45,12 +45,14 @@ def _project_files():
 
 
 def usage():
-    breakdown = dict(market=0, actions=0, reports=0, settings=0, watchlist=0, localOther=0, evidence=0, other=0)
+    breakdown = dict(market=0, actions=0, fundamentals=0, reports=0, settings=0, watchlist=0, localOther=0, evidence=0, other=0)
     report_count = 0
     for folder, name, size in _project_files():
         f = folder/name
         if f == DB or (folder == LOCAL and name in {DB.name+x for x in ("-wal","-journal","-shm")}):
             section = "market"
+        elif f == FUNDAMENTALS:
+            section = "fundamentals"
         elif f == ACTIONS:
             section = "actions"
         elif f == WATCHLIST:
@@ -120,7 +122,7 @@ def verify():
     from .distributions import date_of, read_index
     expected = set(membership())
     result = dict(series=0,bars=0,missing=len(expected),distributions=0,actions="missing",
-                  daily="missing",asof=ASOF,first="",last="")
+                  daily="missing",asof=ASOF,first="",last="",fundamentals="missing",companies=0)
     if DB.is_file():
         try:
             with closing(connect()) as db:
@@ -149,12 +151,21 @@ def verify():
             result.update(distributions=sum(map(len,stocks.values())),actions="ok" if complete else "partial")
         except (OSError,TypeError,KeyError,ValueError,EOFError,zlib.error):
             result["actions"]="invalid"
+    if FUNDAMENTALS.is_file():
+        from . import fundamentals
+        try:
+            doc=fundamentals.load()
+            complete=(result["daily"]=="ok" and doc["end"]==result["asof"]
+                      and set(doc["stocks"])==set(fundamentals.universe()))
+            result.update(fundamentals="ok" if complete else "partial",companies=len(doc["stocks"]))
+        except (OSError,TypeError,ValueError,EOFError,OverflowError,RecursionError):
+            result["fundamentals"]="invalid"
     return result
 
 
 if __name__=="__main__":
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--check",action="store_true",help="离线校验行情记录和分红索引")
+    cli.add_argument("--check",action="store_true",help="离线校验行情记录、分红索引和因子财报")
     args = cli.parse_args()
     data = usage()
     print(f"项目 {data['bytes']/MIB:.2f} MiB · local {data['localBytes']/MIB:.2f} MiB · 可用 {data['free']/MIB/1024:.1f} GiB")
@@ -165,5 +176,7 @@ if __name__=="__main__":
         answer = verify()
         print(f"日线 {answer['daily']} · {answer['series']} 条序列 · {answer['bars']:,} 根 K 线 · 缺 {answer['missing']} 条序列")
         print(f"分红 {answer['actions']} · {answer['distributions']:,} 条记录")
-        if answer["daily"]!="ok" or answer["actions"]=="invalid":
+        if answer["fundamentals"]!="missing":
+            print(f"因子财报 {answer['fundamentals']} · {answer['companies']} 只样本")
+        if answer["daily"]!="ok" or "invalid" in (answer["actions"],answer["fundamentals"]):
             raise SystemExit(1)

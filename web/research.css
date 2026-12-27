@@ -466,7 +466,8 @@
 /* The live quote inspector keeps the chart and the selected security in view. */
 #drawer:has(#quoteDetails){width:min(539px,100vw);font-variant-numeric:tabular-nums}
 #drawer:has(#quoteDetails) .drawer-top{padding-block:17px 10px;border:0}
-#drawer:has(#quoteDetails) .drawer-top h2{font-size:20px}
+#drawer:has(#quoteDetails) .drawer-top h2{font-size:20px;flex-wrap:wrap}
+#drawer:has(#quoteDetails) .drawer-top h2 a{margin-left:8px;font-size:12px}
 #drawer:has(#quoteDetails) .drawer-top small{font-size:13px;color:var(--muted);font-weight:480;margin-left:6px}
 .qd-top,.qd-nav,.qd-last,.qd-times,.qd-fin-head,.qd-legend,.qd-tools,.qd-range,#quoteDetails h3{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .qd-top{margin:0 0 12px;flex-wrap:wrap}
@@ -793,3 +794,22 @@
 .qd-check thead th{font-weight:450;color:var(--muted);border-block:1px solid var(--line)}
 #quoteDetails .qd-check p{font-size:12px;margin-block:2px 0;padding:4px 11px 10px;line-height:1.65}
 .vq-ttm.link{margin:0 0 10px;padding:3px 0}
+
+/* Keep the research shortcuts and trading controls on one line on laptop displays. */
+@media(min-width:970px) and (max-width:1400px){
+  .desktop [data-page="test"] .page-title:has(.go-industry) .actions .btn{padding-inline:10px}
+  .desktop [data-page="test"] .page-title:has(.go-industry) .actions .export span{display:none}
+  .desktop [data-page="test"] .page-title:has(.go-industry) .actions{gap:6px}
+  .desktop [data-page="test"] .page-title:has(.go-industry) h1{gap:7px}
+  .desktop [data-page="test"] .page-title:has(.go-industry) .datebtn{gap:5px}
+}
+@media(min-width:970px) and (max-width:1140px){
+  .desktop [data-page="test"] .page-title h1 .go-industry{padding-inline:5px}
+  .desktop [data-page="test"] .page-title h1 .go-industry .icon{display:none}
+}
+
+@media(max-width:1060px){
+  .desktop .page-title:has(.go-industry){flex-wrap:wrap;row-gap:10px}
+  .desktop .page-title:has(.go-industry) h1{flex-wrap:wrap;row-gap:6px}
+  .desktop .page-title:has(.go-industry)>.actions{flex-shrink:0;max-width:100%}
+}

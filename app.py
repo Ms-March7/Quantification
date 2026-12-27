@@ -28,14 +28,14 @@ from research.rules import Settings,FILTERS,SCOPES,FACTORS
 from research.storage import usage,verify
 from research.paths import LOCAL, ensure_directory
 from research import preferences,hk_directory,cn_directory,benchmarks,matcher,instruments,simulation
-from research import etf_monitor,rotation,officials,factor_lab,volume_profile,financials,valuation
+from research import etf_monitor,rotation,officials,factor_lab,volume_profile,financials,valuation,blend,fundamentals
 
 WEB=BASE/"web"
 ASSETS={"/":("index.html","text/html"),"/style.css":("style.css","text/css"),
         "/app.js":("app.js","text/javascript"),"/charts.js":("charts.js","text/javascript"),
         "/mark.svg":("mark.svg","image/svg+xml")}
 for script in ("ui","dashboard","cases","live","settings","livechart","pool","strategies","presets","rights","plots","technicals","panels","chartprefs","viewport","storage","watchlist","watchgrid","hkmarket","indexboard","markettools","stars","starred","matcher","quickfind","preferences","folders","studies","layout","quoteclock","sparkline","alerts","alertpanel","sections","library","single","diagnostics",
-               "national","fundflow","disclosures","rotation","stability","factorlab","volume","quotedetail","valuation","valuegroup"):
+               "national","fundflow","disclosures","rotation","stability","factorlab","volume","quotedetail","valuation","valuegroup","blend","blendview"):
     ASSETS[f"/{script}.js"]=(script+".js","text/javascript")
 ASSETS["/strategies.css"]=("strategies.css","text/css")
 ASSETS["/workspace.css"]=("workspace.css","text/css")
@@ -47,6 +47,7 @@ ASSETS["/preferences.css"]=("preferences.css","text/css")
 ASSETS["/invest.css"]=("invest.css","text/css")
 ASSETS["/desktools.css"]=("desktools.css","text/css")
 ASSETS["/research.css"]=("research.css","text/css")
+ASSETS["/blend.css"]=("blend.css","text/css")
 APP="guanlan-local-1"
 work=threading.RLock()  # Historical calculations and publication of a new daily snapshot.
 settings_lock=threading.RLock()  # Watchlists and preferences never wait for portfolio calculations.
@@ -81,7 +82,7 @@ def info():
     available=dict(test=not bool(required & missing),strategies=not bool(required & missing),
                    pool=not bool(pools & missing),cases=not missing,replay=not missing,live=True)
     return dict(app=APP,start=FIRST,end=end,referenceEnd=ASOF,settings=Settings(end=end).dump(),available=available,missing=len(missing),historyIssue=issue,
-                models=MODELS | FACTORS,volumeFactors=factor_lab.RULES,quoteDetails=True,valuationHistory=True,disclosedPB=True,shortSeries=short_series,allocations=rotation.METHODS,trends=MODELS,factors=FACTORS,filters=FILTERS,flows=FLOWS,scopes=SCOPES,
+                models=MODELS | FACTORS,volumeFactors=factor_lab.RULES,blend=blend.info(),quoteDetails=True,valuationHistory=True,disclosedPB=True,shortSeries=short_series,allocations=rotation.METHODS,trends=MODELS,factors=FACTORS,filters=FILTERS,flows=FLOWS,scopes=SCOPES,
                 symbols=symbols,universe=universe(),groups=watchlists(),hkStocks=hk_stocks(),
                 library=instruments.directory(),benchmarks=list(benchmarks.catalog().values()),fundsAsOf=benchmarks.ASOF,series=count,bars=bars,storage=usage())
 
@@ -111,6 +112,8 @@ def release_memory():
         matcher.release()
         volume_profile._profile.cache_clear()
         financials._load.cache_clear()
+        fundamentals._read.cache_clear()
+        blend._extra.cache_clear()
         valuation.release()
         hk_directory.release()
         cn_directory.release()
@@ -170,7 +173,7 @@ class LocalHTTP(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version="Guanlan/3"
+    server_version="Guanlan/4"
     sys_version=""
     def log_message(self,*args):
         pass
@@ -227,6 +230,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"app":APP,"end":ASOF})
             if path=="/api/info":
                 return self.reply(info())
+            if path=="/api/fundamentals":
+                return self.reply(fundamentals.update.status())
             if path=="/api/valuation":
                 params=parse_qs(url.query,keep_blank_values=True,max_num_fields=3)
                 if "code" not in params or set(params)-{"code","metric","basis"} or any(len(v)!=1 for v in params.values()):
@@ -383,7 +388,7 @@ class Handler(BaseHTTPRequestHandler):
                     reason=str(e)[:80] if isinstance(e,ValueError) else "行情源暂时不可用，请稍后再试"
                     return self.reply({"error":reason},502)
                 return self.reply(dict(book,served_at=quote_time().isoformat(timespec="milliseconds")))
-        elif path in ("/api/run","/api/compare","/api/scan","/api/stop","/api/storage","/api/indicator","/api/models","/api/validate","/api/simulate","/api/rotation","/api/checks","/api/factor-pools"):
+        elif path in ("/api/run","/api/compare","/api/scan","/api/stop","/api/storage","/api/indicator","/api/models","/api/validate","/api/simulate","/api/rotation","/api/checks","/api/factor-pools","/api/blend","/api/fundamentals"):
             n=int(self.headers.get("Content-Length","0"))
             limit=preferences.LIMIT if path=="/api/storage" else 4096
             if self.headers.get_content_type()!="application/json" or not 0<n<=limit:
@@ -402,6 +407,23 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply({"error":"本地文件暂不可用，请检查目录权限和磁盘余量"},409)
                 except (TypeError,KeyError,OverflowError,RecursionError):
                     return self.reply({"error":"设置备份格式有误，原内容未改动"},400)
+                return self.reply(result)
+            if path=="/api/fundamentals":
+                if self.headers.get("Origin")!="http://"+self.headers.get("Host",""):
+                    return self.reply({"error":"请从本机研究台同步"},403)
+                if not isinstance(obj,dict) or set(obj)!={"sync"} or obj["sync"] is not True:
+                    raise ValueError("同步参数无效")
+                if not DB.is_file():
+                    return self.missing_panel()
+                return self.reply(fundamentals.update.start())
+            if path=="/api/blend":
+                if not DB.is_file():
+                    return self.missing_panel()
+                with work:
+                    try:
+                        result=blend.run(obj)
+                    except (OSError,EOFError,sqlite3.Error):
+                        return self.reply({"error":"请检查本地日线和财报缓存"},409)
                 return self.reply(result)
             if path in ("/api/simulate","/api/rotation"):
                 try:
@@ -490,9 +512,9 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port",type=int,help="指定本机端口，默认 8765")
     parser.add_argument("--open",action="store_true",help="打开本地研究界面")
-    parser.add_argument("--view",choices=("live","etf","national","strategies","factors","pool","test","replay","cases"))
+    parser.add_argument("--view",choices=("live","etf","national","strategies","factors","blend","pool","test","replay","cases"))
     args=parser.parse_args()
-    view="strategies/factors/relvol" if args.view=="factors" else args.view
+    view={"factors":"strategies/factors/relvol","blend":"strategies/blend"}.get(args.view,args.view)
     # A desktop upgrade must not stop an older session or drop a pending backtest.
     # Bind the alternate port only when the previous version owns the default one.
     ports=(8765,8766) if args.port is None and args.open else (8765 if args.port is None else args.port,)
@@ -507,7 +529,7 @@ def main():
                 if args.open:
                     webbrowser.open(f"http://127.0.0.1:{port}/"+("#"+view if view else ""))
                 return
-            if version in ("Guanlan/1","Guanlan/2") and port!=ports[-1]:
+            if version in ("Guanlan/1","Guanlan/2","Guanlan/3") and port!=ports[-1]:
                 print("旧版研究台仍在运行，保留原会话。新版使用本机端口 8766。")
                 continue
             raise SystemExit(f"端口 {port} 已被占用。请指定其他 --port 或保存回测后关闭旧服务。")

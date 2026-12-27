@@ -48,6 +48,36 @@ class LocalServiceTest(unittest.TestCase):
         finally:
             con.close()
 
+    def test_blend_routes_and_manual_sync_require_local_origin(self):
+        from pathlib import Path
+        for f in ("blend.js","blendview.js","blend.css"):
+            self.assertIn("/"+f,ASSETS)
+            self.assertTrue(self.req("/"+f))
+        info=self.req("/api/info")["blend"]
+        self.assertEqual(info["defaults"]["basis"],"strict")
+        self.assertIn("pe",info["metrics"])
+        self.assertEqual(len(info["pools"]["all"]["codes"]),150)
+        route="/api/fundamentals"
+        origin={"Origin":f"http://127.0.0.1:{self.http.server_port}"}
+        with patch("app.DB",Path(__file__)),patch("app.fundamentals.update.start",return_value={"running":True}) as start:
+            with patch("app.fundamentals.update.status",return_value={"ready":False}):
+                self.assertFalse(self.req(route)["ready"])
+            self.req(route,{"sync":True},status=403)
+            self.req(route,{"sync":1},status=400,headers=origin)
+            self.req(route,{"sync":True,"path":"external"},status=400,headers=origin)
+            start.assert_not_called()
+            self.assertTrue(self.req(route,{"sync":True},headers=origin)["running"])
+            start.assert_called_once_with()
+        params={"weights":{"pb":30,"turn20":70},"basis":"lagged"}
+        with patch("app.DB",Path(__file__)),patch("app.blend.run",return_value={"effective":5}) as run:
+            self.assertEqual(self.req("/api/blend",params),{"effective":5})
+            run.assert_called_once_with(params)
+            run.side_effect=OSError
+            self.req("/api/blend",params,status=409)
+        with patch("app.DB",Path("tests/no-local-database.sqlite3")):
+            self.req("/api/blend",params,status=409)
+            self.req(route,{"sync":True},status=409,headers=origin)
+
     def test_research_library_and_simulation_routes(self):
         for path in ("invest.css","sections.js","library.js","diagnostics.js","single.js"):
             self.assertIn("/"+path,ASSETS)
@@ -210,7 +240,7 @@ class LocalServiceTest(unittest.TestCase):
         self.assertEqual(self.req("/api/ready")["app"],APP)
 
     def test_upgrade_keeps_legacy_session_and_respects_a_pinned_port(self):
-        for previous in ("Guanlan/1","Guanlan/2"):
+        for previous in ("Guanlan/1","Guanlan/2","Guanlan/3"):
             with patch("sys.argv",["app.py","--view","factors","--open"]), \
                     patch("app.webbrowser.open") as launch,patch("app.LocalHTTP",side_effect=OSError) as bind, \
                     patch("app.running_version",side_effect=[previous,Handler.server_version]):

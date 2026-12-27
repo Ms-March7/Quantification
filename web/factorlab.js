@@ -224,7 +224,7 @@ export async function renderFactorLab(key,rerun){
   main().replaceChildren(root)
   S.disposePage=()=>{req?.abort();stopChart?.()}
   function header(){
-    const actions=act('help','','计算口径','btn')+act('strategy','','策略对比','btn')+
+    const actions=(S.info.blend?button('page','strategies/blend','多因子选股','btn'):'')+act('help','','计算口径','btn')+act('strategy','','策略对比','btn')+
       `<button id="factorRun" data-pv="run" class="btn primary" disabled>月度回测 ${icon('arrow',15)}</button>`
     const caption=`<span>${date(state.start)} – ${date(state.end)}</span><em>·</em>月末选股<em>·</em>本地日线`
     const list=Object.fromEntries(Object.entries(rules).map(([k,r])=>[k,r.name]))

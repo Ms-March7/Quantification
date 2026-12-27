@@ -104,6 +104,19 @@
 
 [量价研究](../../research/price_volume.py)基于行情日线，无需同花顺账号。公开产品示例来自同花顺网页，项目未接入需账号授权的 [iFinD 接口](https://quantapi.51ifind.com/gwstatic/static/ds_web/quantapi-web/help-center/manual.html)。方法背景可查阅 [Amihud 的价格冲击研究](https://www.cis.upenn.edu/~mkearns/finread/amihud.pdf)、[Lee 与 Swaminathan 的量价研究](https://onlinelibrary.wiley.com/doi/10.1111/0022-1082.00280)以及 [Alphalens 的截面检验说明](https://alphalens.ml4trading.io/api-reference)。实际窗口、交易限制与排序方向按[本项目方法](../../docs/method.md)执行。
 
+### 多因子历史数据
+
+[同步模块](../../research/fundamentals.py)只在用户要求时读取东方财富[财务分析](https://emweb.securities.eastmoney.com/PC_HSF10/NewFinanceAnalysis/Index?code=SH603986&type=web)及[估值分析](https://data.eastmoney.com/gzfx/detail/603986.html)的公开数据。限定本地研究样本、季度末和月末交易日，另取一个最新观察日。历史行情来自同一份本地日线。原始响应、行情库、财报缓存与用户选择均不随源码发布。
+
+| 用途 | 数据表 | 核对项 |
+| --- | --- | --- |
+| 累计收入、归母、扣非、经营现金流及盈利指标 | `RPT_F10_FINANCE_MAINFINADATA` | 证券、报告期、公告、更新、机构类型、人民币币种 |
+| 资产、负债与普通股权益 | `RPT_F10_FINANCE_GBALANCE` 及银行、证券、保险的 B、S、I 同系表 | 按机构选表。归母权益扣减其他权益工具，核对优先股和永续债，不重复扣除 |
+| 时点总市值 | `RPT_VALUEANALYSIS_DET` | 检查总股本乘收盘价与总市值一致，再核对本地未复权收盘。不会将现成 PE 直接填到历史日 |
+| 停止上市证券的股本补充 | `RPT_F10_EH_EQUITY` | 仅在整段缺乏日市值时，取生效日不晚于观察日、公告日严格早于观察日的最近股本。可查[海通证券半年报](https://static.cninfo.com.cn/finalpage/2024-08-30/1221057656.PDF#page=103)及[普利制药转股公告](https://static.cninfo.com.cn/finalpage/2024-10-08/1221343104.PDF#page=1) |
+
+数据源提供当前可查版本，无法保证所有历史更正均有记录。例如[兆易创新 2023 年三季报](https://static.cninfo.com.cn/finalpage/2023-10-25/1218134087.PDF#page=1)于 2023-10-25 公告，原报表年初至期末归母利润为 433,675,509.91 元。2026-12-27 读取到该指标与原公告一致，但整条记录标记在 2024-10-26 更新。严格时点不会仅凭该条记录把这组数值用于 2023 年的排名。后续本地观测到的版本差异另记首次发现日。详见[多因子组合](../../docs/method.md#32多因子组合)。
+
 ### 复权与分红
 
 [东方财富分红送转](https://data.eastmoney.com/yjfp/)的 `RPT_SHAREBONUS_DET` 表按代码分组读取实施结果、除权日、登记日、实施公告日及每 10 股分派。按日线参考价核对缺口后，用[新浪分红与配股记录](https://vip.stock.finance.sina.com.cn/corp/go.php/vISSUE_ShareBonus/stockid/600519.phtml)补充缺失日期。264 只研究和观察股票共 1,629 个分派日期，统计截至 2026-12-25。只保存必要字段的压缩索引，未保存网页或公告。没有索引时可在行情页按需联网查询，未核实的变动保留「参」标记。

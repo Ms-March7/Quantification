@@ -178,7 +178,17 @@ def validate_sections(rows):
 
 def validate(values):
     keys={"watch","group","period","theme","price","plans","charts"}
-    require(isinstance(values,dict) and keys<=set(values)<=keys|{"grid","indices","stars","poll","folders","layout","sections"})
+    require(isinstance(values,dict) and keys<=set(values)<=keys|{"grid","indices","stars","poll","folders","layout","sections","blend"})
+    if "blend" in values:
+        from .blend import SCOPE_KEYS, SCOPES, validate_weights
+        mix=values["blend"]
+        fields={"start","end","slots","capital","commission","minimum","slip"}
+        require(isinstance(mix,dict) and set(mix)==fields|{"pool","basis","weights","coverage","latest","preferred"}
+                and type(mix["latest"]) is bool and type(mix["preferred"]) is int and 1<=mix["preferred"]<=30
+                and mix["pool"] in (*SCOPES,*SCOPE_KEYS.values(),"custom"))
+        # Reconstruct the actual stock list from the restored watchlist at run time.
+        validate_weights(mix)
+        Settings(**{k:mix[k] for k in fields})
     if "layout" in values:
         layout=values["layout"]
         require(isinstance(layout,dict) and set(layout)=={"font","colors","double","resume","left","right"}
