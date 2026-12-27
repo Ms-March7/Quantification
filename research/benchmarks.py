@@ -15,6 +15,10 @@ from . import quotes, tape
 from .paths import DATA
 
 DAILY=("day","week","month")
+_PAGE=1600
+_SPAN=2230
+_JOIN=6
+_extend_lock=threading.Lock()
 ASOF="2026-12-25"
 # Keep only recent visible closes and the last few full end-of-day charts in RAM.
 _sources={"cs":"中证指数","cn":"国证指数"}
@@ -66,13 +70,14 @@ def board(key):
 
 def release():
     _daily.cache_clear()
+    _older_page.cache_clear()
     _intraday.cache_clear()
     for source,lock in _locks.items():
         with lock:
             _history[source].clear()
 
 
-def _csi(symbol,end,days=2230):
+def _csi(symbol,end,days=_SPAN):
     # The first point in this API can be the previous close carried to the requested start date.
     start=end-dt.timedelta(days=days)
     url=("https://www.csindex.com.cn/csindex-home/perf/index-perf?indexCode="+symbol[2:]+
@@ -103,10 +108,10 @@ def _csi(symbol,end,days=2230):
             continue
         records.append([day.isoformat(),r.get("open"),r["close"],r.get("high"),r.get("low"),
                         quotes.number(volume)/100,{},None,quotes.number(amount)*10000])
-    return records[-1600:]
+    return records
 
 
-def _cni(symbol,end,days=2230):
+def _cni(symbol,end,days=_SPAN):
     # CNI reports volume in millions of shares and turnover in CNY 100 million.
     start=end-dt.timedelta(days=days)
     url=("https://hq.cnindex.com.cn/market/market/getIndexDailyDataWithDataFormat?indexCode="+symbol[2:]+
@@ -127,7 +132,7 @@ def _cni(symbol,end,days=2230):
             continue
         records.append([day.isoformat(),r["open"],r["close"],r["high"],r["low"],
                         quotes.number(r["volume"])*10000,{},None,quotes.number(r["amount"])*10000])
-    return sorted(records,key=lambda row:row[0])[-1600:]
+    return sorted(records,key=lambda row:row[0])
 
 
 def _daily_rows(records,hk=False,close_only=False):
@@ -156,23 +161,126 @@ def _daily_rows(records,hk=False,close_only=False):
     return rows
 
 
-@lru_cache(maxsize=16)
-def _daily(symbol,day,slot):
+def _tencent_records(symbol,day,*,earlier=False):
+    end=day.isoformat() if earlier else ""
     path="https://web.ifzq.gtimg.cn/appstock/app/"
+    params=f"get?param={symbol},day,,{end},{_PAGE},"
+    def read(service):
+        return tape.read_json(path+service+"/"+params,symbol,compressed=True)["day"]
     try:
-        records=tape.read_json(path+f"newfqkline/get?param={symbol},day,,,1600,",symbol)["day"]
+        records=read("newfqkline")
         if not records:
             raise ValueError("没有指数日线")
     except HTTPError as exc:
         if exc.code not in (500,501,502,503,504) or exc.headers and exc.headers.get("Retry-After"):
             raise
-        records=tape.read_json(path+f"fqkline/get?param={symbol},day,,,1600,",symbol)["day"]
+        records=read("fqkline")
     except (OSError,ValueError,LookupError,TypeError):
-        records=tape.read_json(path+f"fqkline/get?param={symbol},day,,,1600,",symbol)["day"]
-    source="腾讯指数行情"
+        records=read("fqkline")
     if not records or dt.date.fromisoformat(records[-1][0])>day:
         raise ValueError("没有可用的指数日线")
-    return _daily_rows(records,symbol.startswith("hk"),lookup(symbol)["closeOnly"]),source
+    return records
+
+
+@lru_cache(maxsize=16)
+def _daily(symbol,day,slot):
+    records=_tencent_records(symbol,day)
+    return _daily_rows(records,symbol.startswith("hk"),lookup(symbol)["closeOnly"]),"腾讯指数行情"
+
+
+def _has_earlier(symbol,rows,end):
+    if symbol[:2] in _sources:
+        # Official data is requested in calendar windows. Allow for a holiday at the boundary.
+        return len(rows)>=_JOIN and (end-dt.date.fromisoformat(rows[0]["time"])).days>=_SPAN-25
+    return len(rows)>=_PAGE
+
+
+def _seam(rows):
+    return tuple(tuple(r[k] for k in ("time","o","h","l","c","v","a")) for r in rows[:_JOIN])
+
+
+def _backoff(provider,exc):
+    if isinstance(exc,HTTPError) and exc.code in (403,429,503):
+        retry=exc.headers and exc.headers.get("Retry-After","")
+        _cooldown[provider]=time.monotonic()+max(180,int(retry) if retry and retry.isdigit() else 0)
+
+
+class _HistoryGap(ValueError):
+    """Only the suffix after the last bad candle can be joined. Do not cache the gap."""
+    def __init__(self,prefix):
+        super().__init__("早期日线含异常记录")
+        self.prefix=prefix
+
+
+def _validated_tail(raw,symbol):
+    hk=symbol.startswith("hk")
+    close_only=lookup(symbol)["closeOnly"]
+    try:
+        return _daily_rows(raw,hk,close_only),True
+    except (ValueError,TypeError,LookupError,OverflowError):
+        # Never skip across a malformed day or fabricate its open/high/low.
+        for i in range(len(raw)-1,-1,-1):
+            try:
+                _daily_rows([raw[i]],hk,close_only)
+                if i+1<len(raw) and raw[i][0]>=raw[i+1][0]:
+                    break
+            except (ValueError,TypeError,LookupError,OverflowError):
+                break
+        else:
+            raise
+        return _daily_rows(raw[i+1:],hk,close_only),False
+
+
+@lru_cache(maxsize=18)
+def _older_page(symbol,seam):
+    """Cache only validated prefixes. The overlapping dates and values identify a revision."""
+    end=dt.date.fromisoformat(seam[-1][0])
+    provider=symbol[:2]
+    if provider in _sources:
+        reader=_cni if provider=="cn" else _csi
+        with _locks[provider]:
+            if time.monotonic()<_cooldown[provider]:
+                raise ValueError("指数源暂不可用")
+            try:
+                raw=reader(symbol,end,_SPAN)
+            except HTTPError as exc:
+                _backoff(provider,exc)
+                raise
+    else:
+        if time.monotonic()<_cooldown.get("qt",0):
+            raise ValueError("历史数据源暂不可用")
+        try:
+            raw=_tencent_records(symbol,end,earlier=True)
+        except HTTPError as exc:
+            _backoff("qt",exc)
+            raise
+    rows,intact=_validated_tail(raw,symbol)
+    if len(rows)<len(seam) or _seam(rows[-len(seam):])!=seam:
+        raise ValueError("早期日线交界处不一致")
+    if not intact:
+        raise _HistoryGap(rows[:-len(seam)])
+    return rows[:-len(seam)],_has_earlier(symbol,rows,end)
+
+
+def _extend(symbol,rows):
+    # Serialize backfills, leaving normal quotes and the recent chart independent.
+    # Each step must move the start date backwards. Never alter a cached current page.
+    status="all"
+    for _ in range(12):
+        try:
+            with _extend_lock:
+                prefix,more=_older_page(symbol,_seam(rows))
+        except _HistoryGap as exc:
+            prefix,more,status=exc.prefix,False,"partial"
+        except (OSError,ValueError,TypeError,LookupError,OverflowError):
+            return rows,"partial"
+        if not prefix:
+            return rows,status
+        first=dict(rows[0],change=rows[0]["c"]/prefix[-1]["c"]-1)
+        rows=prefix+[first]+rows[1:]
+        if not more:
+            return rows,status
+    return rows,"partial"
 
 
 def close_book(symbol,rows):
@@ -199,14 +307,12 @@ def _official(symbol,at,brief=False):
         try:
             if t<_cooldown[provider]:
                 raise ValueError("指数源暂不可用，请稍后刷新")
-            data=reader(symbol,at.date(),25 if brief else 2230)
+            data=reader(symbol,at.date(),25 if brief else _SPAN)
             rows=_daily_rows(data,close_only=lookup(symbol)["closeOnly"])
             if len(rows)<2 or old and rows[-1]["time"]<old[1][-1]["time"]:
                 raise ValueError("指数收盘序列暂不完整")
         except (OSError,ValueError,TypeError,LookupError) as exc:
-            if isinstance(exc,HTTPError) and exc.code in (403,429,503):
-                retry=exc.headers and exc.headers.get("Retry-After","")
-                _cooldown[provider]=t+max(180,int(retry) if retry and retry.isdigit() else 0)
+            _backoff(provider,exc)
             if old:
                 return old[1],"更新失败 · 保留上次收盘"
             if isinstance(exc,HTTPError):
@@ -257,7 +363,7 @@ def _intraday(symbol,period,slot):
                 warning=f"成交额已核对 {count} / {len(rows)} 根" if count<len(rows) else "")
 
 
-def chart(symbol,period):
+def chart(symbol,period,*,full=False):
     item=lookup(symbol)
     mode=item["mode"]
     now=quotes.now()
@@ -269,6 +375,10 @@ def chart(symbol,period):
             source=_sources[symbol[:2]]+" · 收盘数据"
         else:
             rows,source=_daily(symbol,now.date(),int(time.monotonic()//(30 if trading else 180)))
+        history="recent" if _has_earlier(symbol,rows,now.date()) else "all"
+        if full and history=="recent":
+            rows,history=_extend(symbol,rows)
+        start=rows[0]["time"]
         if mode=="hk":
             rows=[dict(r,v=None) for r in rows]
         ref=close_book(symbol,rows)
@@ -276,7 +386,8 @@ def chart(symbol,period):
             ref["flags"]=[warning]
         if period!="day":
             rows=tape.aggregate(rows,period)
-        result=dict(rows=rows,date=rows[-1]["time"],source=source,reference=ref,warning=warning)
+        result=dict(rows=rows,date=rows[-1]["time"],source=source,reference=ref,warning=warning,
+                    history=history,historyStart=start)
     elif period not in tape.PERIODS or mode=="daily" or mode in ("hk","bj") and period!="line":
         raise ValueError("该指数暂无此周期，可查看日、周或月 K")
     else:

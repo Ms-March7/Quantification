@@ -1,12 +1,12 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {bindWindow,centered,stepped,windowOf,resized} from '../web/viewport.js'
-import {panelAction,profile,loadProfile,saveProfile} from '../web/chartprefs.js'
+import {panelAction,profile,loadProfile,saveProfile,canExtend,zoomCount} from '../web/chartprefs.js'
 import {descriptions,sources,orderedModels} from '../web/strategies.js'
 import {batchChoices} from '../web/studies.js'
 import {conclusion,fillRows,rollingSummary,explanation} from '../web/matcher.js'
 import {guides,panesFor,overlays,enrich} from '../web/technicals.js'
-import {tapeChart,prepareReplay,buildTape} from '../web/livechart.js'
+import {tapeChart,prepareReplay,buildTape,coversHistory} from '../web/livechart.js'
 import {S,categories,family,category,modelOptions} from '../web/ui.js'
 import {panelLayout,indicatorValue} from '../web/panels.js'
 
@@ -284,4 +284,45 @@ test('A drawdown-only pass is kept distinct from a return win in both views',()=
   assert.deepEqual(batchChoices(d,'return'),[winner])
   assert.deepEqual(batchChoices(d,'risk'),[risk,winner])
   assert.deepEqual(batchChoices({...d,state:'stale'}),[])
+})
+
+test('Long chart requests distinguish a full zoom from an explicit bar count',()=>{
+  const v={...windowOf(1600,1550),history:'recent'},full=stepped(v,'out')
+  assert.ok(canExtend(v))
+  assert.equal(zoomCount(v,full),0)
+  assert.equal(zoomCount(v,full,true),0)
+  assert.equal(zoomCount(v,full,false,3000),3000)
+  assert.equal(zoomCount(v,full,false,1600),1600)
+  assert.equal(zoomCount(v,stepped(v,'in')),stepped(v,'in').count)
+  assert.equal(zoomCount({...v,history:'all'},full),1600)
+  assert.equal(zoomCount(windowOf(1600,90),full,false,3000),1600)
+  const first=stepped(windowOf(1600,90),'first')
+  const restored=windowOf(4024,first.count,first.skip)
+  assert.equal(restored.start,4024-1600)
+  assert.ok(stepped(restored,'back').start<restored.start)
+})
+
+test('A refresh cannot replace long index history with a short or stale response',()=>{
+  const page={history:'recent',historyStart:'2020-05-26',date:'2026-12-25',rows:Array(1600)}
+  const full={...page,history:'all',historyStart:'2010-06-01',rows:Array(4024)}
+  assert.ok(coversHistory(full,page))
+  assert.ok(coversHistory({...full,history:'partial'},page))
+  assert.ok(coversHistory({...full,date:'2026-12-28',rows:Array(4025)},full))
+  assert.ok(!coversHistory({...page,history:'all'},full))
+  assert.ok(!coversHistory({...full,historyStart:page.historyStart},full))
+  assert.ok(!coversHistory({...full,rows:page.rows},full))
+  assert.ok(!coversHistory({...full,date:'2026-12-24'},full))
+  assert.ok(!coversHistory({...full,history:'recent'},full))
+})
+
+test('A multi-decade index and eight overlays render with full years and finite axes',()=>{
+  const raw=sample(8783),src={period:'day',date:raw.at(-1).time,rows:raw,code:'sh000001',index:true}
+  const cfg=profile('day',{count:0,lengths:[3,5,10,20,30,60,250,500]},'index')
+  const data=buildTape(src,null,null,cfg.lengths)
+  const host=surface()
+  const release=tapeChart(host,950,510,data,{data:src,cfg,count:0,period:'day'})
+  assert.match(host.innerHTML,/2021\.01\.01/)
+  assert.ok(host.innerHTML.includes(src.date.replaceAll('-','.')))
+  assert.doesNotMatch(host.innerHTML,/NaN|Infinity|undefined/)
+  release()
 })

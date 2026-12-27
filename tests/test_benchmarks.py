@@ -96,6 +96,100 @@ class BenchmarkTest(unittest.TestCase):
         self.assertIsNone(hk["reference"]["volume"])
         self.assertEqual(hk["rows"][0]["a"],33000)
 
+    def sample_days(self,n=17):
+        days=[dt.date(2026,12,25)-dt.timedelta(days=i) for i in range(31)]
+        days=[d.isoformat() for d in days if d.weekday()<5][:n][::-1]
+        return [[d,100+i,101+i,103+i,98+i,i+1,{},None,10+i] for i,d in enumerate(days)]
+
+    def test_full_index_load_checks_seams_and_reuses_validated_pages(self):
+        data=self.sample_days()
+        pages=[{"day":r} for r in (data[-10:],data[3:13],data[:9])]
+        with patch.object(bench,"_PAGE",10),patch.object(quotes,"now",return_value=AT),patch.object(
+                tape,"read_json",side_effect=pages) as read:
+            recent=bench.chart("sz399006","day")
+            self.assertEqual((recent["history"],read.call_count),("recent",1))
+            full=bench.chart("sz399006","day",full=True)
+            self.assertEqual(full["history"],"all")
+            self.assertEqual(full["historyStart"],data[0][0])
+            self.assertEqual(full["rows"],bench._daily_rows(data))
+            self.assertEqual(full["reference"],recent["reference"])
+            self.assertNotIn("change",recent["rows"][0])
+            for period in ("week","month"):
+                chart=bench.chart("sz399006",period,full=True)
+                self.assertEqual(chart["rows"],tape.aggregate(full["rows"],period))
+                self.assertEqual(sum(r["v"] for r in chart["rows"]),sum(r[5] for r in data))
+                self.assertEqual(chart["historyStart"],data[0][0])
+            self.assertEqual(read.call_count,3)
+            for i,end in enumerate(["",data[12][0],data[8][0]]):
+                self.assertIn(f"sz399006,day,,{end},10,",read.call_args_list[i].args[0])
+            self.assertEqual(bench.chart("sz399006","day"),recent)
+            bench.release()
+            self.assertEqual(bench._older_page.cache_info().currsize,0)
+
+    def test_index_backfill_rejects_disagreement_and_can_retry(self):
+        data=self.sample_days()
+        bad=[r[:] for r in data[3:13]]
+        bad[-3][5]+=1
+        pages=[{"day":data[-10:]},{"day":bad},{"day":data[3:13]},
+               TimeoutError(),TimeoutError(),{"day":data[:9]}]
+        with patch.object(bench,"_PAGE",10),patch.object(quotes,"now",return_value=AT),patch.object(
+                tape,"read_json",side_effect=pages) as read:
+            def load():
+                return bench.chart("sh000300","day",full=True)
+            partial=load()
+            self.assertEqual(partial["history"],"partial")
+            self.assertEqual(partial["rows"],bench._daily_rows(data[-10:]))
+            second=load()
+            self.assertEqual(second["history"],"partial")
+            self.assertEqual(second["rows"],bench._daily_rows(data[3:]))
+            self.assertEqual(load()["rows"],bench._daily_rows(data))
+            self.assertEqual(read.call_count,6)
+
+    def test_bad_candle_stops_at_valid_suffix_without_skipping_or_caching_it(self):
+        data=self.sample_days()
+        bad=[r[:] for r in data[3:13]]
+        bad[1][3]=1   # high below the close
+        pages=[{"day":data[-10:]},{"day":bad},{"day":data[3:13]},{"day":data[:9]}]
+        with patch.object(bench,"_PAGE",10),patch.object(quotes,"now",return_value=AT),patch.object(
+                tape,"read_json",side_effect=pages) as read:
+            chart=bench.chart("hkHSI","day",full=True)
+            self.assertEqual(chart["history"],"partial")
+            self.assertEqual([r["time"] for r in chart["rows"]],[r[0] for r in data[5:]])
+            self.assertTrue(all(r["v"] is None for r in chart["rows"]))
+            retry=bench.chart("hkHSI","day",full=True)
+            self.assertEqual(retry["history"],"all")
+            self.assertEqual(retry["historyStart"],data[0][0])
+            self.assertEqual(read.call_count,4)
+
+    def test_short_series_exact_page_and_backoff(self):
+        data=self.sample_days(10)
+        error=HTTPError("https://example.invalid/",429,"busy",{"Retry-After":"600"},None)
+        with patch.object(bench,"_PAGE",10),patch.object(quotes,"now",return_value=AT),patch.object(
+                tape,"read_json",side_effect=[{"day":data[:8]},{"day":data},{"day":data[:6]},
+                                             {"day":data},error]) as read:
+            self.assertEqual(bench.chart("bj899050","day",full=True)["history"],"all")
+            self.assertEqual(read.call_count,1)
+            self.assertEqual(bench.chart("sh000852","day",full=True)["rows"],bench._daily_rows(data))
+            for _ in range(2):
+                chart=bench.chart("sz399001","day",full=True)
+                self.assertEqual(chart["history"],"partial")
+                self.assertEqual(len(chart["rows"]),10)
+            self.assertEqual(read.call_count,5)
+
+    def test_official_history_joins_before_aggregation_without_changing_quote(self):
+        data=self.sample_days(11)
+        for symbol,reader in [("cs950125","_csi"),("cn980138","_cni")]:
+            # The moving calendar window ends at the sixth overlapping session.
+            with patch.object(bench,"_SPAN",36),patch.object(quotes,"now",return_value=AT),patch.object(
+                    bench,reader,side_effect=[data[1:],data[:7]]) as read:
+                result=bench.chart(symbol,"month",full=True)
+                self.assertEqual(result["history"],"all")
+                self.assertEqual(result["historyStart"],data[0][0])
+                self.assertEqual(result["rows"],tape.aggregate(bench._daily_rows(data),"month"))
+                self.assertEqual(bench.closing(symbol),result["reference"])
+                self.assertEqual(read.call_count,2)
+                self.assertEqual(read.call_args.args[1],dt.date.fromisoformat(data[6][0]))
+
     def test_invalid_period_and_invalid_candles(self):
         for key,p in (("hkHSI","m5"),("bj899050","m60"),("cs950125","line"),("cn980115","m5"),("sh000001","qq")):
             with self.assertRaises(ValueError):

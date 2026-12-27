@@ -269,7 +269,12 @@ class Handler(BaseHTTPRequestHandler):
                         return self.reply(benchmarks.closing(code))
                     if q.get("basis",["raw"])[0]!="raw":
                         raise ValueError("指数不适用个股复权")
-                    return self.reply(benchmarks.chart(code,q.get("period",["day"])[0]))
+                    period=q.get("period",["day"])[0]
+                    if "history" in q:
+                        if q["history"]!=["all"] or period not in benchmarks.DAILY:
+                            return self.reply({"error":"历史范围仅适用于指数日、周、月 K"},400)
+                        return self.reply(benchmarks.chart(code,period,full=True))
+                    return self.reply(benchmarks.chart(code,period))
                 except (OSError,ValueError,TypeError,LookupError) as e:
                     hint=str(e)[:80] if isinstance(e,ValueError) else "指数行情暂不可用，请稍后重试"
                     return self.reply({"error":hint},502)

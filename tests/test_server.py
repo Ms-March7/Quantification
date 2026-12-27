@@ -133,6 +133,10 @@ class LocalServiceTest(unittest.TestCase):
         with patch("app.benchmarks.chart",return_value={"rows":[{"c":10}]}) as chart:
             self.assertEqual(self.req("/api/index-tape?code=sz399001&period=day")["rows"][0]["c"],10)
             chart.assert_called_once_with("sz399001","day")
+            self.req("/api/index-tape?code=sz399006&period=week&history=all")
+            chart.assert_called_with("sz399006","week",full=True)
+            self.req("/api/index-tape?code=sz399006&period=line&history=all",status=400)
+            self.req("/api/index-tape?code=sz399006&period=day&history=3000",status=400)
             self.req("/api/index-tape?code=sz000001",status=400)
             self.req("/api/index-tape?code=sh000001&basis=qfq",status=502)
         with patch("app.benchmarks.closing",return_value={"closing":True}):

@@ -3,11 +3,11 @@ import {bindBoard,bindQuoteTable} from './layout.js'
 import {recordPacket,acceptQuote,quoteIssue,quoteAge,staleAfter,snapshotDays} from './quoteclock.js'
 import {watchPlot} from './charts.js'
 import {bases,priceMenu,eventDialog,setPriceView} from './rights.js'
-import {tapeChart,lots,digits,buildTape} from './livechart.js'
+import {tapeChart,lots,digits,buildTape,coversHistory} from './livechart.js'
 
 import {centered,windowOf} from './viewport.js'
 import {overlays,inks} from './technicals.js'
-import {bindViewer,bindSize,chartTools,expandChart,paneButtons,loadProfile,saveProfile,profile,scrubBar,zoomBar,updateZoom} from './chartprefs.js'
+import {bindViewer,bindSize,chartTools,expandChart,paneButtons,loadProfile,saveProfile,profile,scrubBar,zoomBar,updateZoom,zoomCount} from './chartprefs.js'
 
 import {personal,members,valid,hk,hkGroup,symbol,quoteBatches,liveGroups,marketCodes,visibleMode,matchingSymbols} from './watchlist.js'
 import {labels,readGrid,saveGrid,readPoll,pollKey,speeds,fields,nextSort,ordered,reading,freshness,ageSlot,patchGrid,folderButton,watchTools,gridBar,gridFooter,gridHead,gridRows,compactHeading,configureGrid} from './watchgrid.js'
@@ -823,14 +823,25 @@ function chartControls(){
   updateZoom(liveView()||windowOf(0,0))
 }
 function liveView(){
-  return L.period==='line'||!L.raw?.length?null:windowOf(L.raw.length,L.cfg.count,L.skip)
+  if(L.period==='line'||!L.raw?.length)return null
+  const view=windowOf(L.raw.length,L.cfg.count,L.skip)
+  if(L.data?.history)view.history=L.data.history
+  return view
 }
-function move(next,all=false){
+function earlierHistory(manual=false){
+  const view=liveView()
+  if(!primary()||!view||L.loading||!isDay())return
+  if((view.history==='recent'&&(manual||view.start===0))||(manual&&view.history==='partial'))loadTape(true,true)
+}
+function move(next,all=false,requested=0){
   const view=liveView()
   if(!view||view.total!==next.total)return
-  if(next.count!==view.count||all)L.cfg=saveProfile(L.period,{...L.cfg,count:all?0:next.count},fund())
+  if(next.count!==view.count||all||requested){
+    L.cfg=saveProfile(L.period,{...L.cfg,count:zoomCount(view,next,all,requested)},fund())
+  }
   L.skip=next.skip
   paint(true)
+  earlierHistory(all||requested>view.total)
 }
 function apply(cfg){
   const refreshModel=L.cfg.model!==cfg.model
@@ -845,7 +856,7 @@ function apply(cfg){
   if(refreshModel)L.trace=null
   chartControls()
   if(isDay()&&L.data?.basis!==chartBasis())loadTape(true)
-  else paint()
+  else{paint();earlierHistory(cfg.count===0)}
   if((needsTrace()||refreshModel)&&liveBook())preview(liveBook())
 }
 function legend(r){
@@ -879,7 +890,11 @@ function paint(reuse=false){
   const extra=[warning,raw.at(-1)?.disputed?'快照量额待核，暂用原分时':'',!matched?'与报价日期不同':'',hkMinute?'分钟量额与日线口径可能不同':''].filter(Boolean).join(' · ')
   const scale=primary()?'':selectedHK()&&isDay()?bases[basis]:anchor?bases[basis]+'基准 '+date(anchor)+(basis==='hfq'?' · 盘口为实价':''):''
   $('#chartSource').classList.toggle('adjusted-note',isDay())
-  css($('#chartSource'),`<span>${esc(source)} · ${date(L.data.date)}</span>${scale?'<span class="basis-note">'+esc(scale)+'</span>':''}${extra?'<span class="warntext">'+esc(extra)+'</span>':''}`)
+  const range=L.data.historyStart?date(L.data.historyStart)+' – '+date(L.data.date):date(L.data.date)
+  const progress=L.data.history==='loading'?'<span role="status">正在加载更早的日线…</span>':
+    L.data.refreshFailed?'<span class="warntext">更新失败，保留上次读数　'+button('retryTape','','重试','link')+'</span>':
+    L.data.history==='partial'?'<span class="warntext">早期日线未取全　'+button('retryHistory','','重试','link')+'</span>':''
+  css($('#chartSource'),`<span>${esc(source)} · ${range}</span>${progress}${scale?'<span class="basis-note">'+esc(scale)+'</span>':''}${extra?'<span class="warntext">'+esc(extra)+'</span>':''}`)
   S.stopPlot=watchPlot(host,(el,w,h)=>{
     const focusTime=L.focusTime
     L.focusTime=null
@@ -887,7 +902,7 @@ function paint(reuse=false){
       data:L.data,marks:!primary()&&S.marks,onHover:legend,offset:L.skip,threshold:p.activity,flowLabel:S.info.flows[p.flow],floor:p.floor})
   })
 }
-async function loadTape(force=false){
+async function loadTape(force=false,earlier=false){
   if(L.stopped||document.hidden||listing())return
   const code=L.selected,p=L.period,basis=chartBasis()
   const key=code+p+basis
@@ -895,8 +910,14 @@ async function loadTape(force=false){
   if(!force&&L.failedChart?.key===key&&L.failedChart.until>Date.now()&&(!L.data||L.data.key===key))return
   if(L.loading===key){if(L.data?.key===key)paint();return}
   if(!force&&L.data&&L.data.key===key&&(Date.now()-L.time)<throttle){paint();return}
+  const full=primary()&&isDay()&&L.data?.key===key&&(earlier||L.data.extended)
   L.loading=key
   const id=++L.nonce
+  if(earlier&&full){
+    L.data.history='loading'
+    L.data.refreshFailed=false
+    paint(true)
+  }
   if(L.data?.key!==key){
     S.stopPlot?.()
     L.data=L.raw=null
@@ -905,9 +926,10 @@ async function loadTape(force=false){
     css($('#tape'),loading('正在读取'+periods[p]+'…'))
   }
   try{
-    const tape=await api((primary()?'index-tape':'tape')+'?code='+code+'&period='+p+'&basis='+basis)
+    const tape=await api((primary()?'index-tape':'tape')+'?code='+code+'&period='+p+'&basis='+basis+(full?'&history=all':''))
     if(id!==L.nonce||L.stopped)return
-    L.failedChart=null;L.data={...tape,key};L.time=Date.now()
+    if(full&&!coversHistory(tape,L.data))throw Error('早期日线暂不可用')
+    L.failedChart=null;L.data={...tape,key,extended:full};L.time=Date.now()
     if(!S.info.mobile&&p==='line'&&L.grid.showSpark&&isFavorite(code)&&!primary())mini.seed(code,tape)
     if(primary()&&tape.reference){
       if(L.index.mode==='daily')L.books.set(code,tape.reference)
@@ -918,6 +940,12 @@ async function loadTape(force=false){
   }catch(err){
     if(id!==L.nonce||L.stopped)return
     L.failedChart={key,until:Date.now()+30000}
+    if(full&&L.data?.key===key){
+      if(earlier)L.data.history='partial'
+      else L.data.refreshFailed=true
+      paint(true)
+      return
+    }
     if(!L.data)css($('#tape'),empty(err.message)+button('retryTape','','重新加载','link')+
       (selectedHK()&&p!=='line'&&!isDay()?button('period','line','查看分时','link'):'')+
       ((S.info.mobile||primary()||selectedHK())&&!isDay()?button('period','day','查看日 K','link'):''))
@@ -926,6 +954,7 @@ async function loadTape(force=false){
     if(id===L.nonce){
       L.loading=null
       if(primary()&&!liveBook())display()
+      if(!full&&!L.failedChart)earlierHistory()
     }
   }
 }
@@ -1483,6 +1512,7 @@ export function liveAction(action,v){
     }
     case 'refresh':refresh();break
     case 'retryTape':loadTape(true);break
+    case 'retryHistory':earlierHistory(true);break
     case 'auto':
       liveChange('delay',L.auto?'pause':String(L.delay));break
     case 'manage':L.edit=!L.edit;liveAction('watchRefresh','');break

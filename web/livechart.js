@@ -11,6 +11,13 @@ export const maColors={5:'var(--blue)',10:'var(--gold)',20:'var(--purple)',60:'v
 export const lots=(v,hk=false)=>v==null?'—':(v>=1e8?num(v/1e8,2)+' 亿':v>=1e4?num(v/10000,2)+' 万':num(v,Number.isInteger(v)?0:2)+' ')+(hk?'股':'手')
 export const digits=b=>!b?.index&&/^(sh5|sz1|hk)/.test(b?.code)?3:2
 
+// A provider can return a shorter page and still label it as all available history.
+export function coversHistory(next,current){
+  return (next.history==='all'||next.history==='partial')&&
+    !!next.historyStart&&next.historyStart<=current.historyStart&&next.date>=current.date&&
+    next.rows?.length>=current.rows.length
+}
+
 export function buildTape(data,book,trace=null,lengths){
   const rows=data.rows.map(r=>{
     const study=data.period==='day'?trace?.get(r.time):null
@@ -123,12 +130,29 @@ export function tapeChart(host,w,h,raw,options){
     overlays('ma').filter(([k])=>mas[k.slice(2)])
   const ink=key=>inks[(cfg&&['ma','ema'].includes(cfg.main)?cfg.lengths.indexOf(+key.replace(/^\D+/,'')):charts.findIndex(([k])=>k===key))%inks.length]||'var(--blue)'
   const pre=book?.prev>0&&book.quote_at.slice(0,10)===data.date?book.prev:null
-  const values=intra?rows.flatMap(r=>[r.c,r.avg||r.c]):rows.flatMap(r=>[...asLine?[r.c]:[r.l,r.h],...charts.map(([k])=>r[k]??r.c)])
-  let min=Math.min(...values),max=Math.max(...values)
+  // Multi-decade windows and eight averages can exceed engine limits on spread arguments.
+  let min=Infinity,max=-Infinity
+  for(const r of rows){
+    if(intra){
+      min=Math.min(min,r.c,r.avg||r.c);max=Math.max(max,r.c,r.avg||r.c)
+    }else{
+      min=Math.min(min,asLine?r.c:r.l);max=Math.max(max,asLine?r.c:r.h)
+      for(const [k] of charts){
+        const value=r[k]??r.c
+        min=Math.min(min,value);max=Math.max(max,value)
+      }
+    }
+  }
   const center=pre||rows[0].c,span=Math.max(max-center,center-min,center*.001,10**(-digitsN)*2)*1.065
   const pad=Math.max((max-min)*.045,10**(-digitsN))
   const axis=intra?{lo:center-span,hi:center+span,list:[-1,-.5,0,.5,1].map(q=>center+q*span)}:
     ticks(min-pad,max+pad,B-T<220?4:6)
+  if(data.index&&!intra&&min>=0){
+    // A few decades of growth can otherwise add a whole negative tick below zero.
+    axis.lo=Math.max(0,axis.lo)
+    axis.hi=Math.min(axis.hi,max+2*pad)
+    axis.list=axis.list.filter(v=>v>=axis.lo&&v<=axis.hi)
+  }
   const y=v=>T+(axis.hi-v)/(axis.hi-axis.lo)*(B-T)
   const series=(key,func,color,width,extra='')=>{
     let d='',cont=false
@@ -221,7 +245,7 @@ export function tapeChart(host,w,h,raw,options){
       const xx=x(idx),val=rows[idx][key],dir=xx>R-68?-1:1
       const tx=xx+dir*5,ty=clamp(y(val)+dy,10,B+12)
       if(!markers.some(m=>Math.abs(m.x-(tx+dir*16))<29&&Math.abs(m.y-ty)<16)){
-        graph+=txt(tx,ty,fixed(val),dir<0?'end':'start','class="extreme"')
+        graph+=txt(tx,data.index?Math.min(ty,B-2):ty,fixed(val),dir<0?'end':'start','class="extreme"')
       }
     }
     if(options.marks!==false){
@@ -231,7 +255,13 @@ export function tapeChart(host,w,h,raw,options){
         last=x(i)
       }
     }
-    graph+=dateTicks(rows,x,h-4,R-L,'time',s=>s.length>10?(rows[0].time.slice(0,10)===rows.at(-1).time.slice(0,10)?s.slice(11):s.slice(5,10)+' '+s.slice(11)):s.slice(2).replaceAll('-','.'))
+    const first=rows[0].time,last=rows.at(-1).time
+    const years=Number(last.slice(0,4))-Number(first.slice(0,4))
+    graph+=dateTicks(rows,x,h-4,R-L,'time',s=>{
+      if(s.length>10)return first.slice(0,10)===last.slice(0,10)?s.slice(11):s.slice(5,10)+' '+s.slice(11)
+      if(years>=2)return (R-L<340?s.slice(0,7):s).replaceAll('-','.')
+      return s.slice(2).replaceAll('-','.')
+    })
   }
   const panes=drawPanels(panels,rows,options,{L,R,x,N,step,stride,B,series,pre,intra})
   graph+=panes.svg

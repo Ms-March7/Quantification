@@ -37,8 +37,8 @@ def release():
 
 
 
-def read_json(url,symbol,*,timeout=7):
-    body=json.loads(fetch(url,timeout=timeout))
+def read_json(url,symbol,*,timeout=7,compressed=False):
+    body=json.loads(fetch(url,timeout=timeout,compressed=compressed))
     if (not isinstance(body,dict) or body.get("code")!=0 or not isinstance(body.get("data"),dict)
             or not isinstance(body["data"].get(symbol),dict)):
         raise ValueError("图表数据源没有该标的")

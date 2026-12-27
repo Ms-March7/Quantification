@@ -82,14 +82,28 @@ export function scrubBar(){
      ${button('shiftTape','ahead',icon('right',16),'zoom-icon','向最近移动一屏')}
      ${button('shiftTape','now',icon('reset',14)+'最新','to-now','回到最新交易日')}</div>`
 }
-export function updateZoom({count,total,skip,start}){
+// The end of the initial page need not be the start of the instrument's history.
+export const canExtend=view=>['recent','loading','partial'].includes(view?.history)
+export function zoomCount(view,next,all=false,requested=0){
+  if(all)return 0
+  if(canExtend(view)){
+    if(requested>=view.total&&requested<=100000)return requested
+    if(next.count===view.total&&next.count>view.count)return 0
+  }
+  return next.count
+}
+export function updateZoom(view){
+  const {count,total,skip,start,history}=view
+  const more=canExtend(view),pending=history==='loading'
   const input=$('#barCount'),scroll=$('#barOffset')
   if(!input)return
-  input.max=total
+  input.max=more?100000:total
   input.disabled=!total
   if(document.activeElement!==input)input.value=total?count:''
-  $('#barLimit').textContent='/ '+(total||'—')
-  const buttons={back:!start,ahead:!skip,now:!skip,in:count<=1,out:count>=total,all:count>=total}
+  const limit=$('#barLimit')
+  limit.textContent='/ '+(total||'—')+(more?'+':'')
+  limit.title=more?'已加载 '+total+' 根，点「全部」读取早期日线':'共 '+total+' 根'
+  const buttons={back:!start,ahead:!skip,now:!skip,in:count<=1,out:count>=total,all:count>=total&&(!more||pending)}
   for(const b of $$('[data-a="shiftTape"]'))b.disabled=buttons[b.dataset.v]
   if(scroll){
     scroll.max=total-count;scroll.value=start
@@ -132,13 +146,13 @@ export function chartSettings({scope,view,cfg,fund=false,hk=false,panelsFirst=fa
   const replay=scope==='replay',intra=scope==='line',daily=scope==='day'&&!fund
   const choices=panesFor(scope,fund)
   const main=mainOptions(scope,fund)
-  const cap=view?.total||0
+  const cap=view?.total||0,more=canExtend(view)
   let draft=profile(scope,cfg,fund),basis=S.adjust,marks=S.marks
   function show(){
     const count=windowOf(cap,draft.count).count
     const steps=unique([...(cap<=30?[3,5,10,15]:[15,30,60,120,250,500])].filter(n=>n<cap)).slice(0,4)
     const span=cap?`<section class="pref-range">
-       <div><h3>可见 K 线</h3><label><input name="count" type="number" step="1" min="1" max="${cap}" value="${count}" inputmode="numeric" required aria-label="显示 K 线根数"><span> / ${cap} 根</span></label></div>
+       <div><h3>可见 K 线</h3><label><input name="count" type="number" step="1" min="1" max="${more?100000:cap}" value="${count}" inputmode="numeric" required aria-label="显示 K 线根数"><span> / ${cap}${more?'+':''} 根</span></label></div>
        <div class="pref-spans">${[...steps,cap].map(n=>`<button type="button" data-count="${n}" aria-pressed="${count===n}">${n===cap?'全部':n+' 根'}</button>`).join('')}</div>
      </section>`:''
     const panels=`<section id="paneEditor">
@@ -294,9 +308,10 @@ export function bindViewer(panel,{state,move,apply,reset}){
     const {view,anchor}=state()
     if(!view)return
     const n=Number(el.value)
-    const next=resized(view,Number.isInteger(n)&&n>0?n:view.count,anchor)
+    const requested=Number.isInteger(n)&&n>0&&n<=100000?n:0
+    const next=resized(view,requested||view.count,anchor)
     el.value=next.count
-    move(next)
+    move(next,false,requested)
   })
   return ()=>{if(S.activeChart===active)S.activeChart=null;unbind();unkey();ac.abort()}
 }
