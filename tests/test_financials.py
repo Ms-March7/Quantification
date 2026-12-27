@@ -28,6 +28,20 @@ class ReportsTest(unittest.TestCase):
         data[0]["CURRENCY"] = "USD"
         self.assertNotIn("revenue_ttm", f.parse("600000.SH",data,{},TODAY)[0])
 
+    def test_profit_and_recurring_profit_are_distinct_and_require_all_inputs(self):
+        rows = [dict(cn(end), PARENTNETPROFIT=p, KCFJCXSYJLR=k) for end, p, k in (
+            ("2026-09-30",90,60), ("2025-12-31",45,30), ("2025-09-30",-5,40))]
+        latest, annual, prior = f.parse("600000.SH",rows,{},TODAY)
+        self.assertEqual((latest["profit_ttm"],latest["recurring_ttm"]),(140,50))
+        self.assertEqual((annual["profit_ttm"],annual["recurring_ttm"]),(45,30))
+        self.assertNotIn("profit_ttm",prior)
+        rows[-1]["KCFJCXSYJLR"] = None
+        latest = f.parse("600000.SH",rows,{},TODAY)[0]
+        self.assertNotIn("recurring_ttm",latest)
+        self.assertEqual(latest["profit_ttm"],140)
+        rows[1]["CURRENCY"] = "USD"
+        self.assertNotIn("profit_ttm",f.parse("600000.SH",rows,{},TODAY)[0])
+
     def test_future_mismatched_and_corrupt_rows_are_not_used(self):
         data = [cn("2026-09-30", "nan", True),
                 dict(cn("2026-09-30"),NOTICE_DATE="2027-01-01"),

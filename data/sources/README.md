@@ -93,11 +93,12 @@
 
 [估值走势](../../research/valuation.py)按需读取，保存在有限的内存缓存中，按半小时区分缓存。切换股票或区间不会改写本地日线。沪深在北京时间 15:30 后才纳入当日，港股在 16:30 后、半日市在 12:30 后纳入，实际截止日以返回数据为准。
 
-- [东方财富沪深估值分析](https://data.eastmoney.com/gzfx/detail/688825.html)的 `RPT_VALUEANALYSIS_DET` 最多取最近 1,300 行。核对完整证券代码和日期，读取 `CLOSE_PRICE`、`PE_TTM`、`PE_LAR`、`PB_MRQ`、`PS_TTM` 和 `PCF_OCF_TTM`，同一次请求供五个指标使用。
+- [东方财富沪深估值分析](https://data.eastmoney.com/gzfx/detail/688825.html)的 `RPT_VALUEANALYSIS_DET` 最多取最近 1,300 行。核对完整证券代码和日期，读取 `CLOSE_PRICE`、`PE_TTM`、`PE_LAR`、`PB_MRQ`、`PS_TTM` 和 `PCF_OCF_TTM`，同一次请求供五个指标使用。另取 `TOTAL_MARKET_CAP`、`TOTAL_SHARES` 和 `BOARD_NAME` 核对当日市值和报表类型。
+- 沪深「按公告日」PB 按需读取东方财富合并资产负债表，普通企业、银行、证券、保险对应 `RPT_F10_FINANCE_GBALANCE`、`BBALANCE`、`SBALANCE`、`IBALANCE`，后三者使用相同前缀。每只股票最多取 28 期，按小时缓存在内存。核对 `REPORT_DATE`、`NOTICE_DATE`、`UPDATE_DATE` 和人民币币种，读取 `TOTAL_PARENT_EQUITY` 与 `OTHER_EQUITY_TOOL`。普通股口径可参看[工商银行中报第 15 页](https://static.cninfo.com.cn/finalpage/2026-08-28/1225527600.PDF#page=15)。当前版本无法验证的历史区间不回填，计算方法和样例见[按公告日核对市净率](../../docs/method.md#按公告日核对市净率)。
 - [百度股市通港股指标趋势](https://gushitong.baidu.com/stock/hk-02513)按指标读取近三年的市盈率（TTM）、静态市盈率、市净率或市现率。核对代码、指标名称和窗口，仅与腾讯港股不复权日 K 线有成交的日期配对。行情日缺值保留空白，剔除周末和休市日的重复读数。抽查中五年序列存在隔日采样，暂不采用。港股市现率沿用来源定义。
 - 当[港股行情](https://quote.eastmoney.com/hk/02513.html)与历史口径不一致时，两者保留各自来源、日期和数值，盘中数值不进入历史分位。图表与当前列表的统计口径见[计算方法](../../docs/method.md#个股估值走势)。
 
-[财务摘要](../../research/financials.py)按需读取东方财富 [沪深财务分析](https://emweb.securities.eastmoney.com/PC_HSF10/NewFinanceAnalysis/Index?code=SH688825&type=web) 和[港股资料](https://quote.eastmoney.com/hk/00700.html)。最多展示最近 13 期，按证券代码、报告起止日和币种核对。沪深使用 `RPT_F10_FINANCE_MAINFINADATA`，以公告日期排除未发布记录。近十二个月收入与经营现金流采用上一年全年加本年累计再减上年同期。分母为正且报价日期不早于最新报告的公告日期时，才显示相应的滚动市销率或市现率。
+[财务摘要](../../research/financials.py)按需读取东方财富 [沪深财务分析](https://emweb.securities.eastmoney.com/PC_HSF10/NewFinanceAnalysis/Index?code=SH688825&type=web) 和[港股资料](https://quote.eastmoney.com/hk/00700.html)。最多展示最近 13 期，按证券代码、报告起止日和币种核对。沪深使用 `RPT_F10_FINANCE_MAINFINADATA`，以公告日期排除未发布记录。归母利润、扣非归母利润、收入与经营现金流按各自的累计报表计算近十二个月合计。分母为正且报价日期不早于最新报告的公告日期时，才显示对应的滚动 PE、扣非 PE、PS 或 PCF。同期对比复用这些报表，按起止日期精确匹配。
 
 港股指标源 `RPT_HKF10_FN_MAININDICATOR` 的交易币种不能代替报表原币。收入、归母利润及基本每股收益使用 `RPT_HKF10_FN_INCOME` 对应期间原币数值。缺失币种只显示比率。无法核对的每股数据和现金流省略。财务信息仅供当下阅读，可能发生追溯修订。近期股本、股息率、阶段涨幅和 52 周高低点来自腾讯行情，历史不足且能从本地日线或已打开的日 K 核实时，缺失的回报窗口留空。
 

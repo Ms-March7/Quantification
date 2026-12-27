@@ -35,7 +35,7 @@ ASSETS={"/":("index.html","text/html"),"/style.css":("style.css","text/css"),
         "/app.js":("app.js","text/javascript"),"/charts.js":("charts.js","text/javascript"),
         "/mark.svg":("mark.svg","image/svg+xml")}
 for script in ("ui","dashboard","cases","live","settings","livechart","pool","strategies","presets","rights","plots","technicals","panels","chartprefs","viewport","storage","watchlist","watchgrid","hkmarket","indexboard","markettools","stars","starred","matcher","quickfind","preferences","folders","studies","layout","quoteclock","sparkline","alerts","alertpanel","sections","library","single","diagnostics",
-               "national","fundflow","disclosures","rotation","stability","factorlab","volume","quotedetail","valuation"):
+               "national","fundflow","disclosures","rotation","stability","factorlab","volume","quotedetail","valuation","valuegroup"):
     ASSETS[f"/{script}.js"]=(script+".js","text/javascript")
 ASSETS["/strategies.css"]=("strategies.css","text/css")
 ASSETS["/workspace.css"]=("workspace.css","text/css")
@@ -81,7 +81,7 @@ def info():
     available=dict(test=not bool(required & missing),strategies=not bool(required & missing),
                    pool=not bool(pools & missing),cases=not missing,replay=not missing,live=True)
     return dict(app=APP,start=FIRST,end=end,referenceEnd=ASOF,settings=Settings(end=end).dump(),available=available,missing=len(missing),historyIssue=issue,
-                models=MODELS | FACTORS,volumeFactors=factor_lab.RULES,quoteDetails=True,valuationHistory=True,shortSeries=short_series,allocations=rotation.METHODS,trends=MODELS,factors=FACTORS,filters=FILTERS,flows=FLOWS,scopes=SCOPES,
+                models=MODELS | FACTORS,volumeFactors=factor_lab.RULES,quoteDetails=True,valuationHistory=True,disclosedPB=True,shortSeries=short_series,allocations=rotation.METHODS,trends=MODELS,factors=FACTORS,filters=FILTERS,flows=FLOWS,scopes=SCOPES,
                 symbols=symbols,universe=universe(),groups=watchlists(),hkStocks=hk_stocks(),
                 library=instruments.directory(),benchmarks=list(benchmarks.catalog().values()),fundsAsOf=benchmarks.ASOF,series=count,bars=bars,storage=usage())
 
@@ -170,7 +170,7 @@ class LocalHTTP(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version="Guanlan/2"
+    server_version="Guanlan/3"
     sys_version=""
     def log_message(self,*args):
         pass
@@ -229,12 +229,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(info())
             if path=="/api/valuation":
                 params=parse_qs(url.query,keep_blank_values=True,max_num_fields=3)
-                if set(params) not in ({"code"},{"code","metric"}) or any(len(v)!=1 for v in params.values()):
+                if "code" not in params or set(params)-{"code","metric","basis"} or any(len(v)!=1 for v in params.values()):
                     raise ValueError("请选择一只股票和一个指标")
                 code,metric=params["code"][0],params.get("metric",["pb"])[0]
-                if not valuation.valid(code,metric):
+                basis=params.get("basis",["source"])[0]
+                if (not valuation.valid(code,metric) or basis not in ("source","notice")
+                        or basis=="notice" and (len(code)!=6 or metric!="pb")):
                     raise ValueError("请选择支持的股票与估值指标")
                 try:
+                    if basis=="notice":
+                        return self.reply(valuation.disclosed(code))
                     return self.reply(valuation.history(code,metric))
                 except (OSError,ValueError,TypeError,LookupError,ArithmeticError):
                     return self.reply({"error":"暂时无法核对这个指标的交易日与估值，请稍后再试"},502)
@@ -503,7 +507,7 @@ def main():
                 if args.open:
                     webbrowser.open(f"http://127.0.0.1:{port}/"+("#"+view if view else ""))
                 return
-            if version=="Guanlan/1" and port!=ports[-1]:
+            if version in ("Guanlan/1","Guanlan/2") and port!=ports[-1]:
                 print("旧版研究台仍在运行，保留原会话。新版使用本机端口 8766。")
                 continue
             raise SystemExit(f"端口 {port} 已被占用。请指定其他 --port 或保存回测后关闭旧服务。")

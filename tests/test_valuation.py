@@ -134,3 +134,95 @@ class ValuationTest(unittest.TestCase):
                  patch.object(quotes,"fetch",return_value=hk_doc([["2026-12-24","2.3"]])), \
                  self.assertRaises(ValueError):
                 v.history("02513")
+
+def filing(end="2026-09-30", notice="2026-10-30", equity=300, **overrides):
+    item = dict(SECUCODE="600000.SH", ORG_TYPE="银行", REPORT_DATE=end, NOTICE_DATE=notice, UPDATE_DATE=notice,
+                CURRENCY="CNY", TOTAL_PARENT_EQUITY=equity, OTHER_EQUITY_TOOL=None,
+                PREFERRED_SHARES=None, PERPETUAL_BOND=None)
+    return dict(item,**overrides)
+
+
+class AnnouncedBookValueTest(unittest.TestCase):
+    ticker = "600000.SH"
+
+    def setUp(self):
+        v.release()
+        self.addCleanup(v.release)
+
+    def filings(self,*items):
+        return v._filings(self.ticker,items,"银行","2026-12-24")
+
+    def test_preferred_and_perpetual_are_not_deducted_twice(self):
+        row = filing(equity=120, OTHER_EQUITY_TOOL=20, PREFERRED_SHARES=12, PERPETUAL_BOND=8)
+        self.assertEqual(v._equity(row),dict(parent=120,other=20,equity=100))
+        for change in (dict(OTHER_EQUITY_TOOL=None),dict(OTHER_EQUITY_TOOL="nan"),dict(CURRENCY="USD"),
+                       dict(TOTAL_PARENT_EQUITY=False),dict(PREFERRED_SHARES=-1),dict(PERPETUAL_BOND=90)):
+            self.assertIsNone(v._equity(dict(row,**change)))
+        del row["PERPETUAL_BOND"]
+        self.assertIsNone(v._equity(row))
+
+    def test_filing_not_used_on_period_end_or_on_announcement_day(self):
+        rows = [["2026-08-28"],["2026-09-30"],["2026-10-30"],["2026-11-02"],["2026-11-03"]]
+        f = self.filings(filing(),filing("2026-06-30","2026-08-28",100))
+        result = v._align(rows,[600,600,600,600,None],f)
+        self.assertEqual(result["indices"],[-1,0,0,1,1])
+        self.assertEqual(result["values"],[None,6,6,2,None])
+        self.assertEqual(v._align([["2026-11-02"]],[600],self.filings(filing(notice="2026-10-31")))["values"],[2])
+
+    def test_revision_missing_fields_and_ambiguous_versions_are_never_backfilled(self):
+        rows = [["2026-10-30"],["2026-11-02"],["2026-12-18"],["2026-12-21"]]
+        prior = filing("2026-06-30","2026-08-28",100)
+        def values(*extra):
+            return v._align(rows,[600]*4,self.filings(prior,*extra))["values"]
+        self.assertEqual(values(filing(UPDATE_DATE="2026-12-18")),[6,None,None,2])
+        self.assertEqual(values(filing(UPDATE_DATE=None)),[6,None,None,None])
+        self.assertEqual(values(filing(CURRENCY="USD")),[6,None,None,None])
+        self.assertEqual(values(filing(),filing(equity=900)),[6,None,None,None])
+        self.assertEqual(values(filing(equity=0)),[6,None,None,None])
+        self.assertEqual(values(filing(equity=-30)),[6,-20,-20,-20])
+
+    def test_invalid_dates_future_filings_and_older_late_disclosures(self):
+        for change in (dict(ORG_TYPE="保险"),dict(SECUCODE="000001.SZ"),dict(NOTICE_DATE="2026-09-01"),
+                       dict(REPORT_DATE="2026-09-23"),dict(NOTICE_DATE="2026-12-25")):
+            self.assertEqual(self.filings(filing(**change)),[])
+        reports = self.filings(filing("2026-06-30","2026-12-01",100),filing())
+        self.assertEqual(v._align([["2026-12-10"]],[600],reports)["values"],[2])
+
+    def test_single_query_per_ticker_and_statement_type_and_strict_cap_units(self):
+        stock = dict(CLOSE_PRICE=10,TOTAL_MARKET_CAP=2000,TOTAL_SHARES=200,BOARD_NAME="银行Ⅱ")
+        rows = cn_doc(cn("2026-12-24",**stock),cn("2026-12-23",**dict(stock,TOTAL_SHARES=160)))
+        docs = cn_doc(filing(equity=120,OTHER_EQUITY_TOOL=20))
+        with patch.object(quotes,"fetch",side_effect=[rows,docs,rows,docs]) as fetch, \
+             patch.object(quotes,"now",return_value=clock("17:00")):
+            raw = v.history("600000")
+            self.assertNotIn("pbNotice",raw)
+            self.assertEqual(raw["caps"],[None,2000])
+            matched = v.disclosed("600000")
+            self.assertNotIn("pbNotice",raw)
+            self.assertEqual(matched["pbNotice"]["values"],[None,20])
+            self.assertEqual(matched["rows"][-1][4],1.5)
+            self.assertEqual(v.disclosed("600000"),matched)
+            self.assertEqual(fetch.call_count,2)
+            params = parse_qs(urlsplit(fetch.call_args.args[0]).query)
+            self.assertEqual(params["reportName"],["RPT_F10_FINANCE_BBALANCE"])
+            self.assertIn("OTHER_EQUITY_TOOL",params["columns"][0])
+            v.release()
+            v.disclosed("600000")
+            self.assertEqual(fetch.call_count,4)
+
+    def test_unavailable_report_does_not_force_use_of_the_raw_multiple(self):
+        with patch.object(quotes,"fetch") as fetch:
+            for code in ("02513","588170","159516","not a stock"):
+                with self.assertRaises(ValueError):
+                    v.disclosed(code)
+            fetch.assert_not_called()
+        source = dict(ticker=self.ticker,rows=[["2026-12-24",10,22,16,1.8]],caps=[None],sector="银行")
+        with patch.object(v,"history",return_value=source),patch.object(v,"_balances",return_value=self.filings(filing())), \
+             self.assertRaises(ValueError):
+            v.disclosed("600000")
+
+    def test_sector_fallback_uses_a_confirmed_issuer_type(self):
+        with patch.object(v.financials,"_query",side_effect=[[],[{"ORG_TYPE":"银行"}],[filing()]]) as fetch:
+            rows = v._balances(self.ticker,"通用","2026-12-24",17)
+            self.assertEqual(rows[0]["equity"],300)
+            self.assertEqual(fetch.call_args.args[1],"RPT_F10_FINANCE_BBALANCE")

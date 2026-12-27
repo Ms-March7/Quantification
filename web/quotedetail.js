@@ -64,6 +64,29 @@ export function overview(book,type){
   return value+performance+market+`<p class="qd-source">${book.offline?'':'腾讯行情 · '}${note}缺失或不适用的项目显示为“—”。</p>`
 }
 
+export async function financialData(code,signal){
+  const data=await api('financials?code='+encodeURIComponent(code),undefined,signal)
+  if(data.code!==code||!data.reports?.length)throw Error('暂无可核验的报表')
+  return data
+}
+
+// Negative and zero bases do not support the usual percentage comparison.
+// Match the complete prior period in the same statement currency.
+export function earningsChange(reports,r,key='profit'){
+  const now=r[key],base=r[key+'_yoy']
+  const lastYear=d=>String(+d.slice(0,4)-1)+d.slice(4)
+  const prior=r.currency&&reports.find(p=>p.end===lastYear(r.end)&&p.start===lastYear(r.start)&&p.currency===r.currency)
+  const prev=prior?.[key]
+  if(!Number.isFinite(now))return {value:null,label:'—'}
+  if(Number.isFinite(prev)){
+    if(!prev)return {value:null,label:'上期为零'}
+    if(prev<0)return {value:null,label:now>0?'扭亏':now===0?'盈亏平衡':now>prev?'亏损收窄':now<prev?'亏损扩大':'亏损持平'}
+    if(now<0)return {value:null,label:'转亏'}
+  }
+  if(now<0)return {value:null,label:'亏损'}
+  return {value:Number.isFinite(base)?base:null,label:rate(base,true)}
+}
+
 function samePeriod(reports,r){
   return reports.filter(v=>v.end<=r.end&&v.end.slice(5)===r.end.slice(5)&&v.start.slice(5)===r.start.slice(5)&&
     v.currency===r.currency&&Number.isFinite(v.revenue)&&Number.isFinite(v.profit)).slice(0,4).reverse()
@@ -83,29 +106,71 @@ function comparison(rows){
   return section('历年同期',`<div class="qd-bars">${column('revenue','营业收入')}${column('profit','归母净利润')}</div>`,'条长按各列绝对值缩放')
 }
 
+const trailing=[
+  ['pe','滚动 PE','归母净利润','profit'],
+  ['peCore','扣非 PE','扣非净利润','recurring'],
+  ['ps','市销率 PS','营业收入','revenue'],
+  ['pcf','市现率 PCF','经营现金流','cash']
+]
+
 export function trailingMultiples(book,report){
   if(!report?.announced||report.announced>(book.quote_at||'').slice(0,10)||
-      book.currency!=='CNY'||report.currency!=='CNY'||!(book.market_cap>0)||book.offline)return null
-  const divide=key=>report[key]>0?book.market_cap*1e8/report[key]:null
-  const ps=divide('revenue_ttm'),pcf=divide('cash_ttm')
-  return ps||pcf?{ps,pcf}:null
+      book.currency!=='CNY'||report.currency!=='CNY'||!Number.isFinite(book.market_cap)||
+      book.market_cap<=0||book.offline||book.refreshFailed)return null
+  const result={}
+  for(const [key,,,source] of trailing){
+    const n=report[source+'_ttm']
+    result[key]=Number.isFinite(n)&&n>0?book.market_cap*1e8/n:null
+  }
+  return Object.values(result).some(Number.isFinite)?result:null
 }
 
-function multiples(book,report){
-  const ratios=trailingMultiples(book,report)
+function bridge(reports){
+  const r=reports[0],year=Number(r.end.slice(0,4))
+  const month=r.end.slice(5,7),annual=month==='12'
+  const span=annual?year+' 年度':(year-1)+'.'+String(Number(month)+1).padStart(2,'0')+' 至 '+year+'.'+month
+  const get=end=>reports.find(v=>v.end===end&&v.currency==='CNY')
+  const parts=annual?[]:[
+    [(year-1)+' 年报',get((year-1)+'-12-31')],
+    ['＋ '+year+' 年 1–'+Number(month)+' 月',r],
+    ['－ '+(year-1)+' 年 1–'+Number(month)+' 月',get((year-1)+r.end.slice(4))]
+  ]
+  const line=([label,row],total=false)=>`<tr><th scope="row">${label}</th>${trailing.map(([,,,key])=>{
+    const n=row?.[key+(total?'_ttm':'')]
+    return Number.isFinite(n)?`<td title="${num(n)} 元">${num(n/1e8)}</td>`:'<td>—</td>'
+  }).join('')}</tr>`
+  return `<details class="qd-check"><summary><span>${span}</span><b>核对计算 ${icon('down',13)}</b></summary>
+    <div><table aria-label="滚动估值的分母计算，单位为亿元">
+      <thead><tr><th scope="col">亿元</th>${trailing.map(([,,name])=>' <th scope="col">'+name+'</th>').join('')}</tr></thead>
+      <tbody>${parts.map(x=>line(x)).join('')}${line([annual?year+' 年报':'近 12 个月',r],true)}</tbody></table></div>
+    <p>总市值分别除以各列的近 12 个月合计。扣非 PE 使用扣除非经常性损益后的归母净利润。分母非正或缺报不计算倍数。</p></details>`
+}
+
+function liveRatios(r,ratios){
+  return trailing.map(([k,label,name,source])=>{
+    const n=r[source+'_ttm']
+    const value=(k==='pe'||k==='peCore')&&n<0?'亏损':num(ratios[k])
+    return cell(label,value,'',Number.isFinite(n)?'近 12 个月'+name+' '+num(n)+' 元':'')
+  }).join('')
+}
+
+function multiples(book,reports){
+  const r=reports[0],ratios=trailingMultiples(book,r)
   if(!ratios)return ''
-  return section('滚动估值',grid(cell('市销率 PS',num(ratios.ps))+cell('市现率 PCF',num(ratios.pcf))+
-    cell('当前总市值',reading(book,'market_cap'))),'总市值 ÷ 近 12 个月营收或经营现金流')
+  return section('滚动估值',grid(liveRatios(r,ratios),'qd-trading')+bridge(reports),'总市值 '+num(book.market_cap)+' 亿')
 }
 
 export function statements(book,reports,index){
   const r=reports[index],hk=book.currency==='HKD'
   const currency=money[r.currency]||r.currency
   const unit=r.currency?'单位 · '+currency:'币种待核，仅展示比率'
-  const growth=(label,k,y)=>`<div class="qd-metric"><span>${label}</span>
-    <b>${units(r[k],'')}</b><small>同比 <strong class="${tone(r[y])}">${rate(r[y],true)}</strong></small></div>`
-  const headline=r.currency?`<div class="qd-stats ${hk?'hk':''}">${growth('营业收入','revenue','revenue_yoy')}
-     ${growth('归母净利润','profit','profit_yoy')}${hk?'':growth('扣非净利润','recurring','recurring_yoy')}</div>`:''
+  const growth=(label,k)=>{
+    const {value,label:text}=k==='revenue'?{value:r.revenue_yoy,label:rate(r.revenue_yoy,true)}:earningsChange(reports,r,k)
+    return `<div class="qd-metric"><span>${label}</span>
+      <b>${units(r[k],'')}</b><small>同比 <strong class="${tone(value)}">${text}</strong></small></div>`
+  }
+  const headline=r.currency?`<div class="qd-stats ${hk?'hk':''}">${growth('营业收入','revenue')}
+     ${growth('归母净利润','profit')}${hk?'':growth('扣非净利润','recurring')}</div>`:''
   const rateGrid=section('盈利与负债',grid(cell(hk?'平均 ROE':'加权 ROE',rate(r.roe))+cell('毛利率',rate(r.gross))+
     cell('净利率',rate(r.net))+cell('资产负债率',rate(r.debt)),'qd-trading'),'报告期累计 · 未年化')
   const perShare=[['基本每股收益','eps'],['每股净资产','bps'],['每股经营现金流','cash_ps'],['每股未分配利润','retained_ps'],
@@ -114,10 +179,10 @@ export function statements(book,reports,index){
   const symbol=book.code.toUpperCase()
   const url=hk?'https://quote.eastmoney.com/'+book.code+'.html':'https://emweb.securities.eastmoney.com/PC_HSF10/NewFinanceAnalysis/Index?code='+symbol+'&type=web'
   return `<div class="qd-times"><span>${date(r.start)} 至 ${date(r.end)}</span><b>${esc(unit)}</b></div>${headline}
+    <div class="qd-roll">${index===0?multiples(book,reports):''}</div>
     ${rateGrid}${shares}${r.currency?comparison(samePeriod(reports,r)):''}
-    <div class="qd-roll">${index===0?multiples(book,r):''}</div>
     <p class="qd-source">${ext(url,'东方财富')+ (r.announced?' · 公告日 '+date(r.announced):'')}<br>
-     ${hk?(r.currency?'金额按财报原币列示，和港元股价分开。':'未确认报表币种，不显示金额。'):'按已披露累计值展示。市销率和市现率仅用最新财报和当前市值计算。'}历史报表可能修订，仅用于查看。</p>`
+     ${hk?(r.currency?'金额按财报原币列示，和港元股价分开。':'未确认报表币种，不显示金额。'):'按已披露累计值展示。滚动估值仅按最新财报与当前市值计算，可能与行情源有差异。'}历史报表可能修订，仅用于查看。</p>`
 }
 
 function fundReference(pair,code){
@@ -152,7 +217,7 @@ function editor(type,selected,hk){
 export function showDetails(initial,type,selected,apply,status,history,peers){
   const code=initial.code.slice(2),fund=type==='funds',hk=initial.currency==='HKD'
   const enabled=!fund&&S.info?.valuationHistory
-  let book=initial,part='main',reports,period=0,request=0,valuation
+  let book=initial,part='main',reports,period=0,request=0,valuation,showCheck=false
   drawer(esc(initial.name)+' <small>'+esc(initial.code.toUpperCase())+'</small>',
     `<div id="quoteDetails" class="drawer-body" data-code="${code}">
       <div class="qd-top">${snapshot(initial,status)}</div>
@@ -175,15 +240,22 @@ export function showDetails(initial,type,selected,apply,status,history,peers){
       if(i>=0){period=i;paintFinance()}
     }
     paintFinance()
+    if(showCheck){
+      showCheck=false
+      const check=$('.qd-check',body)
+      if(check){
+        check.open=true
+        check.closest('.qd-roll').scrollIntoView({block:'nearest'})
+      }else notify('当前缺少可核对的近 12 个月数据或报价')
+    }
   }
   async function loadReports(){
     if(reports){renderReports();return}
     const id=++request
     css(body,loading('正在核对报告期和财报币种…'))
     try{
-      const data=await api('financials?code='+code)
+      const data=await financialData(code)
       if(!current(id))return
-      if(data.code!==code||!data.reports?.length)throw Error('暂无可核验的报表')
       reports=data.reports
       renderReports()
     }catch(e){
@@ -240,6 +312,7 @@ export function showDetails(initial,type,selected,apply,status,history,peers){
   }
   function show(tab){
     part=tab
+    if(part!=='report')showCheck=false
     $$('.qd-nav button',panel).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.tab===part)))
     dialog.scrollTop=0
     if(tab==='main')css(body,overview(book,type))
@@ -248,6 +321,11 @@ export function showDetails(initial,type,selected,apply,status,history,peers){
     if(tab==='edit')paintEditor()
   }
   panel.onclick=e=>{
+    if(e.target.closest('[data-ttm]')){
+      period=0
+      showCheck=true
+      return show('report')
+    }
     const tab=e.target.closest('[data-tab]')?.dataset.tab
     if(tab&&part!==tab)show(tab)
     if(e.target.closest('[data-retry]'))show(part)
@@ -261,7 +339,14 @@ export function showDetails(initial,type,selected,apply,status,history,peers){
     css($('.qd-top',panel),snapshot(book,e.detail.paused))
     if(part==='main')css(body,overview(book,type))
     else if(part==='value')valuation?.refresh()
-    else if(part==='report'&&reports&&period===0)css($('.qd-roll',body),multiples(book,reports[0]))
+    else if(part==='report'&&reports&&period===0){
+      const block=$('.qd-roll',body),ratios=trailingMultiples(book,reports[0])
+      if(!ratios||!$('.qd-check',block))css(block,multiples(book,reports))
+      else{
+        $('h3 small',block).textContent='总市值 '+num(book.market_cap)+' 亿'
+        css($('.qd-facts',block),liveRatios(reports[0],ratios))
+      }
+    }
   })
   show(enabled&&history?'value':'main')
 }

@@ -6,7 +6,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from app import APP,ASSETS,LocalHTTP,main
+from app import APP,ASSETS,Handler,LocalHTTP,main
 from research.market import ASOF,DB,connect,history_end
 from research.rules import Settings
 
@@ -111,6 +111,20 @@ class LocalServiceTest(unittest.TestCase):
         with patch("app.valuation.history",side_effect=OSError):
             self.req("/api/valuation?code=688825&metric=pe_static",status=502)
 
+    def test_announced_pb_requires_a_single_mainland_listing(self):
+        self.assertTrue(self.req("/api/info")["disclosedPB"])
+        self.assertTrue(self.req("/valuegroup.js"))
+        with patch("app.valuation.disclosed",return_value={"code":"688825","pbNotice":{}}) as fetch:
+            for query in ("code=02513&basis=notice","code=159516&basis=notice","code=688825&basis=",
+                          "code=600000&metric=pe&basis=notice","code=600000&basis=notice&basis=source",
+                          "code=600000&basis=invalid","basis=notice"):
+                self.req("/api/valuation?"+query,status=400)
+            data=self.req("/api/valuation?code=688825&metric=pb&basis=notice")
+            self.assertIn("pbNotice",data)
+            fetch.assert_called_once_with("688825")
+        with patch("app.valuation.disclosed",side_effect=ValueError):
+            self.req("/api/valuation?code=688825&basis=notice",status=502)
+
     def test_volume_lab_contract(self):
         from pathlib import Path
         meta=self.req("/api/info")
@@ -196,12 +210,13 @@ class LocalServiceTest(unittest.TestCase):
         self.assertEqual(self.req("/api/ready")["app"],APP)
 
     def test_upgrade_keeps_legacy_session_and_respects_a_pinned_port(self):
-        with patch("sys.argv",["app.py","--view","factors","--open"]), \
-                patch("app.webbrowser.open") as launch,patch("app.LocalHTTP",side_effect=OSError) as bind, \
-                patch("app.running_version",side_effect=["Guanlan/1","Guanlan/2"]):
-            main()
-            self.assertEqual([c.args[0] for c in bind.call_args_list],[8765,8766])
-            launch.assert_called_once_with("http://127.0.0.1:8766/#strategies/factors/relvol")
+        for previous in ("Guanlan/1","Guanlan/2"):
+            with patch("sys.argv",["app.py","--view","factors","--open"]), \
+                    patch("app.webbrowser.open") as launch,patch("app.LocalHTTP",side_effect=OSError) as bind, \
+                    patch("app.running_version",side_effect=[previous,Handler.server_version]):
+                main()
+                self.assertEqual([c.args[0] for c in bind.call_args_list],[8765,8766])
+                launch.assert_called_once_with("http://127.0.0.1:8766/#strategies/factors/relvol")
         for args,version in ((["--port","8765","--open"],"Guanlan/1"),(["--open"],"Other")):
             with patch("sys.argv",["app.py",*args]),patch("app.webbrowser.open") as launch, \
                     patch("app.LocalHTTP",side_effect=OSError) as bind,patch("app.running_version",return_value=version):

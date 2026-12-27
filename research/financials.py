@@ -87,7 +87,7 @@ def _trailing(reports):
         previous = str(int(end[:4])-1)
         annual = index.get(previous+"-12-31")
         base = index.get(previous+end[4:])
-        for key in ("revenue", "cash"):
+        for key in ("revenue", "cash", "profit", "recurring"):
             n = row.get(key)
             if end.endswith("-12-31"):
                 total = n

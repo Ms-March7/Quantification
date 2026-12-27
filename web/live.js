@@ -1527,6 +1527,17 @@ export function liveAction(action,v){
       else select(target)
       break
     }
+    case 'compareListValues':{
+      if(!S.info.disclosedPB||!wide())return
+      const picks=watchOrder().filter(k=>valid(k)&&(hk(k)||/^[036]/.test(k))).slice(0,6)
+        .map(code=>({code,name:L.books.get(code)?.name||securityName(code)||code}))
+      const epoch=S.epoch,order=viewGrid().order
+      const key=['pe','pe_static'].includes(order)?order:'pb'
+      const basis=picks.some(s=>hk(s.code))?'source':'notice'
+      return import('./studies.js').then(({showComparison})=>{
+        if(S.epoch===epoch&&!L.stopped)showComparison(picks[0]?.code,picks,picks.length?{key,basis}:null)
+      })
+    }
     case 'gridMode':
       if(['overview','activity','value','custom'].includes(v)){
         L.grid.mode=v
@@ -1555,7 +1566,7 @@ export function liveAction(action,v){
         showDetails(b,type,extraFields(L.grid,type),selected=>{
           L.grid[type]=selected
           saveGrid(L.grid);display()
-        },$('#stamp .status-wrap')?.firstChild?.textContent||'',history,()=>L.watch.map(k=>L.books.get(k)))
+        },$('#stamp .status-wrap')?.firstChild?.textContent||'',history,()=>watchOrder().map(k=>L.books.get(k)))
       })
     }
     case 'sideMode':{

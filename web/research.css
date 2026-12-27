@@ -641,3 +641,155 @@
   .desktop .detail-nav .compare-link{padding-inline:5px;margin-right:0}
   .desktop .detail-nav .pv-launch{margin-inline:5px}
 }
+
+/* Disclosed book value and price/equity attribution. */
+.vq-caption .link{margin-left:auto}
+.vq-basis,.vq-lens{display:inline-flex;align-items:center;gap:3px;border:1px solid var(--line);border-radius:6px;padding:2px}
+.vq-basis button,.vq-lens button{font-size:12px;font-weight:500;border-radius:4px;padding:3px 10px;color:var(--mid);line-height:1.4;transition:none}
+.vq-basis button:is([aria-pressed=true],:hover),.vq-lens button:is([aria-pressed=true],:hover){background:var(--accent);color:var(--blue);font-weight:620}
+.vq-disclosure{stroke:var(--pool);stroke-dasharray:2 4;opacity:.35}
+.vq-flag{fill:var(--pool)}
+.vq-jump{cursor:pointer}
+.vq-jump:hover .vq-flag{fill:var(--blue);stroke:var(--blue);stroke-width:2}
+.vq-guide,.vq-dot{pointer-events:none}
+.vq-readout>span:nth-child(3) b{color:var(--blue)}
+.vq-readout>span:nth-child(4){color:var(--pool);font-weight:570}
+.vq-proof:empty{display:none}
+.vq-proof{border-top:1px solid var(--grid);color:var(--mid);font-size:13px}
+.vq-proof summary,.vq-formula{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.vq-proof summary{list-style:none;cursor:pointer;padding:10px 0;font-weight:590}
+.vq-proof summary::-webkit-details-marker{display:none}
+.vq-proof summary small{margin-left:7px;color:var(--muted);font-weight:430;font-size:12px}
+.vq-proof summary b,.vq-group{color:var(--blue);display:inline-flex;align-items:center;font-weight:590;font-size:12px;gap:4px}
+.vq-proof details[open] summary svg{transform:rotate(180deg)}
+.vq-reason{padding:11px 13px 12px;margin-bottom:10px;border-radius:9px;background:var(--sunken)}
+.vq-lens{padding:0;display:flex;gap:0;width:100%;border:none}
+.vq-lens button{flex:1;color:var(--muted)}
+.vq-lens button[aria-pressed=true]{background:var(--paper);box-shadow:var(--shadow)}
+.vq-moves{margin:10px 0;padding-bottom:9px;border-bottom:1px solid var(--line);overflow:auto}
+.vq-moves>div{display:grid;grid-template-columns:1fr 1.3fr 1.3fr .9fr;text-align:right;gap:5px;min-width:363px;padding:4px 0;line-height:1.45;font-size:12px;white-space:nowrap}
+.vq-moves>div:last-child{font-weight:625;color:var(--text)}
+.vq-moves>div span:first-child{text-align:left}
+.vq-moves b{font-weight:570}
+.vq-moves .vq-move-heading{color:var(--muted);padding:3px 0}
+.vq-formula{font-size:12.5px;font-weight:540;color:var(--text)}
+#quoteDetails .vq-reason p,#quoteDetails .vq-gap{font-size:12px;margin-block:6px 0;line-height:1.6}
+#quoteDetails .vq-gap{margin:5px 0 9px;color:var(--muted)}
+.qd-missing [data-source]{margin-left:18px}
+.vq-group{padding:3px 0 3px 10px;margin-left:5px;border-left:1px solid var(--line)}
+.vq-group:hover{text-decoration:underline}
+@media(max-height:789px){
+  .vq-proof summary{padding-block:7px}
+  .vq-basis button{padding-block:1px}
+}
+@media(max-width:460px){
+  .vq-basis button{padding-inline:6px}
+  .vq-reason{padding-inline:8px}
+  .vq-readout:has(span:nth-child(4)){display:grid;grid-template-columns:1fr 1fr;text-align:left}
+  .vq-readout:has(span:nth-child(4)) span:nth-child(even){text-align:right}
+}
+
+/* Multi-security comparison · one observation date, independent histories. */
+#studies [hidden]{display:none!important}
+#studies .study-bar:has(.vg-mode){gap:10px}
+#studies .study-bar:has(.vg-mode) .compare-add{margin-right:auto;flex:1;min-width:188px;max-width:304px}
+#studies .vg-mode{background:none;padding:0;gap:5px}
+#studies .vg-mode button{font-size:14px;font-weight:555;line-height:1.5;padding:7px 12px}
+#studies .vg-mode button[aria-pressed=true]{color:var(--blue);background:var(--accent);box-shadow:none;font-weight:665}
+.vg-controls,.vg-summary,.vg-rank,.vg-skips,.vg-summary span{display:flex;align-items:center;gap:9px}
+.vg-controls select{border:1px solid var(--line);border-radius:7px;background:var(--paper);color:var(--text);padding:6px 9px;font-size:13px;height:35px;font-weight:580;min-width:130px}
+#studies .compare-period button{transition:none}
+#valueShelf{flex:1;display:flex;flex-direction:column;min-height:0;gap:10px}
+.vg-summary{flex-wrap:wrap;gap:6px 14px;font-size:12.5px;color:var(--muted)}
+.vg-summary strong{font-size:13px;color:var(--mid);font-weight:580}
+.vg-summary small{margin-left:auto;font-size:12px}
+.vg-summary .spinner{width:12px;height:12px}
+.vg-data{flex:1;overflow:auto;min-height:155px}
+.vg-table{width:100%;border-spacing:0;font-variant-numeric:tabular-nums;white-space:nowrap;border-collapse:separate;font-size:14px;line-height:1.36}
+.vg-table th,.vg-table td{text-align:right;padding:8px 13px;border-bottom:1px solid var(--grid);color:var(--mid);vertical-align:middle}
+.vg-table th:first-child{text-align:left}
+.vg-table thead th{position:sticky;top:0;background:var(--sunken);font-size:12.5px;font-weight:520;color:var(--muted);z-index:1}
+.vg-table thead th:first-child{border-radius:7px 0 0 7px}
+.vg-table thead th:last-child{border-radius:0 7px 7px 0;text-align:center}
+.vg-table thead button{font-size:inherit;font-weight:inherit;color:inherit;gap:4px}
+.vg-table thead th:is([aria-sort=ascending],[aria-sort=descending]),.vg-table button:hover{color:var(--blue);font-weight:640}
+.vg-table tbody tr:hover :is(th,td){background:var(--sunken)}
+.vg-table tbody tr:last-child :is(th,td){border-bottom:none}
+.vg-table tbody strong{font-size:15px;font-weight:610;color:var(--text)}
+.vg-table tbody th strong,.vg-table small{display:block}
+.vg-table tbody th strong{max-width:12em;overflow:hidden;text-overflow:ellipsis}
+.vg-table small{font-weight:430;color:var(--muted);font-size:11.5px;margin-top:1px}
+.vg-rank{justify-content:flex-end}
+.vg-rank>div{flex:1;min-width:60px;max-width:106px;height:6px;background:var(--grid);border-radius:5px}
+.vg-rank i{height:100%;display:block;border-radius:inherit;background:var(--blue);opacity:.72}
+.vg-rank b{color:var(--text);font-size:14px;font-weight:590;min-width:54px}
+.vg-null{color:var(--muted);font-size:12.5px}
+.vg-fin thead th:last-child{text-align:right}
+.vg-fin td{font-size:14px}
+.vg-fin .vg-text{color:var(--muted);font-size:12.5px}
+.vg-fin tbody th strong{max-width:9em}
+.vg-controls select[aria-label="选择共同报告期"]{min-width:165px}
+.vg-line{display:block;width:148px;height:32px;margin:auto}
+.vg-empty{flex:1;display:grid;place-items:center;color:var(--mid);padding:20px}
+.vg-skips{margin-bottom:4px;flex-wrap:wrap}
+.vg-skips .link{font-size:12px}
+@media(max-width:935px){
+  .vg-table :is(td,th){padding-inline:8px}
+  #studies .vg-mode button{padding-inline:8px}
+  .vg-line{width:119px}
+  #studies .vg-price-tools button{padding-inline:7px}
+}
+@media(max-width:760px){
+  #studies .vg-mode button{font-size:13px;padding-inline:8px}
+  #studies .study-bar:has(.vg-mode) .compare-add{flex-basis:180px;min-width:145px}
+  .vg-controls{width:100%;justify-content:space-between}
+  .vg-summary small{margin-left:0}
+  .vg-rank>div{display:none}
+  .vg-table th:first-child{position:sticky;left:0;background:var(--paper);z-index:1;box-shadow:1px 0 var(--grid)}
+  .vg-table thead th:first-child{background:var(--sunken);z-index:2}
+  .vg-table tbody th strong{max-width:7em}
+}
+@media(max-height:750px){
+  #studies:has(#valueShelf:not([hidden])){gap:10px;padding-block:12px}
+  .vg-table td,.vg-table th{padding-block:5px}
+  .vg-table tbody strong{font-size:14px}
+  .vg-table small{font-size:11px}
+}
+
+#valueShelf .vg-table tbody tr{cursor:pointer}
+#valueShelf .vg-table tbody th button{display:block;text-align:left;line-height:inherit}
+#valueShelf .vg-table tbody tr:hover strong,#valueShelf .vg-table .vg-current th strong{color:var(--blue)}
+#valueShelf .vg-table tbody tr.vg-current :is(th,td){background:var(--accent)}
+#valueShelf .vg-table .vg-current th{box-shadow:inset 3px 0 var(--blue)}
+
+.vq-select:not([hidden]){display:flex;justify-content:space-between;align-items:center;margin:9px 0 3px;gap:8px}
+#quoteDetails .vq-select label{font-size:12px;margin:0;color:var(--muted)}
+#quoteDetails .vq-select select{height:28px;max-width:77%;width:auto;font-size:12px;border-radius:6px;padding:2px 8px;line-height:1.45;font-weight:560}
+@media(max-width:620px){
+  .vg-table:not(.vg-fin) tr>:last-child{display:none}
+  .vg-table th,.vg-table td{padding-inline:6px}
+  .vg-table tbody th strong{max-width:6.5em}
+  #studies .vg-mode button{padding-inline:6px}
+  .vg-controls select{min-width:112px;font-size:12px}
+  #valueTools .compare-period button{padding-inline:6px}
+}
+@media(max-width:399px){
+  .vq-years button{padding-inline:6px}
+  .vq-group{padding-left:5px;margin-left:0}
+  .vq-group svg{display:none}
+  #quoteDetails .vq-head h3{font-size:14px;gap:4px}
+}
+
+.qd-check{margin-top:12px;border-radius:8px;background:var(--sunken);color:var(--mid);font-size:12px}
+.qd-check summary{display:flex;cursor:pointer;align-items:center;justify-content:space-between;list-style:none;padding:8px 11px}
+.qd-check summary::-webkit-details-marker{display:none}
+.qd-check summary b,.vq-ttm.link{font-size:12px;font-weight:575;display:inline-flex;align-items:center;gap:4px;color:var(--blue)}
+.qd-check[open] summary svg{transform:rotate(180deg)}
+.qd-check>div{overflow:auto;padding-inline:7px}
+.qd-check table{border-spacing:0;width:100%;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.qd-check :is(th,td){padding:5px 4px;font-weight:500}
+.qd-check th:first-child{text-align:left}
+.qd-check tr:last-child td,.qd-check tbody tr:last-child th{color:var(--text);font-weight:625;border-top:1px solid var(--line)}
+.qd-check thead th{font-weight:450;color:var(--muted);border-block:1px solid var(--line)}
+#quoteDetails .qd-check p{font-size:12px;margin-block:2px 0;padding:4px 11px 10px;line-height:1.65}
+.vq-ttm.link{margin:0 0 10px;padding:3px 0}

@@ -1,7 +1,7 @@
 // Daily prices stay in this dialog. No second market database or saved backtest payloads.
 import {S,$,$$,outcomeLabels,api,css,drawer,esc,icon,loading,empty,opts,pct,num,tone,date} from './ui.js'
 import {plot,watchPlot,line,txt,dot,grid,dash,ticks,path,poly,pos} from './plots.js'
-import {studyContext,loadStarNames,loadMatchNames,matchNames,starName} from './live.js'
+import {studyContext,liveAction,loadStarNames,loadMatchNames,matchNames,starName} from './live.js'
 import {personal,valid} from './watchlist.js'
 
 const indexOf=k=>S.info.benchmarks?.find(r=>r.symbol===k)
@@ -16,6 +16,7 @@ function end(){
   if(!session)return
   session.tasks.forEach(c=>c.abort())
   session.stop?.()
+  session.group?.stop()
   session.observer.disconnect()
   session=null
 }
@@ -60,25 +61,61 @@ function comparisonPlot(host,w,h,{dates,lines}){
       html:'<strong>'+date(dates[i])+'</strong>'+lines.map(s=>`<div class="study-tip">${swatch(s.color)}${esc(s.name)}${change(s.values[i])}</div>`).join('')})})
 }
 const windows={20:'20 日',60:'60 日',120:'120 日',250:'250 日',ytd:'年内',all:'全部'}
-export function showComparison(code='',picks=[]){
+export function showComparison(code='',picks=[],valuation=null){
+  const supported=S.info.disclosedPB&&!globalThis.GuanlanMobile
+  let mode=valuation&&supported?'values':'prices',initializing=true
   const {selected,codes}=studyContext()
   const primary=valid(code)||indexOf(code)?code:selected||codes[0]||personal.codes[0]
   const other=primary==='sh000300'?codes.find(k=>k!==primary)||personal.codes[0]:'sh000300'
-  const ctx=open(icon('chart',21)+'走势对比','日线收盘 · 同一起点 · 最多 6 条曲线',`
-    <div class="study-bar"><div class="compare-add">
+  const ctx=open(icon('chart',21)+(supported?'证券对比':'走势对比'),supported?'最多 6 只 · 可搜索替换':'日线收盘 · 同一起点 · 最多 6 条曲线',`
+    <div class="study-bar">
+      ${supported?`<div class="compare-period vg-mode" role="group" aria-label="对比方式">
+        ${action('mode','股价走势','','prices')}${action('mode','估值对比','','values')}${action('mode','同期财报','','reports')}</div>`:''}
+      <div class="compare-add">
       <label class="search">${icon('search',16)}<input type="search" autocomplete="off" placeholder="添加股票、ETF 或指数" aria-label="搜索对比证券" aria-controls="compareList" role="combobox" aria-expanded="false"></label>
       <div id="compareList" role="listbox" hidden></div></div>
-      <div class="compare-period">${Object.entries(windows).map(([k,v])=>action('window',v,'',k)).join('')}</div></div>
-    <div id="compareChips"></div><div id="compareMeta" aria-live="polite"></div>
+      <div class="compare-period vg-price-tools">${Object.entries(windows).map(([k,v])=>action('window',v,'',k)).join('')}</div>
+      ${supported?'<div id="valueTools" class="vg-controls" hidden></div>':''}</div>
+    <div id="compareChips"></div>${supported?'<div id="valueShelf" hidden></div>':''}<div id="compareMeta" aria-live="polite"></div>
     <div id="comparePlot" class="plot"></div><div id="compareNote" class="study-note"></div>`)
   const root=ctx.root,plotBox=$('#comparePlot',root),input=$('input',root),list=$('#compareList',root)
   const entries=new Map()
   let range='60',focus=-1,choices=[]
+  async function showValues(){
+    const current=()=>mode!=='prices'&&active(ctx)
+    const area=$('#valueShelf',root)
+    if(ctx.group)return ctx.group.sync([...entries.values()],mode==='reports')
+    if(ctx.importing)return
+    ctx.importing=true
+    css(area,loading('正在打开对比…'))
+    try{
+      const {groupView}=await import('./valuegroup.js')
+      if(!current())return
+      ctx.group=groupView(root,{primary,preferHK:primary?.length===5,...valuation},current)
+      ctx.group.sync([...entries.values()],mode==='reports')
+    }catch(e){
+      if(current())css(area,empty('暂时无法对比，请重新打开'))
+    }finally{ctx.importing=false}
+  }
   function draw(){
-    if(!active(ctx))return
+    if(!active(ctx)||initializing)return
     ctx.stop?.()
     ctx.stop=null
+    const values=mode!=='prices'
     const items=[...entries.values()],ready=items.filter(s=>s.rows)
+    if(supported){
+      $$('.vg-mode button',root).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.id===mode)))
+      $$('.vg-price-tools,#compareMeta,#comparePlot,#compareNote',root).forEach(el=>el.hidden=values)
+      $('#valueTools',root).hidden=$('#valueShelf',root).hidden=!values
+    }
+    input.disabled=items.length>=colors.length
+    input.placeholder=input.disabled?'已选 6 只，移除后可添加':values?'输入股票名称或代码':'添加股票、ETF 或指数'
+    if(values){
+      css($('#compareChips',root),items.map(s=>`<div>${swatch(s.color)}<span>${esc(s.name)}</span>
+        ${action('remove',icon('close',14),'iconbtn',s.code,'移除 '+s.name)}</div>`).join(''))
+      showValues()
+      return
+    }
     const {dates,lines}=aligned(ready,range)
     const have=dates.length>=2&&lines.length>=2
     css($('#compareChips',root),items.map(s=>{
@@ -89,8 +126,6 @@ export function showComparison(code='',picks=[]){
         ${action('remove',icon('close',14),'iconbtn',s.code,'移除 '+s.name)}</div>`
     }).join(''))
     $$('[data-op="window"]',root).forEach(b=>b.setAttribute('aria-pressed',b.dataset.id===range))
-    input.disabled=items.length>=colors.length
-    input.placeholder=input.disabled?'已选 6 只，移除后可添加':'添加股票、ETF 或指数'
     const pending=items.filter(s=>!s.rows&&!s.error).length
     const issues=items.filter(s=>s.error||s.warning).map(s=>esc(s.name)+' · '+esc(s.error||s.warning))
     if(have){
@@ -134,13 +169,14 @@ export function showComparison(code='',picks=[]){
     const color=colors.find(c=>![...entries.values()].some(s=>s.color===c))
     const entry={code:k,name:name||titleOf(k),color}
     entries.set(k,entry)
-    load(entry)
+    if(mode!=='prices')draw()
+    else load(entry)
   }
   function suggest(){
     if(!active(ctx)||document.activeElement!==input)return
     const q=input.value.trim()
     const options=q?matchNames(q,true):[...new Set([...codes,...personal.codes,...(S.info.benchmarks||[]).map(i=>i.symbol)])].map(k=>({code:k,name:titleOf(k)}))
-    choices=options.filter(o=>!entries.has(o.code)).slice(0,9)
+    choices=options.filter(o=>!entries.has(o.code)&&(mode==='prices'||/^(?:[036][0-9]{5}|[0-9]{5})$/.test(o.code))).slice(0,9)
     focus=choices.length?0:-1
     css(list,choices.map((o,i)=>`<button type="button" role="option" tabindex="-1" aria-selected="${i===0}" id="compareItem${i}" data-op="choose" data-id="${esc(o.code)}"><b>${esc(o.name)}</b><small>${esc(o.code.toUpperCase())}</small>${icon('plus',15)}</button>`).join('')||'<p>没有匹配的证券</p>')
     list.hidden=false
@@ -171,9 +207,30 @@ export function showComparison(code='',picks=[]){
     input.setAttribute('aria-activedescendant',item.id)
   }
   root.onclick=e=>{
+    const target=e.target.closest('[data-open-quote]')?.dataset.openQuote
+    if(mode!=='prices'&&target&&entries.has(target)&&valid(target)&&!window.getSelection()?.toString()){
+      $('#drawer').close()
+      if(S.page==='live')liveAction('openResult',target)
+      else location.hash='#live/quote/'+target+'/day'
+      return
+    }
     const b=e.target.closest('[data-op]')
     if(!b)return
     const {op,id}=b.dataset
+    if(op==='mode'&&supported){
+      if(mode===id)return
+      mode=id
+      hide()
+      if(mode!=='prices'){
+        for(const c of ctx.tasks.values())c.abort()
+        ctx.tasks.clear()
+      }else{
+        ctx.group?.pause()
+        for(const s of entries.values())if(!s.rows&&!s.error&&!ctx.tasks.has(s.code))load(s)
+      }
+      draw()
+      return
+    }
     if(op==='choose'){add(id,choices.find(r=>r.code===id)?.name);input.blur();return}
     if(op==='remove'){
       ctx.tasks.get(id)?.abort();ctx.tasks.delete(id)
@@ -185,7 +242,8 @@ export function showComparison(code='',picks=[]){
   }
   if(picks.length)for(const item of picks)add(item.code,item.name)
   else{add(primary);add(other)}
-  if(!entries.size)draw()
+  initializing=false
+  draw()
   loadStarNames()?.then(()=>{for(const s of entries.values())if(s.name===s.code)s.name=titleOf(s.code);draw()}).catch(()=>{})
 }
 

@@ -7,8 +7,9 @@ import {orderedRows} from '../web/national.js'
 import {rolling} from '../web/stability.js'
 import {resolveBasket,tradeRows} from '../web/rotation.js'
 import {compactHeading,coverage,extraFields,gridOptions,metric,ordered,reading,recordHistory} from '../web/watchgrid.js'
-import {overview,statements,trailingMultiples} from '../web/quotedetail.js'
-import {distribution,listComparison,series} from '../web/valuation.js'
+import {earningsChange,overview,statements,trailingMultiples} from '../web/quotedetail.js'
+import {distribution,listComparison,peersFor,reportEvents,reportMoves,series} from '../web/valuation.js'
+import {reportingPeriods,sharedRows,sortValues,usable} from '../web/valuegroup.js'
 
 const funds={'159516':['半导体设备ETF国泰'],'588170':['科创半导体ETF华夏'],'159995':['芯片ETF华夏'],'510300':['沪深300ETF华泰柏瑞']}
 const rec={ts_code:'159516.SZ',trade_time:'2026-12-25 10:20:00',buy_vol:100,sell_vol:101}
@@ -275,7 +276,7 @@ test('Order imbalance uses the same levels as the displayed book and never inven
 test('Trailing valuations use only a current CNY report and a matching or later quote',()=>{
   const book={code:'sh601857',market_cap:200,quote_at:'2026-12-25T16:00:00+08:00',currency:'CNY'}
   const row={announced:'2026-10-30',start:'2026-01-01',end:'2026-09-30',revenue_ttm:10e9,cash_ttm:1e9,currency:'CNY',revenue:120e9,profit:-3e9}
-  assert.deepEqual(trailingMultiples(book,row),{ps:2,pcf:20})
+  assert.deepEqual(trailingMultiples(book,row),{pe:null,peCore:null,ps:2,pcf:20})
   for(const edit of [{announced:'2026-12-26'},{currency:'HKD'},{announced:null},{cash_ttm:0,revenue_ttm:-7}])
     assert.equal(trailingMultiples(book,{...row,...edit}),null)
   const reports=[row,{...row,announced:'2025-10-30',start:'2025-01-01',end:'2025-09-30'}]
@@ -326,4 +327,128 @@ test('list comparison includes only fresh positive equity valuations in the same
   const hk=[q('hk02513',40),q('hk00981',3),q('hk00700',5),...peers]
   assert.deepEqual(listComparison(hk[0],hk,'pb'),{n:3,rank:3,median:8})
   assert.equal(listComparison({...book,refreshFailed:true},peers,'pb'),null)
+})
+
+const pbExample={
+  keys:['pb'],rows:[['2025-12-18',12,3],['2026-10-29',10,1.25],['2026-10-30',11,1.375],['2026-11-02',11.1,1.3875]],
+  caps:[120,100,110,111],pbNotice:{values:[null,2.5,2.75,1.3875],indices:[-1,0,0,1],
+    reports:[{notice:'2026-08-26',end:'2026-06-30',equity:40},{notice:'2026-10-30',end:'2026-09-30',equity:80}]}
+}
+
+test('the notice series never replaces a missing report with backfilled book value',()=>{
+  const raw=series(pbExample,'pb',1),notes=series(pbExample,'pb',1,'notice')
+  assert.deepEqual(notes.map(x=>x.value),[null,2.5,2.75,1.3875])
+  assert.deepEqual(raw.map(x=>x.value),[3,1.25,1.375,1.3875])
+  assert.equal(notes[2].raw,1.375)
+  assert.deepEqual(series({...pbExample,pbNotice:null},'pb',1,'notice'),[])
+  assert.equal(distribution(notes).n,2)
+  assert.equal(distribution(notes).median,2.625)
+  assert.equal(distribution(raw).n,3)
+})
+
+test('announcement attribution separates the capitalization change from a denominator change',()=>{
+  const p=series(pbExample,'pb',1,'notice')
+  const d=reportMoves(p,'report')
+  assert.equal(d.a.day,'2026-10-30')
+  assert.equal(d.b.day,'2026-11-02')
+  assert.equal(d.equity,1)
+  assert.ok(Math.abs(d.pb-((1+d.cap)/(1+d.equity)-1))<1e-10)
+  assert.ok(d.pb<-.49&&d.price>0)
+  const flat=reportMoves([d.a,{...d.b,price:d.a.price,cap:165,value:165/d.b.report.equity}],'report')
+  assert.equal(flat.price,0)
+  assert.equal(flat.cap,.5)
+  assert.equal(flat.pb,-.25)
+  assert.equal(reportMoves(p,'all'),null)
+  assert.equal(reportMoves(p,'20'),null)
+  assert.equal(reportMoves(p.slice(3),'report'),null)
+  assert.equal(reportMoves([...p,{...p.at(-1),value:-1}],'report'),null)
+  const extra=Array.from({length:20},(_,i)=>({...p.at(-1),day:'2026-12-'+String(i+1).padStart(2,'0'),value:1.5}))
+  assert.equal(reportMoves([...p,...extra],'20').a.day,'2026-11-02')
+})
+
+test('the disclosure selector lists only transitions with two verifiable adjacent observations, newest first',()=>{
+  const pts=series(pbExample,'pb',1,'notice')
+  const q4={...pts.at(-1),day:'2027-03-24',report:{end:'2026-12-31',equity:90},value:111/90}
+  const next=[...pts,q4,{...q4,day:'2027-03-25'},{...q4,day:'2027-03-26',value:null}]
+  const windows=x=>reportEvents(x).map(m=>m.b.day)
+  assert.deepEqual(windows(next),['2027-03-24','2026-11-02'])
+  assert.deepEqual(windows([...pts.slice(0,3),{...pts.at(-1),value:null},q4]),[])
+  assert.deepEqual(windows([q4,{...q4,day:'2027-03-25',report:{...q4.report}}]),[])
+})
+
+test('the first six unique stocks follow the active list and same market',()=>{
+  const b=(code,extra={})=>({code,name:code,last:10,...extra})
+  const a=b('sh688825')
+  const peers=[b('sz159516'),b('hk02513'),b('sh688256',{offline:true}),b('sz000001',{refreshFailed:true}),
+    b('sh600000'),b('sh600000'),b('sz300308'),b('sh600519'),b('sz000002'),b('sh603986'),a,b('sh601857')]
+  assert.deepEqual(peersFor(a,peers).map(x=>x.code),['688825','600000','300308','600519','000002','603986'])
+  assert.deepEqual(peersFor(b('hk00700'),peers).map(x=>x.code),['00700','02513'])
+})
+
+test('comparison aligns the valuation date but keeps independent windows and never carries a suspended quote',()=>{
+  const a={code:'603986',data:pbExample},b={code:'02513',data:{keys:['pb'],rows:[['2026-10-30',400,22]]}}
+  const result=sharedRows([a,b,{code:'588170',data:pbExample}],'pb',1)
+  assert.equal(result.end,'2026-10-30')
+  assert.ok(result.trimmed)
+  assert.equal(result.rows.length,2)
+  assert.deepEqual(result.rows.map(r=>r.n),[2,0])
+  assert.deepEqual(result.rows.map(r=>r.last),[1.375,22])
+  assert.equal(sharedRows([a,b],'notice',1).end,'2026-11-02')
+  assert.equal(sharedRows([a,{...b,data:{keys:['pb'],rows:[['2025-01-01',90,3]]}}],'pb',1).rows.length,0)
+  assert.ok(!usable('02513','ps')&&!usable('sz399006','pb')&&usable('02513','pe'))
+})
+
+test('comparison sorts the complete set and always parks negatives and missing values below positives',()=>{
+  const values=[null,5,3,-80,0,-3,10].map((last,i)=>({last,rank:[null,50,0,null,null,null,100][i]}))
+  assert.deepEqual(sortValues(values,'last',true).map(x=>x.last),[3,5,10,-80,-3,0,null])
+  assert.deepEqual(sortValues(values,'last',false).map(x=>x.last),[10,5,3,0,-3,-80,null])
+  assert.deepEqual(sortValues(values,'rank',true).map(x=>x.rank),[0,50,100,null,null,null,null])
+  assert.deepEqual(sortValues(values,'rank',false).map(x=>x.rank),[100,50,0,null,null,null,null])
+  assert.equal(values[0].last,null)
+})
+
+test('clean earnings and reported earnings use the same cap, without mixing live and old reports',()=>{
+  const book={code:'sh600000',currency:'CNY',market_cap:120,quote_at:'2026-11-15T14:30:00+08:00'}
+  const first={start:'2026-01-01',end:'2026-09-30',announced:'2026-10-29',currency:'CNY',
+    profit_ttm:12e8,recurring_ttm:8e8,cash_ttm:-1e8,revenue_ttm:120e8}
+  const reports=[first,{...first,start:'2025-01-01',end:'2025-12-31'},{...first,start:'2025-01-01',end:'2025-09-30'}]
+  assert.deepEqual(trailingMultiples(book,first),{pe:10,peCore:15,ps:1,pcf:null})
+  const html=statements(book,reports,0)
+  assert.match(html,/扣非 PE<\/span><b [^>]*>15\.00/)
+  assert.match(html,/2025 年报.*＋ 2026 年 1–9 月.*－ 2025 年 1–9 月/u)
+  assert.doesNotMatch(statements(book,reports,1),/核对计算/)
+  assert.equal(trailingMultiples({...book,refreshFailed:true},first),null)
+  assert.equal(trailingMultiples({...book,currency:'HKD'},first),null)
+  assert.equal(trailingMultiples(book,{...first,recurring_ttm:0}).peCore,null)
+  assert.equal(trailingMultiples(book,{...first,profit_ttm:-1}).pe,null)
+  assert.match(statements(book,[{...first,recurring_ttm:-1}],0),/亏损/)
+})
+
+test('financial comparison matches the start and end of each report and prefers broad coverage',()=>{
+  const item=(code,dates)=>({code,name:code,data:{reports:dates.map(([start,end])=>({start,end}))}})
+  const q3=['2026-01-01','2026-09-30'],h1=['2026-01-01','2026-06-30'],last=['2025-01-01','2025-12-31']
+  const quarter=['2026-07-01','2026-09-30']
+  const cn=item('603986',[q3,h1,last]),hk=item('00700',[quarter,h1,last])
+  const all=reportingPeriods([cn,hk])
+  assert.equal(all.period,h1.join('/'))
+  assert.equal(all.rows.length,2)
+  assert.ok(all.mixed)
+  assert.equal(all.counts.get(q3.join('/')),1)
+  const one=reportingPeriods([cn,hk],quarter.join('/'))
+  assert.deepEqual(one.rows.map(s=>s.code),['00700'])
+  assert.deepEqual(one.missing,['603986'])
+  assert.ok(!one.mixed)
+  assert.equal(reportingPeriods([cn],quarter.join('/')).period,q3.join('/'))
+  assert.deepEqual(reportingPeriods([]).rows,[])
+})
+
+test('profit transitions do not sort as extreme percentage growth',()=>{
+  const row={start:'2026-01-01',end:'2026-09-30',currency:'CNY',profit:90,profit_yoy:987}
+  const last={...row,start:'2025-01-01',end:'2025-09-30',profit:-10}
+  const compare=(n,base)=>earningsChange([{...last,profit:base}],{...row,profit:n})
+  for(const [profit,prev,label] of [[1,-5,'扭亏'],[-5,1,'转亏'],[-1,-5,'亏损收窄'],[-5,-1,'亏损扩大'],[9,0,'上期为零']])
+    assert.deepEqual(compare(profit,prev),{value:null,label})
+  assert.equal(compare(7,3).value,987)
+  assert.equal(earningsChange([{...last,start:'2025-07-01'}],row).label,'+987.00%')
+  assert.notEqual(earningsChange([{...last,currency:'USD'}],row).label,'扭亏')
 })

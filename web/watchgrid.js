@@ -285,11 +285,12 @@ export const watchTools=edit=>edit?button('manage','','完成','link manage-done
   `<button type="button" class="watch-organize" data-watch-tools aria-expanded="false"
     aria-label="管理自选" title="自选排序、分组和移除">管理${icon('down',14)}</button>`
 export function gridBar(group,count,grid,search,edit,own,heading=''){
+  const valuation=S.info?.disclosedPB&&grid.mode==='value'
   return `<div class="q-toolbar">
     <div class="q-caption">${heading||`<h2>${own?folderButton(group):esc(group)} <small>${count} 只</small></h2>
       <div class="groupstats" id="groupStats"></div>`}</div>
     <div class="q-tools">${search}
-      <div class="q-study">${button('compareQuotes','',icon('chart',16)+'<span>对比</span>','link','多股走势对比')+
+      <div class="q-study">${button(valuation?'compareListValues':'compareQuotes','',icon('chart',16)+'<span>对比</span>','link',valuation?'按当前排序带入前 6 只股票，比较估值':'多股走势与估值对比')+
         button('batchMatch','',icon('target',16)+'<span>批量优选</span>','link','逐只筛选并验证策略')}</div>
       <div class="segment q-modes">${Object.entries(gridModes(grid)).map(([k,v])=>button('gridMode',k,v,k===grid.mode?'selected':'')).join('')}</div>
       ${button('gridSettings','',icon('sliders',16)+'<span>列设置</span>','btn q-columns','列设置 · 选择行情列和显示顺序')}

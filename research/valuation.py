@@ -42,7 +42,7 @@ def _packet(ticker, source, keys, rows):
 
 
 def _cn(ticker, through):
-    fields = ["SECUCODE", "TRADE_DATE", "CLOSE_PRICE", *CN.values()]
+    fields = ["SECUCODE", "TRADE_DATE", "CLOSE_PRICE", "BOARD_NAME", "TOTAL_MARKET_CAP", "TOTAL_SHARES", *CN.values()]
     query = urlencode(dict(reportName="RPT_VALUEANALYSIS_DET", columns=",".join(fields),
                            filter=f'(SECUCODE="{ticker}")', sortColumns="TRADE_DATE", sortTypes="-1",
                            pageSize=CN_LIMIT, pageNumber=1, source="WEB", client="WEB"))
@@ -52,7 +52,7 @@ def _cn(ticker, through):
     records = result.get("data") if isinstance(result, dict) else None
     if not isinstance(records, list) or len(records)>CN_LIMIT:
         raise ValueError(INVALID)
-    values = {}
+    values, caps = {}, {}
     for r in records:
         if not isinstance(r, dict) or r.get("SECUCODE")!=ticker:
             raise ValueError(INVALID)
@@ -68,7 +68,17 @@ def _cn(ticker, through):
         if day in values:
             raise ValueError(INVALID)
         values[day] = [day.isoformat(), price, *(_number(r.get(key)) for key in CN.values())]
-    return _packet(ticker, "东方财富", CN, [values[d] for d in sorted(values)])
+        cap = financials._amount(r.get("TOTAL_MARKET_CAP"))
+        shares = financials._amount(r.get("TOTAL_SHARES"))
+        # All classes valued at the A-share close. Reject inconsistent units and stale share counts.
+        if cap and cap>0 and shares and shares>0 and math.isclose(price*shares, cap, abs_tol=1, rel_tol=1e-5):
+            caps[day] = cap
+    days = sorted(values)
+    packet = _packet(ticker, "东方财富", CN, [values[d] for d in days])
+    packet["caps"] = [caps.get(d) for d in days]
+    sector = str(records[0].get("BOARD_NAME") or "").rstrip("ⅠⅡⅢ")
+    packet["sector"] = sector if sector in ("银行","证券","保险") else "通用"
+    return packet
 
 
 @lru_cache(maxsize=8)
@@ -150,3 +160,106 @@ def history(code, metric="pb"):
 def release():
     _load.cache_clear()
     _hk_prices.cache_clear()
+    _balances.cache_clear()
+
+# Parent equity in the consolidated balance sheet can include preference shares
+# and perpetuals. Do not substitute total equity, current shares or a restated BPS.
+BALANCE_TYPES = {"通用":"G","银行":"B","证券":"S","保险":"I"}
+BALANCE_COLUMNS = ["SECUCODE","REPORT_DATE","NOTICE_DATE","UPDATE_DATE","CURRENCY","ORG_TYPE",
+                   "TOTAL_PARENT_EQUITY","OTHER_EQUITY_TOOL","PREFERRED_SHARES","PERPETUAL_BOND"]
+
+
+def _equity(row):
+    parent = financials._amount(row.get("TOTAL_PARENT_EQUITY"))
+    if parent is None or row.get("CURRENCY")!="CNY":
+        return None
+    parts = []
+    for col in ("OTHER_EQUITY_TOOL","PREFERRED_SHARES","PERPETUAL_BOND"):
+        if col not in row:
+            return None
+        n = 0 if row[col] is None else financials._amount(row[col])
+        if n is None or n<0:
+            return None
+        parts.append(n)
+    other, pref, perpetual = parts
+    # A missing total with reported components is ambiguous. They must not be deducted twice.
+    if other+1 < pref+perpetual:
+        return None
+    return dict(parent=parent, other=other, equity=parent-other)
+
+
+def _filings(ticker, rows, sector, today):
+    reports = {}
+    for row in rows:
+        if row.get("SECUCODE")!=ticker or row.get("ORG_TYPE")!=sector:
+            continue
+        end, notice, updated = (financials._date(row.get(col)) for col in ("REPORT_DATE","NOTICE_DATE","UPDATE_DATE"))
+        if (not end or not notice or end[4:] not in ("-03-31","-06-30","-09-30","-12-31")
+                or not end<=notice<=today):
+            continue
+        record = dict(end=end, notice=notice, updated=updated)
+        amounts = _equity(row)
+        if amounts and updated and updated<=today:
+            record.update(amounts)
+        previous = reports.get(end)
+        if previous and previous!=record:
+            # Conflicting versions without a reliable as-filed copy leave a gap.
+            record = dict(end=end, notice=min(notice,previous["notice"]), updated=None)
+        reports[end] = record
+    return sorted(reports.values(), key=lambda r:(r["notice"],r["end"]))
+
+
+@lru_cache(maxsize=18)
+def _balances(ticker, sector, today, slot):
+    def fetch(group):
+        report = "RPT_F10_FINANCE_"+BALANCE_TYPES[group]+"BALANCE"
+        rows = financials._query(ticker,report,BALANCE_COLUMNS,limit=28)
+        return _filings(ticker, rows, group, today)
+
+    try:
+        result = fetch(sector)
+    except ValueError:
+        result = []
+    if not result:
+        # Sector labels can change. Only retry when the issuer confirms another statement type.
+        meta = financials._query(ticker,"RPT_F10_FINANCE_MAINFINADATA",["SECUCODE","ORG_TYPE","REPORT_DATE"],limit=1)
+        group = meta[0].get("ORG_TYPE") if meta else None
+        if group in BALANCE_TYPES and group!=sector:
+            result = fetch(group)
+    if not result:
+        raise ValueError("无法核对资产负债表公告日")
+    return result
+
+
+def _align(rows, caps, reports):
+    """Apply a filing on the next observed trading day, never on its fiscal period end."""
+    values, indices = [], []
+    selected, cursor = -1, 0
+    for row, cap in zip(rows, caps, strict=True):
+        day = row[0]
+        while cursor<len(reports) and reports[cursor]["notice"]<day:
+            if selected<0 or reports[cursor]["end"]>reports[selected]["end"]:
+                selected = cursor
+            cursor += 1
+        item = reports[selected] if selected>=0 else {}
+        equity = item.get("equity")
+        value = None
+        # The provider supplies today's copy, not necessarily the original. A later
+        # update must not leak into earlier samples or silently roll back to an older report.
+        if (cap is not None and cap>0 and equity and item.get("updated") and item["updated"]<day):
+            value = _number(cap/equity)
+        values.append(value)
+        indices.append(selected)
+    return dict(reports=reports, values=values, indices=indices)
+
+
+def disclosed(code):
+    if not valid(code, "pb") or len(code)!=6:
+        raise ValueError("按公告日计算的市净率仅适用于沪深股票")
+    source = history(code, "pb")
+    now = quotes.now().astimezone(hongkong.ZONE)
+    reports = _balances(source["ticker"], source["sector"], now.date().isoformat(), now.hour)
+    matched = _align(source["rows"],source["caps"],reports)
+    if not any(v is not None for v in matched["values"]):
+        raise ValueError("没有与公告匹配的估值数据")
+    return dict(source,pbNotice=matched)
