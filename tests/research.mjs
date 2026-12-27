@@ -8,6 +8,7 @@ import {rolling} from '../web/stability.js'
 import {resolveBasket,tradeRows} from '../web/rotation.js'
 import {compactHeading,coverage,extraFields,gridOptions,metric,ordered,reading,recordHistory} from '../web/watchgrid.js'
 import {overview,statements,trailingMultiples} from '../web/quotedetail.js'
+import {distribution,listComparison,series} from '../web/valuation.js'
 
 const funds={'159516':['半导体设备ETF国泰'],'588170':['科创半导体ETF华夏'],'159995':['芯片ETF华夏'],'510300':['沪深300ETF华泰柏瑞']}
 const rec={ts_code:'159516.SZ',trade_time:'2026-12-25 10:20:00',buy_vol:100,sell_vol:101}
@@ -281,4 +282,48 @@ test('Trailing valuations use only a current CNY report and a matching or later 
   assert.match(statements(book,reports,0),/历年同期/)
   assert.doesNotMatch(statements(book,reports,1),/市销率 PS/)
   assert.equal(trailingMultiples({...book,offline:true},row),null)
+})
+
+test('valuation percentiles compare earlier positive observations and give ties half credit',()=>{
+  const rows=values=>values.map(value=>({value}))
+  const prior=Array.from({length:60},(_,i)=>i+1)
+  assert.deepEqual(distribution(rows([...prior,30])),{last:30,median:30.5,n:60,rank:100*29.5/60})
+  assert.deepEqual(distribution(rows([...Array(80).fill(2),2])),{last:2,median:2,n:80,rank:50})
+  assert.equal(distribution(rows([...prior,100])).rank,100)
+  assert.equal(distribution(rows([...prior,0.4])).rank,0)
+  assert.equal(distribution(rows([0,null,-1,...prior.slice(1),2])).rank,null)
+  for(const last of [0,null,-8,NaN]){
+    const obs=distribution(rows([null,-4,0,...prior,last]))
+    assert.equal(obs.rank,null)
+    assert.equal(obs.n,60)
+    assert.equal(obs.median,30.5)
+  }
+})
+
+test('valuation windows use actual dates and map metric columns without carrying absent values',()=>{
+  const data={keys:['pe','pb'],rows:[
+    ['2021-02-26',23,2,1],['2023-02-28',29,4,8],['2023-03-01',31,6,null],['2024-02-29',35,-4,5]]}
+  assert.deepEqual(series(data,'pb',1),[
+    {day:'2023-03-01',price:31,value:null},{day:'2024-02-29',price:35,value:5}])
+  assert.equal(series(data,'pe',1).at(-1).value,-4)
+  assert.equal(series(data,'pe',3).length,3)
+  assert.equal(series(data,'pe',5).length,4)
+  assert.deepEqual(series(data,'ps',3),[])
+  assert.deepEqual(series({keys:['pb'],rows:[]},'pb',1),[])
+})
+
+test('list comparison includes only fresh positive equity valuations in the same market and day',()=>{
+  const q=(code,pb,extra={})=>({code,pb,quote_at:'2026-12-24T16:03:02+08:00',last:100,...extra})
+  const book=q('sh600000',3)
+  const peers=[book,q('sz000001',2),q('sz300001',3),q('sh603986',4),q('sh603986',4),
+    q('hk00700',8),q('sz159516',1),q('sh588170',2),q('sh600001',0),q('sh600002',-12),
+    q('sh600003',1,{refreshFailed:true}),q('sh600004',8,{offline:true}),q('sh600005',1,{last:0}),
+    q('sh600006',.01,{quote_at:'2026-12-23T15:00:00+08:00'}),null]
+  assert.deepEqual(listComparison(book,peers,'pb'),{n:4,rank:2,median:3})
+  assert.equal(listComparison(book,peers.slice(0,2),'pb'),null)
+  assert.equal(listComparison(book,peers.slice(1),'pb'),null)
+  assert.equal(listComparison(book,peers,'ps'),null)
+  const hk=[q('hk02513',40),q('hk00981',3),q('hk00700',5),...peers]
+  assert.deepEqual(listComparison(hk[0],hk,'pb'),{n:3,rank:3,median:8})
+  assert.equal(listComparison({...book,refreshFailed:true},peers,'pb'),null)
 })

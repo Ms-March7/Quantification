@@ -28,14 +28,14 @@ from research.rules import Settings,FILTERS,SCOPES,FACTORS
 from research.storage import usage,verify
 from research.paths import LOCAL, ensure_directory
 from research import preferences,hk_directory,cn_directory,benchmarks,matcher,instruments,simulation
-from research import etf_monitor,rotation,officials,factor_lab,volume_profile,financials
+from research import etf_monitor,rotation,officials,factor_lab,volume_profile,financials,valuation
 
 WEB=BASE/"web"
 ASSETS={"/":("index.html","text/html"),"/style.css":("style.css","text/css"),
         "/app.js":("app.js","text/javascript"),"/charts.js":("charts.js","text/javascript"),
         "/mark.svg":("mark.svg","image/svg+xml")}
 for script in ("ui","dashboard","cases","live","settings","livechart","pool","strategies","presets","rights","plots","technicals","panels","chartprefs","viewport","storage","watchlist","watchgrid","hkmarket","indexboard","markettools","stars","starred","matcher","quickfind","preferences","folders","studies","layout","quoteclock","sparkline","alerts","alertpanel","sections","library","single","diagnostics",
-               "national","fundflow","disclosures","rotation","stability","factorlab","volume","quotedetail"):
+               "national","fundflow","disclosures","rotation","stability","factorlab","volume","quotedetail","valuation"):
     ASSETS[f"/{script}.js"]=(script+".js","text/javascript")
 ASSETS["/strategies.css"]=("strategies.css","text/css")
 ASSETS["/workspace.css"]=("workspace.css","text/css")
@@ -81,7 +81,7 @@ def info():
     available=dict(test=not bool(required & missing),strategies=not bool(required & missing),
                    pool=not bool(pools & missing),cases=not missing,replay=not missing,live=True)
     return dict(app=APP,start=FIRST,end=end,referenceEnd=ASOF,settings=Settings(end=end).dump(),available=available,missing=len(missing),historyIssue=issue,
-                models=MODELS | FACTORS,volumeFactors=factor_lab.RULES,quoteDetails=True,shortSeries=short_series,allocations=rotation.METHODS,trends=MODELS,factors=FACTORS,filters=FILTERS,flows=FLOWS,scopes=SCOPES,
+                models=MODELS | FACTORS,volumeFactors=factor_lab.RULES,quoteDetails=True,valuationHistory=True,shortSeries=short_series,allocations=rotation.METHODS,trends=MODELS,factors=FACTORS,filters=FILTERS,flows=FLOWS,scopes=SCOPES,
                 symbols=symbols,universe=universe(),groups=watchlists(),hkStocks=hk_stocks(),
                 library=instruments.directory(),benchmarks=list(benchmarks.catalog().values()),fundsAsOf=benchmarks.ASOF,series=count,bars=bars,storage=usage())
 
@@ -111,6 +111,7 @@ def release_memory():
         matcher.release()
         volume_profile._profile.cache_clear()
         financials._load.cache_clear()
+        valuation.release()
         hk_directory.release()
         cn_directory.release()
 
@@ -226,6 +227,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"app":APP,"end":ASOF})
             if path=="/api/info":
                 return self.reply(info())
+            if path=="/api/valuation":
+                params=parse_qs(url.query,keep_blank_values=True,max_num_fields=3)
+                if set(params) not in ({"code"},{"code","metric"}) or any(len(v)!=1 for v in params.values()):
+                    raise ValueError("请选择一只股票和一个指标")
+                code,metric=params["code"][0],params.get("metric",["pb"])[0]
+                if not valuation.valid(code,metric):
+                    raise ValueError("请选择支持的股票与估值指标")
+                try:
+                    return self.reply(valuation.history(code,metric))
+                except (OSError,ValueError,TypeError,LookupError,ArithmeticError):
+                    return self.reply({"error":"暂时无法核对这个指标的交易日与估值，请稍后再试"},502)
             if path=="/api/financials":
                 params=parse_qs(url.query,keep_blank_values=True,max_num_fields=2)
                 if set(params)!={"code"} or len(params["code"])!=1:

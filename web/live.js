@@ -601,7 +601,12 @@ function extraStats(b){
       ['outer','inner','order_diff'].includes(key)?'单位 · 手':label
     const hint=value==='亏损'?' · '+num(b[key]):value==='—'?' · 暂无数据':''
     const color=returns.includes(key)?tone(metric(b,key)):''
-    return `<div class="quote-extra" title="${esc(tip+hint)}"><span>${label}</span><strong class="${color}">${esc(value)}</strong></div>`
+    const content=`<span>${label}</span><strong class="${color}">${esc(value)}</strong>`
+    if(S.info.valuationHistory&&type==='stocks'&&['pe','pb','pe_static'].includes(key)){
+      const title=esc(tip+hint+' · 查看估值走势')
+      return `<div class="quote-extra"><button class="quote-valuation" data-a="valueHistory" data-v="${L.selected}:${key}" title="${title}" aria-label="${label} ${esc(value)}，查看估值走势">${content}</button></div>`
+    }
+    return `<div class="quote-extra" title="${esc(tip+hint)}">${content}</div>`
   }).join('')
 }
 function quote(b){
@@ -1539,16 +1544,18 @@ export function liveAction(action,v){
         updateGrid()
       })
       break
+    case 'valueHistory':
     case 'quoteDetail':{
-      if(!S.info.quoteDetails||primary()||v!==L.selected)return
+      const [code,history]=v.split(':')
+      if(!S.info.quoteDetails||primary()||code!==L.selected)return
       const epoch=S.epoch
       return import('./quotedetail.js').then(({showDetails})=>{
-        if(epoch!==S.epoch||v!==L.selected||!liveBook())return
+        if(epoch!==S.epoch||code!==L.selected||!liveBook())return
         const b=liveBook(),type=assetType(b)
         showDetails(b,type,extraFields(L.grid,type),selected=>{
           L.grid[type]=selected
           saveGrid(L.grid);display()
-        },$('#stamp .status-wrap')?.firstChild?.textContent||'')
+        },$('#stamp .status-wrap')?.firstChild?.textContent||'',history,()=>L.watch.map(k=>L.books.get(k)))
       })
     }
     case 'sideMode':{

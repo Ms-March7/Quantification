@@ -6,6 +6,7 @@ import json
 import math
 import time
 import threading
+from urllib.parse import urlencode
 
 ZONE=dt.timezone(dt.timedelta(hours=8))
 # SEHK circulars CT/075/25 and CT/077/26. Half days end at noon before the closing auction.
@@ -77,16 +78,37 @@ def release():
         _values.clear()
 
 
+SECURITIES="https://datacenter.eastmoney.com/securities/api/data/v1/get?"
+QUOTE_COLUMNS=",".join(k+"~01~SECURITY_CODE~QUOTE_"+k.upper() for k in ("f2","f12","f13","f23","f124"))
+
+
+def matched_quote(row):
+    """Read the attached *market* snapshot, never the date of a company filing."""
+    if not isinstance(row,dict) or row.get("QUOTE_F13")!=128:
+        return None
+    code=row.get("SECURITY_CODE")
+    if not isinstance(code,str) or row.get("SECUCODE")!=code+".HK" or row.get("QUOTE_F12")!=code:
+        return None
+    ts,price,pb=(optional(row.get(k)) if not isinstance(row.get(k),bool) else None
+                 for k in ("QUOTE_F124","QUOTE_F2","QUOTE_F23"))
+    if not ts or not 0<ts<4102444800 or not price or price<=0 or not pb or pb<=0:
+        return None
+    stamp=dt.datetime.fromtimestamp(ts,ZONE)
+    return code,stamp.isoformat(),price,pb
+
+
 def _multiples(codes,fetch):
-    # The standard list response includes exchange, timestamp and trading date.
-    url=("https://push2.eastmoney.com/api/qt/ulist.np/get?secids="+
-         ",".join("116."+k for k in codes)+"&fltt=2&fields=f2,f3,f4,f5,f6,f7,f8,f9,f10,f12,f13,f14,"
-         "f15,f16,f17,f18,f20,f21,f22,f23,f24,f25,f26,f33,f62,f115,f124,f126,f152,f297")
+    # This report has one row per listing. Fetch only the requested codes in a single batch.
+    items=",".join('"'+k+'.HK"' for k in codes)
+    query=urlencode(dict(reportName="RPT_HKF10_INFO_SECURITYINFO",columns="SECUCODE,SECURITY_CODE",
+                         quoteColumns=QUOTE_COLUMNS,filter=f'(SECUCODE in ({items}))',sortColumns="SECURITY_CODE",
+                         sortTypes="-1",pageSize=len(codes),pageNumber=1,source="WEB",client="WEB"))
     try:
-        obj=json.loads(fetch(url,timeout=1.8))
-        rows=obj["data"]["diff"] if obj["rc"]==0 else []
-        if isinstance(rows,list) and rows:
-            return rows
+        obj=json.loads(fetch(SECURITIES+query,timeout=2,compressed=True,referer="https://emweb.securities.eastmoney.com/"))
+        if isinstance(obj,dict) and obj.get("success") is True:
+            rows=obj["result"]["data"]
+            if isinstance(rows,list) and len(rows)<=len(codes):
+                return rows
     except (OSError,ValueError,LookupError,TypeError):
         pass
     return []
@@ -116,21 +138,20 @@ def valuations(books,fetch):
             requested.append(code)
     if not requested:
         return
-    for r in _multiples(requested,fetch):
-        if not isinstance(r,dict) or r.get("f13")!=116 or r.get("f12") not in requested:
+    matches={}
+    for row in _multiples(requested,fetch):
+        match=matched_quote(row)
+        if match and match[0] in requested:
+            code=match[0]
+            matches[code]=match if code not in matches else None
+    for match in matches.values():
+        if not match:
             continue
-        code=r["f12"]
+        code,stamp,price,pb=match
         b=selected[code]
-        if str(r.get("f297"))!=b["quote_at"][:10].replace("-",""):
+        if price!=b["last"] or stamp[:10]!=b["quote_at"][:10]:
             continue
-        ts=optional(r.get("f124"))
-        pb=optional(r.get("f23"))
-        if not pb or not ts or not 0<ts<4102444800 or optional(r.get("f2"))!=b["last"]:
-            continue
-        stamp=dt.datetime.fromtimestamp(ts,ZONE)
-        if stamp.isoformat()[:10]!=b["quote_at"][:10]:
-            continue
-        values=dict(pb=pb,valuation_at=stamp.isoformat(),valuation_source="东方财富")
+        values=dict(pb=pb,valuation_at=stamp,valuation_source="东方财富")
         b.update(values)
         identity=(b["quote_at"],b["last"])
         with _lock:

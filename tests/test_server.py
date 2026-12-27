@@ -98,6 +98,19 @@ class LocalServiceTest(unittest.TestCase):
         with patch("app.financials.financials",side_effect=OSError):
             self.req("/api/financials?code=688825",status=502)
 
+    def test_valuation_history_contract(self):
+        self.assertTrue(self.req("/api/info")["valuationHistory"])
+        self.assertTrue(self.req("/valuation.js"))
+        with patch("app.valuation.history",return_value={"code":"02513","keys":["pb"]}) as fetch:
+            for s in ("","?code=159516","?code=588170","?code=hk02513","?code=02513&x=",
+                      "?code=02513&metric=ps","?code=02513&metric=pe&metric=pb","?code=02513&metric=",
+                      "?code=00981&code=603986","?code=00981&code=","?metric=pe","?code=600000&metric=x"):
+                self.req("/api/valuation"+s,status=400)
+            self.assertEqual(self.req("/api/valuation?code=02513")["keys"],["pb"])
+            fetch.assert_called_once_with("02513","pb")
+        with patch("app.valuation.history",side_effect=OSError):
+            self.req("/api/valuation?code=688825&metric=pe_static",status=502)
+
     def test_volume_lab_contract(self):
         from pathlib import Path
         meta=self.req("/api/info")

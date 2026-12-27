@@ -21,6 +21,16 @@ def hk():
                                      39:"10.10",46:"TEST",50:"1.21",57:"-3.0",58:7.2,59:0.15,60:100,75:"HKD"})
 
 
+def hk_valuation(code,price,pb,**extra):
+    data=dict(SECURITY_CODE=code,SECUCODE=code+".HK",QUOTE_F12=code,QUOTE_F13=128,
+              QUOTE_F2=price,QUOTE_F23=pb,QUOTE_F124=int(stamp("2026-12-24T12:08").timestamp()))
+    return dict(data,**extra)
+
+
+def hk_payload(*rows):
+    return json.dumps({"success":True,"result":{"data":list(rows)}}).encode()
+
+
 class MixedQuotesTest(unittest.TestCase):
     def setUp(self):
         quotes.release()
@@ -107,9 +117,7 @@ class MixedQuotesTest(unittest.TestCase):
 
     def test_pb_sort_validates_the_secondary_quote_without_changing_a_cached_primary(self):
         book=quotes.parse_quotes(hk(),["hk00700"])[0]
-        row=dict(f12="00700",f13=116,f2=book["last"],f23=2.1,f297=20261224,
-                 f124=int(stamp("2026-12-24T12:08").timestamp()))
-        payload=json.dumps({"rc":0,"data":{"diff":[row]}}).encode()
+        payload=hk_payload(hk_valuation("00700",book["last"],2.1))
         with patch.object(quotes,"fetch",side_effect=[hk(),payload]) as fetch:
             original=quotes.hk_rank(["00700"])
             self.assertEqual(fetch.call_count,1)
@@ -137,11 +145,12 @@ class MixedQuotesTest(unittest.TestCase):
     def test_secondary_valuation_is_cached_checked_and_never_changes_price(self):
         record=quotes.parse_quotes(hk(),["hk00700"])[0]
         price=record["last"]
-        other=dict(f12="00700",f13=116,f2=price,f23=2.5,f115=100,
-                   f297=20261224,f124=int(stamp("2026-12-24T12:08").timestamp()))
-        for change in (dict(f12="09999"),dict(f13=1),dict(f2=price+1),dict(f297=20261222),dict(f23="--"),dict(f124=1),{}):
+        for change in (dict(QUOTE_F12="09999"),dict(QUOTE_F13=1),dict(QUOTE_F2=price+1),
+                       dict(SECUCODE="00700.SH"),dict(SECURITY_CODE="00005"),dict(QUOTE_F23="--"),
+                       dict(QUOTE_F23=-2),dict(QUOTE_F23=True),dict(QUOTE_F124=1),dict(QUOTE_F124=None),
+                       dict(QUOTE_F124=int(stamp("2026-12-23T12:08").timestamp())),{}):
             hongkong.release()
-            payload=json.dumps({"rc":0,"data":{"diff":[dict(other,**change)]}}).encode()
+            payload=hk_payload(hk_valuation("00700",price,2.5,**change))
             with patch.object(quotes,"fetch",return_value=payload) as fetch:
                 for _ in range(2):
                     hongkong.valuations([record],fetch)
@@ -150,11 +159,26 @@ class MixedQuotesTest(unittest.TestCase):
             self.assertEqual(record["last"],price)
             self.assertEqual(record["pe"],-3)
 
+    def test_hk_batch_is_keyed_by_listing_and_refuses_ambiguous_or_unavailable_matches(self):
+        from urllib.parse import parse_qs,urlsplit
+        base=quotes.parse_quotes(hk(),["hk00700"])[0]
+        a=hk_valuation("00700",base["last"],2.5)
+        b=hk_valuation("02513",471,41.29)
+        for rows,expected in (([b,a],[2.5,41.29]),([a,a],[None,None]),([b],[None,41.29])):
+            hongkong.release()
+            books=[dict(base),dict(base,code="hk02513",last=471)]
+            with patch.object(quotes,"fetch",return_value=hk_payload(*rows)) as fetch:
+                hongkong.valuations(books,fetch)
+            self.assertEqual([v["pb"] for v in books],expected)
+            self.assertEqual(fetch.call_count,1)
+            params=parse_qs(urlsplit(fetch.call_args.args[0]).query)
+            self.assertEqual(params["filter"],['(SECUCODE in ("00700.HK","02513.HK"))'])
+            self.assertEqual(params["pageSize"],["2"])
+            self.assertIn("QUOTE_F124",params["quoteColumns"][0])
+
     def test_reuse_only_an_identical_hk_quote_and_back_off_on_errors(self):
         b=quotes.parse_quotes(hk(),["hk00700"])[0]
-        row=dict(f12="00700",f13=116,f2=b["last"],f23=2.5,f297=20261224,
-                 f124=int(stamp("2026-12-24T12:08").timestamp()))
-        payload=json.dumps({"rc":0,"data":{"diff":[row]}}).encode()
+        payload=hk_payload(hk_valuation("00700",b["last"],2.5))
         for change in (dict(last=10.6),dict(quote_at=stamp("2026-12-24T12:00").isoformat())):
             hongkong.release()
             with patch.object(quotes,"fetch",side_effect=[payload,OSError("offline"),payload]) as fetch, \

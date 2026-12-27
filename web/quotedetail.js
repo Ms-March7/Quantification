@@ -1,4 +1,4 @@
-import {$,$$,api,cash,css,date,drawer,esc,ext,icon,loading,num,opts,pct,signed,tone} from './ui.js'
+import {$,$$,S,api,cash,css,date,drawer,esc,ext,icon,loading,num,opts,pct,signed,tone} from './ui.js'
 import {digits,lots} from './livechart.js'
 import {extraDefaults,extraOptions,fieldLabel,metric,reading,returns,coverage} from './watchgrid.js'
 
@@ -149,14 +149,16 @@ function editor(type,selected,hk){
       <button type="button" class="btn primary" data-apply>应用到${fund?' ETF':'股票'}</button></div></section>`
 }
 
-export function showDetails(initial,type,selected,apply,status){
+export function showDetails(initial,type,selected,apply,status,history,peers){
   const code=initial.code.slice(2),fund=type==='funds',hk=initial.currency==='HKD'
-  let book=initial,part='main',reports,period=0,request=0
+  const enabled=!fund&&S.info?.valuationHistory
+  let book=initial,part='main',reports,period=0,request=0,valuation
   drawer(esc(initial.name)+' <small>'+esc(initial.code.toUpperCase())+'</small>',
     `<div id="quoteDetails" class="drawer-body" data-code="${code}">
       <div class="qd-top">${snapshot(initial,status)}</div>
       <div class="qd-nav" role="group" aria-label="行情详情">
         <button type="button" data-tab="main">综合行情</button>
+        ${enabled?'<button type="button" data-tab="value">估值走势</button>':''}
         <button type="button" data-tab="report">${fund?'净值与份额':'财务摘要'}</button>
         <button type="button" data-tab="edit">${icon('sliders',14)}编辑常显</button></div>
       <div class="qd-body"></div></div>`)
@@ -204,6 +206,19 @@ export function showDetails(initial,type,selected,apply,status){
       })
     ])
   }
+  async function showValuation(){
+    if(valuation)return valuation.show()
+    const id=++request
+    css(body,loading('正在打开估值走势…'))
+    try{
+      const {valuationView}=await import('./valuation.js')
+      if(!alive()||part!=='value'||id!==request)return
+      valuation=valuationView(body,()=>book,peers,history,()=>alive()&&part==='value')
+      valuation.show()
+    }catch(e){
+      if(alive()&&part==='value'&&id===request)css(body,retry('暂时无法打开估值走势',e.message))
+    }
+  }
   function paintEditor(){
     css(body,editor(type,selected,hk))
     const picks=$$('select',body)
@@ -228,13 +243,14 @@ export function showDetails(initial,type,selected,apply,status){
     $$('.qd-nav button',panel).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.tab===part)))
     dialog.scrollTop=0
     if(tab==='main')css(body,overview(book,type))
+    if(tab==='value'&&enabled)return showValuation()
     if(tab==='report')return fund?loadFund():loadReports()
     if(tab==='edit')paintEditor()
   }
   panel.onclick=e=>{
     const tab=e.target.closest('[data-tab]')?.dataset.tab
     if(tab&&part!==tab)show(tab)
-    if(e.target.closest('[data-retry]'))show('report')
+    if(e.target.closest('[data-retry]'))show(part)
   }
   panel.addEventListener('unavailable',()=>{
     css($('.qd-top',panel),snapshot(book,'本次缺报 · 上次快照'))
@@ -244,7 +260,8 @@ export function showDetails(initial,type,selected,apply,status){
     book=e.detail.book
     css($('.qd-top',panel),snapshot(book,e.detail.paused))
     if(part==='main')css(body,overview(book,type))
+    else if(part==='value')valuation?.refresh()
     else if(part==='report'&&reports&&period===0)css($('.qd-roll',body),multiples(book,reports[0]))
   })
-  show('main')
+  show(enabled&&history?'value':'main')
 }
