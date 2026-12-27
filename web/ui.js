@@ -85,6 +85,8 @@ export const groupIds={'我的自选':'my','港股观察':'hk','存储':'memory'
 export const groupFromId=id=>Object.keys(groupIds).find(g=>groupIds[g]===id)
 export const codeButton=(k,d,html)=>button('stock',k+':'+d,html||ticker(k),'stock-btn')
 export const icons={
+  edit:'M13 6l5 5M4 20l5-1L21 7a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L5 15z',
+  funds:'M3 9h18M5 9V6l7-3 7 3v3M5 12v6m5-6v6m4-6v6m5-6v6M3 21h18',
   up:'m6 15 6-6 6 6',minus:'M4 12h16',collapse:'M9 3v6H3m18 0h-6V3M3 15h6v6m6 0v-6h6',
   menu:'M4 6h16M4 12h16M4 18h16',
   more:'M4 12h.1M12 12h.1M20 12h.1',

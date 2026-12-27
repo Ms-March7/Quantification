@@ -173,6 +173,7 @@ export function makeCompanies(info,mainland={},hongkong={},initials={}){
   for(const rows of Object.values(info.groups||{}))for(const {code,name} of rows)add(code,name)
   for(const {code,name,aliases} of info.hkStocks||[])add(code,name,...(aliases||'').split(' '))
   for(const [code,names] of Object.entries(hongkong))add(code,...names)
+  for(const [code,[name]] of Object.entries(info.library?.funds||{}))add(code,name)
   for(const i of info.benchmarks||[])for(const f of i.funds)add(f.code,f.name)
   return [...pool].map(([code,names])=>{
     const [name]=names

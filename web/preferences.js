@@ -48,7 +48,8 @@ function quotesPage({grid,indices}){
     ${row('日内价格位置',toggle('showRange',grid.showRange,'日内价格位置'),'用圆点标出最新价在日内高低点之间的位置')}
     ${row('自选分时图',toggle('showSpark',grid.showSpark,'自选分时图'),'按需加载可见行，分时图仅在内存中保留')}
     ${row('显示港股',toggle('market',grid.market!=='cn','显示港股'),'在自选与行业分组中显示港股')}
-    <h3>数据列与指数</h3>
+    <h3>栏目、数据列与指数</h3>
+    ${row('行情栏目',button('sections','my','编辑栏目 '+icon('right',14),'setting-edit'),'增减、改名、排序和编辑各栏证券')}
     ${row('行情模板',radios('mode',grid.mode,gridModes(grid),'行情模板'))}
     ${row('行情列与顺序',edit('grid','编辑列'),preview+(keys.length>4?'等 '+keys.length+' 项':''))}
     ${row('顶部指数',edit('indices','选择指数'),indices?'当前显示 '+indices+' 个，可拖动排序':'当前没有显示指数')}`

@@ -204,3 +204,40 @@ test('Maintenance offers a local check before any download, escaped failure deta
   assert.match(historyCard({...h,phase:'done',end:h.target},h.end),/reload/)
   assert.doesNotMatch(historyCard({...h,phase:'failed',message:'<bad>'},h.end),/<bad>/)
 })
+
+test('Editable market tabs round trip, older backups preserve them and quota failures revert',()=>{
+  const store=new Store()
+  const sections=[{id:'umarket',name:'半导体',show:true,codes:['588170','159516']}]
+  const a={...example(store),group:'umarket',sections}
+  restore(store,a)
+  const saved=preferences(store)
+  assert.deepEqual(saved.sections,sections)
+  assert.equal(saved.group,'umarket')
+  const old=example(store)
+  delete old.sections
+  restore(store,old)
+  assert.deepEqual(preferences(store).sections,sections)
+  const prior=preferences(store)
+  store.failOnce='gl.group'
+  assert.throws(()=>restore(store,{...a,sections:[{...sections[0],name:'临时'}]}))
+  assert.deepEqual(preferences(store),prior)
+})
+test('A deleted section cannot leave an invalid active group in a new backup',()=>{
+  const store=new Store()
+  store.setItem('gl.group','uold123')
+  assert.equal(preferences(store).group,'我的自选')
+  store.setItem('gl.sections.v1',JSON.stringify([
+    {id:'index',name:'市场',show:true},
+    {id:'my',name:'自选',show:false},
+    {id:'unew123',name:'芯片',show:true,codes:['588170']}
+  ]))
+  assert.equal(preferences(store).group,'unew123')
+})
+test('Only allow recognised library and single study paths when resuming the desktop',()=>{
+  for(const path of ['#etf','#etf/588170','#etf/159516/peers','#pool/industry','#pool/industry/csH30184/688981',
+    '#strategies/one/00700','#test/one/159516/sar/validation','#live/list/uxxx123']){
+    assert.equal(savedPage(path),path)
+  }
+  for(const path of ['#etf/600000','#etf/peers','#etf/159516/unlisted','#pool/industry/../123456','#test/one/159516/sar/validation?x','#test/one/0000'])
+    assert.equal(savedPage(path),'')
+})

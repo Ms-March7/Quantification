@@ -60,7 +60,7 @@ function comparisonPlot(host,w,h,{dates,lines}){
       html:'<strong>'+date(dates[i])+'</strong>'+lines.map(s=>`<div class="study-tip">${swatch(s.color)}${esc(s.name)}${change(s.values[i])}</div>`).join('')})})
 }
 const windows={20:'20 日',60:'60 日',120:'120 日',250:'250 日',ytd:'年内',all:'全部'}
-export function showComparison(code=''){
+export function showComparison(code='',picks=[]){
   const {selected,codes}=studyContext()
   const primary=valid(code)||indexOf(code)?code:selected||codes[0]||personal.codes[0]
   const other=primary==='sh000300'?codes.find(k=>k!==primary)||personal.codes[0]:'sh000300'
@@ -183,7 +183,8 @@ export function showComparison(code=''){
     if(op==='retry')return load(entries.get(id))
     draw()
   }
-  add(primary);add(other)
+  if(picks.length)for(const item of picks)add(item.code,item.name)
+  else{add(primary);add(other)}
   if(!entries.size)draw()
   loadStarNames()?.then(()=>{for(const s of entries.values())if(s.name===s.code)s.name=titleOf(s.code);draw()}).catch(()=>{})
 }
@@ -237,7 +238,7 @@ export async function evaluateBatch(plan,read,signal,progress){
     progress('',result)
   }
 }
-export function showBatch(resume=false){
+export function showBatch(resume=false,context=null){
   const ctx=open(icon('target',21)+'批量优选','逐只验证 · 使用已收盘日线',`
     <div class="study-bar batch-config">
       <select id="batchGroup" aria-label="选择股票组"></select>
@@ -257,7 +258,7 @@ export function showBatch(resume=false){
     </details>`)
   const root=ctx.root,body=$('tbody',root),box=$('.batch-body',root)
   const group=$('#batchGroup',root),period=$('#batchPeriod',root),catalog=$('#batchCatalog',root)
-  const sources=resume&&lastBatch?lastBatch.sources:batchSources(studyContext(),personal)
+  const sources=resume&&lastBatch?lastBatch.sources:batchSources(context||studyContext(),personal)
   const plan=resume&&lastBatch?lastBatch:{sources,id:sources[0].id,options:{period:'default',catalog:'auto'},codes:sources[0].codes,done:new Map(),filter:'all'}
   lastBatch=plan
   css(group,opts(Object.fromEntries(sources.map(s=>[s.id,s.name+' · '+s.codes.length+' 只'])),plan.id))

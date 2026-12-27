@@ -18,6 +18,7 @@ export function getLayout(store){
 }
 export function savedPage(hash){
   if(typeof hash!=='string'||hash.length>130)return ''
+  if(/^#(?:etf(?:\/[15]\d{5}(?:\/peers)?)?|pool\/industry(?:\/(?:sh|sz|cs|cn)[0-9H]\d{5}(?:\/[036]\d{5})?)?|(?:strategies|test)\/one\/(?:\d{5}|[01356]\d{5})(?:\/[a-z0-9_]+(?:\/validation)?)?)$/.test(hash))return hash
   if(/^#(?:pool(?:\/stars)?|strategies(?:\/[a-z0-9_]+)?|test|cases|live)$/.test(hash)||/^#replay\/\d{6}(?:\/\d{4}-\d{2}-\d{2})?$/.test(hash))return hash
   if(/^#live\/(list\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+){0,2}|(?:quote\/\d{5,6}|index\/[a-zA-Z0-9_-]+|\d{5,6})\/(?:line|day|week|month|m(?:1|5|15|30|60))(?:\/[a-zA-Z0-9_-]+){0,2})$/.test(hash)&&!hash.includes('/study-')&&!hash.endsWith('/match'))return hash
   return ''
@@ -198,9 +199,10 @@ function quoteMenu(){
     e.preventDefault()
     const label=$('.stockname b',row)?.textContent||code
     const actions=`<b>${esc(label)} <small>${code}</small></b>`+
+      button('memberSections',code,icon('layers',16)+'所属行情栏目','')+
       button('folders',code,icon('folder',16)+'加入自选分组','')+
       button('compareQuotes',code,icon('chart',16)+'对比走势','')+
-      button('matchRow',code,icon('target',16)+'策略优选','')+
+      button('page','strategies/one/'+code,icon('target',16)+'策略与回测','')+
       button('alerts',code,icon('bell',16)+'行情提醒','')+
       '<button type="button" data-copy>'+icon('book',16)+'复制代码</button>'
     show('证券快捷操作',actions,e,code)

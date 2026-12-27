@@ -1,12 +1,13 @@
 import {S,isFactor,$,$$,api,button,css,date,drawer,empty,esc,icon,loading,main,notify,num,remember,resetTable} from './ui.js'
 import {setupStars,showStars,toggleStar} from './starred.js'
-import {personal} from './watchlist.js'
+import {personal,valid} from './watchlist.js'
+import {sectionKey,sections} from './sections.js'
 import {initLayout} from './layout.js'
 import {showQuickFind} from './quickfind.js'
-import {initializeWatch,syncWatch,activeFolder,starName,renderLive,liveAction,liveChange,addTicker,suggestions,preferredPeriod,matchNames,loadMatchNames} from './live.js'
+import {initializeWatch,syncWatch,matchSecurity,activeFolder,starName,renderLive,liveAction,liveChange,addTicker,suggestions,preferredPeriod,matchNames,loadMatchNames} from './live.js'
 import {renderTest,renderTab,renderOrders,redrawEquity,shiftScan} from './dashboard.js'
 
-const pages={live:['pulse','行情看板'],pool:['filter','预选池'],strategies:['layers','策略库'],test:['chart','策略回测'],replay:['bars','个股复盘'],cases:['book','案例核验']}
+const pages={etf:['funds','ETF 库'],live:['pulse','行情看板'],pool:['filter','预选池'],strategies:['layers','策略库'],test:['chart','策略回测'],replay:['bars','个股复盘'],cases:['book','案例核验']}
 const theme=document.documentElement.classList
 if(!globalThis.GuanlanMobile)theme.add('desktop')
 const systemTheme=window.matchMedia('(prefers-color-scheme: dark)')
@@ -23,7 +24,7 @@ S.theme=theme.contains('dark')?'dark':'light'
 try{setTheme(localStorage.getItem('gl.theme'),false)}catch{}
 systemTheme.addEventListener?.('change',()=>{if(S.theme==='system')setTheme('system',false)})
 function headers(){
-  const primary={live:'行情',pool:'预选池',strategies:'策略库',test:'回测'}
+  const primary={live:'行情',...S.info.mobile?{}:{etf:'ETF 库'},pool:'预选池',strategies:'策略库',test:'回测'}
   if(!S.info.mobile&&!Object.hasOwn(primary,S.page))primary[S.page]=pages[S.page][1]
   css($('#nav'),Object.entries(primary).map(([key,label])=>`<button data-a="page" data-v="${key}" class="${S.page===key?'active':''}" ${S.page===key?'aria-current="page"':''}>${icon(pages[key][0],19)}${label}</button>`).join(''))
   const starred=S.info.mobile?'':button('starred','',icon('star',17)+'<span>已标星</span>','star-hub','已标星 · 查看与排序')
@@ -54,6 +55,7 @@ function showError(e){
   main().innerHTML=`<section class="loading"><h2>暂时不能显示本页</h2><p>${esc(e.message)}</p>${button('reload','','重新加载','btn')}</section>`
 }
 function clear(){
+  S.disposePage?.();S.disposePage=S.refreshLibrary=S.refreshSingle=S.refreshPoolStars=null
   S.stopViewer?.();S.stopPlot?.();S.stopLive?.();S.stopViewer=S.stopPlot=S.stopLive=null
   S.epoch=(S.epoch||0)+1
 }
@@ -69,7 +71,7 @@ function comparison(){
   return S.compareReq=api('compare',target).then(result=>{
     if(S.params!==target)return
     S.compare=result
-    if(S.page==='test'&&['event','compare'].includes(S.tab))renderTab()
+    if(S.page==='test'&&$('#tabbody')&&['event','compare'].includes(S.tab))renderTab()
   }).catch(e=>{
     if(S.params===target&&S.page==='test'&&$('#tabbody')&&['event','compare'].includes(S.tab))css($('#tabbody'),empty(e.message))
   }).finally(()=>{if(S.params===target)S.compareReq=null})
@@ -80,6 +82,19 @@ async function paint(){
   main().setAttribute('aria-busy','true')
   try{
     if(S.page==='live'){renderLive();return}
+    if(!S.info.mobile){
+      const [,route,code,model,window]=location.hash.split('/')
+      if(S.page==='etf'||S.page==='pool'&&route==='industry'){
+        const lib=await import('./library.js')
+        if(epoch===S.epoch)await lib.renderLibrary(S.page==='etf'?route:code,go)
+        return
+      }
+      if((S.page==='strategies'||S.page==='test')&&route==='one'){
+        const page=await import('./single.js')
+        if(epoch===S.epoch)await page.renderSingle(code,model,window,go)
+        return
+      }
+    }
     if(S.page==='strategies'){
       const lab=await import('./strategies.js')
       if(epoch===S.epoch)await lab.renderLab()
@@ -89,7 +104,7 @@ async function paint(){
       if(S.page==='pool'){
         const module=await import('./pool.js')
         if(epoch===S.epoch)module.renderPool()
-      }else main().innerHTML=S.setupNotice
+      }else main().innerHTML=(!S.info.mobile&&S.page==='test'?button('oneAsset','test',icon('target',16)+'单只证券回测','btn primary'):'')+S.setupNotice
       return
     }
     if(S.page==='pool'){
@@ -133,7 +148,7 @@ function navigate(event){
     handle(tools[tab],['settings','compare','alerts'].includes(tab)?code:'').catch(e=>notify(e.message))
     return
   }
-  const page=Object.hasOwn(pages,tab)?tab:'live'
+  const page=Object.hasOwn(pages,tab)&&(!S.info.mobile||tab!=='etf')?tab:'live'
   if($('#drawer').open)$('#drawer').close()
   if(page==='replay'&&S.info.symbols[code]&&code!=='hs300'){
     S.code=code;S.date=/^\d{4}-\d{2}-\d{2}$/.test(day||'')?day:S.info.end
@@ -166,7 +181,8 @@ async function rerun(config,forceTest=false){
     S.lab={...S.params};S.labPins=[S.params.model,...(S.labPins||[]).filter(k=>k!==S.params.model)].slice(0,3)
     S.compare=null;S.compareReq=null;S.scan=null;S.scanDate='';S.zoom=0;resetTable()
     if($('#drawer').open)$('#drawer').close()
-    if(S.page==='test'){await paint();window.scrollTo({top:0,behavior:'instant'})}
+    if(S.page==='test'&&location.hash.startsWith('#test/one/'))go('test')
+    else if(S.page==='test'){await paint();window.scrollTo({top:0,behavior:'instant'})}
     else if(!forceTest&&['replay','cases'].includes(S.page))await paint()
     else go('test')
     notify('回测已更新')
@@ -180,7 +196,7 @@ async function rerun(config,forceTest=false){
 export function quickFind(initial=''){
   if(!S.info||S.info.mobile||$('.panel.expanded'))return
   showQuickFind({
-    models:S.info.models,search:q=>matchNames(q,true),load:loadMatchNames,
+    models:S.info.models,tabs:sections(S.info),search:q=>matchNames(q,true),load:loadMatchNames,
     choose:(action,key)=>{
       if(action==='route')return go(key)
       if(action==='preferences')return handle(action,key)
@@ -222,6 +238,14 @@ async function handle(a,v,b){
     }
     return
   }
+  if(a==='memberSections'&&!S.info.mobile)return (await import('./sections.js')).chooseSections(v,starName(v)||v,go)
+  if(a==='sections'&&!S.info.mobile)return (await import('./sections.js')).editSections(v,go)
+  if(a==='portfolioChecks')return (await import('./diagnostics.js')).showChecks()
+  if(a==='oneAsset'&&!S.info.mobile){
+    const code=S.assetCode||S.libraryETF||personal.codes[0]||'159516'
+    const model=S.assetModel||(!isFactor(S.lab?.model)&&S.lab?.model)||'cross'
+    return go(v+'/one/'+code+'/'+model)
+  }
   if(a==='starred')return showStars(v)
   if(['indexStar','strategyStar','watchStar'].includes(a)||a==='saveResult'&&!activeFolder()&&personal.codes.includes(v))
     return toggleStar(a,v)
@@ -229,6 +253,15 @@ async function handle(a,v,b){
   if(a==='storage')return (await import('./storage.js')).storageAction(v,b)
   if(a==='page'){
     if($('#drawer').open)$('#drawer').close()
+    if(!S.info.mobile&&b?.closest('#nav')){
+      const focus=S.page==='live'?matchSecurity()?.code:
+        S.page==='etf'||location.hash.startsWith('#pool/industry')||location.hash.includes('/one/')?S.assetCode:null
+      if(v==='etf'&&S.info.library?.funds[focus])return go('etf/'+focus)
+      if((v==='strategies'||v==='test')&&valid(focus)){
+        const model=S.assetCode===focus?S.assetModel:null
+        return go(v+'/one/'+focus+(model?'/'+model:''))
+      }
+    }
     if(v==='replay'){S.trade=null;go('replay/'+S.code+'/'+S.date)}
     else go(v)
     return
@@ -303,6 +336,12 @@ document.addEventListener('keydown',e=>{
     quickFind()
   }
 })
+document.addEventListener('contextmenu',e=>{
+  const item=e.target.closest('.groupnav [data-rank]')
+  if(!item||e.shiftKey||S.info?.mobile||$('#drawer').open)return
+  e.preventDefault()
+  handle('sections',item.dataset.rank).catch(err=>notify(err.message))
+})
 document.addEventListener('click',e=>{
   if(e.target.closest('a[href]'))return
   const el=e.target.closest('[data-a]')
@@ -374,7 +413,7 @@ async function boot(){
       <p>请在有权使用数据源时联网运行。已完成的证券会跳过，行情库上限 32 MiB。完成后重启服务，再打开本页。</p>
       <div class="setup-actions">${button('page','live','查看行情','btn primary')+button('reload','',icon('refresh',15)+'重新检查','btn')}</div></section>`
     window.addEventListener('hashchange',navigate)
-    window.addEventListener('storage',e=>{if(e.key==='gl.watch.disk')syncWatch()})
+    window.addEventListener('storage',e=>{if(e.key==='gl.watch.disk')syncWatch();if(e.key===sectionKey&&S.page==='live'&&!$('#drawer').open)navigate()})
     navigate()
   }catch(e){showError(e)}
 }

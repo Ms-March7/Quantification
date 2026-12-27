@@ -1138,3 +1138,129 @@ test('Cumulative return gaps use percentage points without implying an annual co
   assert.equal(benchmarkGap(-.00001),'与沪深 300 相差不足 0.01 个百分点')
   for(const missing of [null,undefined,NaN])assert.equal(benchmarkGap(missing),'')
 })
+
+import {assignMember,configuredGroups,defaultSections,sectionKey,sectionRoute,sections,validateSections} from '../web/sections.js'
+import {filterQuotes,spread,splitHoldings,universe} from '../web/library.js'
+import {statusFor,singleWarnings,tradeCSV} from '../web/single.js'
+import {trackStats} from '../web/diagnostics.js'
+
+const desk={
+  groups:{存储:[{code:'603986',name:'兆易创新'}],PCB:[{code:'002463',name:'沪电股份'}]},
+  symbols:{'603986':'兆易创新'},hkStocks:[{code:'00700',name:'腾讯控股',group:''}],
+  benchmarks:[{symbol:'cs931743',name:'设备',funds:[{code:'159516',name:'设备ETF'}]}],
+  library:{funds:{'159516':['设备ETF','行业主题','国泰','931743'],'588170':['科创半导体ETF','行业主题','华夏','科创设备'],
+    '159995':['芯片ETF','行业主题','华夏','980017'],'510300':['沪深300ETF','宽基','华泰柏瑞','沪深300']}}
+}
+test('Tab edits and secondary membership never change the original universe or watchlist',()=>{
+  const store=storage(),tabs=sections(desk,store),unchanged=JSON.stringify(desk)
+  const t=tabs.find(g=>g.id==='memory')
+  assert.ok(t.show)
+  assignMember(t,'603986',true,desk)
+  assert.equal(t.codes,undefined)
+  assignMember(t,'603986',false,desk)
+  assignMember(t,'159516',true,desk)
+  assignMember(t,'159516',true,desk)
+  assignMember(t,'00700',true,desk)
+  assignMember(t,'920001',true,desk)
+  t.name='设备池';t.show=false
+  tabs.push({id:'udemo123',name:'我的 ETF',show:true,codes:['588170','159516']})
+  store.setItem(sectionKey,JSON.stringify(tabs))
+  const after=sections(desk,store)
+  assert.deepEqual(after,tabs)
+  const groups=configuredGroups(desk,after,true)
+  assert.deepEqual(groups['存储'].map(k=>k.code),['159516','00700'])
+  assert.deepEqual(configuredGroups(desk,after,false)['存储'].map(k=>k.code),['159516'])
+  assert.deepEqual(groups.udemo123.map(r=>r.name),['科创半导体ETF','设备ETF'])
+  assert.equal(sectionRoute(after.at(-1)),'live/list/udemo123')
+  assert.equal(quickResults('设备池',{},[],after)[0].key,'live/list/memory')
+  assert.equal(quickResults('我的 ETF',{},[],after)[0].key,'live/list/udemo123')
+  assert.equal(JSON.stringify(desk),unchanged)
+  assert.equal(store.content.size,1)
+})
+test('Bad or ambiguous tab definitions fall back, explicit empty lists stay empty',()=>{
+  const tabs=defaultSections(desk)
+  assert.ok(tabs.find(r=>r.id==='index'))
+  const idx=tabs.find(r=>r.id==='index')
+  idx.codes=['cs931743']
+  assert.equal(sectionRoute(idx),'live/index/cs931743/day')
+  const hk=tabs.find(r=>r.id==='hk')
+  hk.codes=[]
+  assert.deepEqual(configuredGroups(desk,tabs,true)[hkGroup],[])
+  assignMember(hk,'600519',true,desk)
+  assert.deepEqual(hk.codes,[])
+  for(const [id,patch] of [['hk',{codes:['600519']}],['my',{codes:['603986']}],['memory',{name:'PCB'}],
+    ['pcb',{codes:['00700','00700']}],['etf',{codes:[]}],['index',{codes:['sh600519']}],['my',{name:' '}]]){
+    const invalid=tabs.map(r=>r.id===id?{...r,...patch}:r)
+    assert.throws(()=>validateSections(invalid,desk))
+    assert.deepEqual(sections(desk,storage({[sectionKey]:JSON.stringify(invalid)})),defaultSections(desk))
+  }
+  assert.throws(()=>validateSections(tabs.map(t=>({...t,show:false})),desk))
+  assert.deepEqual(sections({...desk,mobile:true},storage({[sectionKey]:JSON.stringify(tabs)})),defaultSections(desk))
+})
+test('Full library search includes funds without an index mapping and never guesses a parent',()=>{
+  const entries=universe(desk,['510300'])
+  assert.deepEqual(entries.map(r=>r.code),['159516','588170','159995','510300'])
+  assert.equal(entries[0].parent.symbol,'cs931743')
+  assert.equal(entries[1].parent,undefined)
+  assert.match(entries[1].search,/华夏/)
+  assert.equal(lookUp('科创半导体',makeCompanies(desk))[0].code,'588170')
+  assert.equal(quickResults('ETF库',{})[0].key,'etf')
+  assert.equal(quickResults('行业选股',{})[0].key,'pool/industry')
+  assert.equal(quickResults('编辑栏目',{})[0].action,'sections')
+})
+test('Quote screens use actual prices and exclude missing or invalid ratios',()=>{
+  const stocks=new Map([
+    ['a',{amount:2e8,pe:18,pb:2.2,turnover:3,asks:[[1.001,50]],bids:[[1,60]]}],
+    ['b',{amount:3e8,pe:-3,pb:-1,turnover:8,asks:[[1.02,99]],bids:[[1,45]]}],
+    ['c',{amount:1e8,pe:6,pb:3.2,turnover:.4,asks:[null],bids:[[1,12]]}]
+  ])
+  const ids=['a','b','c','d']
+  const pick=(filters,order='',asc=false)=>filterQuotes(ids,stocks,filters,order,asc)
+  assert.deepEqual(pick({pe:20,pb:3}),['a'])
+  assert.deepEqual(pick({turnover:1},'amount'),['b','a'])
+  assert.deepEqual(pick({amount:1},'pe',true),['c','a','b'])
+  assert.deepEqual(pick({spread:10}),['a'])
+  assert.deepEqual(pick({},'spread',false),['b','a','c','d'])
+  assert.equal(spread(stocks.get('c')),null)
+  assert.equal(spread({asks:[[1,20]],bids:[[1,50]]}),null)
+  assert.ok(Math.abs(spread(stocks.get('a'))-9.995)<.001)
+  assert.deepEqual(ids,['a','b','c','d'])
+})
+test('Cumulative drawdown includes day-one losses, and preview never grants validation',()=>{
+  const stats=trackStats([-.05,.1,-.12,.05])
+  assert.ok(Math.abs(stats.dd+.2)<1e-12)
+  assert.equal(stats.low,2)
+  assert.equal(stats.high,1)
+  assert.equal(stats.total,.05)
+  assert.ok(trackStats([-.1,.02]).dd<-.09)
+  const row={passed:true,selected:true}
+  assert.equal(statusFor({state:'short'},row),'样本不足')
+  assert.equal(statusFor({state:'stale',warning:'日期过旧'},row),'待复核')
+  assert.equal(statusFor({state:'ok'},null),'仅模拟')
+  assert.equal(statusFor({state:'none'},{selected:false}),'未入围')
+  const x={strategy:{closed:1,fills:2,total:.25,withoutBest:-.03,stressedTotal:-.005,drawdown:.33,blocked:1}}
+  const warnings=singleWarnings(x).join(' ')
+  for(const k of ['平仓','最大单笔','加费','最大回撤','未成交'])assert.ok(warnings.includes(k))
+})
+test('CSV reports mark-to-market positions without inventing an exit price',()=>{
+  const data={market:'hk',code:'00700',model:'sar',start:'2026-01-02',end:'2026-02-02',
+    strategy:{trades:[{signal:'2026-01-07',buy:'2026-01-08',buyPrice:475.2,sell:null,sellPrice:null,
+      exitSignal:null,reason:'期末持仓',days:16,fees:15.2251,net:.1365412}]}}
+  const [head,trade]=tradeCSV(data)
+  assert.match(head.at(-2),/港元/)
+  assert.equal(head.length,trade.length)
+  assert.equal(trade[0],'00700')
+  assert.equal(trade[9],null)
+  assert.deepEqual(trade.slice(-3),['期末持仓',15.23,13.6541])
+})
+
+test('Compare constituents by security code, keep leading zeros and separate one-sided names',()=>{
+  const a={'000001':'甲','688101':'乙','603986':'同名'}
+  const b={'688101':'乙更名','000001':'甲','301308':'同名'}
+  const parts=splitHoldings(a,b)
+  assert.deepEqual(parts.both.map(r=>r.code).sort(),['000001','688101'])
+  assert.deepEqual(parts.a,[{code:'603986',name:'同名'}])
+  assert.deepEqual(parts.b,[{code:'301308',name:'同名'}])
+  assert.equal(splitHoldings(a,a).a.length,0)
+  assert.equal(splitHoldings({},{}).both.length,0)
+})

@@ -49,6 +49,18 @@
 
 收盘数据随可见范围读取，打开图表时才请求长序列。服务在内存中短时复用最近的结果。来源限流时暂停请求，保留可用数据并标明日期。价格按指数自身口径展示，基金自身的复权和盘口独立处理。
 
+### ETF 库与行业选股
+
+[场内基金名录](../etf-library.csv)由[上交所基金列表](https://etf.sse.com.cn/fundlist/)与[深交所 ETF 列表](https://www.szse.cn/market/product/list/etfList/index.html)整理。截至 2026-12-25 共 1,762 只，沪市 976 只，深市 786 只。保留代码、名称、管理人和来源中的参考信息。类型标签根据目录和名称归纳，部分产品可能同时具有多个特征。名录可以包含增强和主动产品。基金与指数的直接跳转只使用上面的 498 条对照关系，不从简称或参考字段自动推断。
+
+[指数成分](../index-members.json)按指数分别记录日期和代码，证券名称只存一份。2026-12-25 版本覆盖 64 个指数、23,934 条成分关系、5,460 个不同代码。暂不含北证 50、恒生指数、恒生科技和恒生国企。成分中的北交所、B 股等未支持行情的代码只展示名单。成分变更、指数权重、基金实际持仓与权重需另查相应日期的披露。
+
+- [159516 产品资料](https://st.gtfund.com/pis/www/CN_50010000_159516_FA010080_20240001_159516_20240620_090000_01.pdf#page=1)与[931743 样本表](https://oss-ch.csindex.com.cn/static/html/csindex/public/uploads/file/autofile/cons/931743cons.xls)
+- [588170 产品资料](https://www.chinaamc.com/upload/resources/file/2026/03/23/2f7ea2d1d4ce40cab8c16c9d7882063d.pdf#page=1)与[950125 样本表](https://oss-ch.csindex.com.cn/static/html/csindex/public/uploads/file/autofile/cons/950125cons.xls)
+- [159995 所跟踪的国证芯片指数样本](https://www.cnindex.com.cn/sample-detail/download?indexcode=980017&date=)
+
+样本下载链接通常返回最新一期。运行应用直接使用仓库中的日期版本，打开选股页时按指数读取。维护者可在备有 `openpyxl` 和 `xlrd` 的环境中执行 `python -B -m tools.refresh_library` 联网核对，确认后追加 `--write` 更新两份名录。直接跟踪关系需另行核对。桌面应用本身不依赖这些表格解析包。
+
 ### 公司名称和股票行情
 
 **沪深名称**　按需读取[上交所股票名单](https://www.sse.com.cn/assortment/stock/list/share/)、[深交所股票列表](https://www.szse.cn/market/product/stock/list/index.html)的简称与公司全称，使用[巨潮资讯股票表](https://www.cninfo.com.cn/new/data/szse_stock.json)补充简称及拼音首字母。拼音表独立加载，沪深中文名单可先返回。独立读取两市数据，缺失时优先沿用本次服务中该市场的上次名单。部分别名、拼音或全称可能缺失。搜索在浏览器内匹配，不把输入的文字发往行情源。当前未纳入北交所个股。

@@ -22,7 +22,7 @@ export function starGroups(info,codes,names=starName){
   }
   const watch=codes.map(id=>{
     const f=funds.get(id),name=names(id)||f?.name||id
-    const fund=!!f||/ETF/i.test(name)||/^(159|51\d|56\d|58\d)\d{3}$/.test(id)
+    const fund=!!f||!!info.library?.funds[id]||/ETF/i.test(name)||/^(159|51\d|56\d|58\d)\d{3}$/.test(id)
     const caption=symbol(id).slice(0,2).toUpperCase()+' '+id+(f?'　'+f.parent.name:fund?'　ETF':'')
     return {id,name,caption,fund,parent:f?.parent.symbol}
   })
@@ -53,6 +53,7 @@ export function setupStars(info){
         refreshIndexStars()
         $('#pickerChoices')?.dispatchEvent(new Event('starlist'))
       }else if($('#strategyCount'))$('#strategyCount').textContent=list.ids.length
+      S.refreshSingle?.()
       repaint()
     }
   }
@@ -60,6 +61,7 @@ export function setupStars(info){
     const saved=new Set(personal.codes)
     for(const action of ['watchStar','saveResult'])updateButtons(action,id=>saved.has(id))
     if(S.page==='pool')S.refreshPoolStars?.(action)
+    S.refreshLibrary?.()
     repaint()
   }
   window.addEventListener('storage',e=>{

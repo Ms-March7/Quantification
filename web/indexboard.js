@@ -1,6 +1,6 @@
 import {quoteIssue} from './quoteclock.js'
 // The market prefix is part of an index ID. Stock and ETF keys remain numeric.
-import {$,api,button,cash,css,date,empty,esc,ext,icon,notify,num,opts,signed,tag,tone} from './ui.js'
+import {S,$,api,button,cash,css,date,empty,esc,ext,icon,notify,num,opts,signed,tag,tone} from './ui.js'
 import {lots} from './livechart.js'
 import {qualifiedCode} from './watchlist.js'
 import {bindOrder,indexStars,moveItem,starButton} from './stars.js'
@@ -175,7 +175,10 @@ export class IndexBoard{
   }
   onlyStars(){return this.starred&&!this.query.trim()}
   hits(){
-    if(!this.onlyStars())return indexMatches(this.items,this.query,this.section)
+    if(!this.onlyStars()){
+      const list=this.customList&&!this.query.trim()?this.customList.map(id=>this.get(id)).filter(Boolean):this.items
+      return indexMatches(list,this.query,this.section)
+    }
     return indexMatches(indexStars.ids.map(id=>this.get(id)).filter(Boolean))
   }
   savedFunds(L){
@@ -262,12 +265,14 @@ export class IndexBoard{
     })
     let heading=''
     const html=hits.map(h=>{
-      const group=stars||this.section||this.query.trim()?'':h.item.group
+      const group=stars||this.customList||this.section||this.query.trim()?'':h.item.group
       const title=group!==heading?' <h3>'+esc(group)+'</h3>':''
       heading=group
       return title+indexRow(h,books,L.index.symbol,L.selected,this.closes.get(h.item.symbol)?.failed,ranked,h.fund&&L.personal.includes(h.fund.code))
     }).join('')||(stars?
       '<div class="idx-empty star-empty">'+icon('star',25)+'<strong>还没有标星指数</strong><span>点指数旁的星星，就能放到这里</span>'+button('idxTab','all','浏览全部指数','link')+'</div>':
+      this.customList?.length===0&&!this.query.trim()?
+      '<div class="idx-empty">栏目内还没有指数'+button('sections','index','添加指数','link')+'</div>':
       '<div class="idx-empty">没有匹配的指数或基金'+button('idxTab','all','查看全部','link')+'</div>')
     const changed=box._render!==html
     update(box,html)
@@ -332,7 +337,9 @@ export class IndexBoard{
       `<div class="idx-empty">${icon('search',24)}<strong>暂未核到直接跟踪的场内 ETF</strong>
       <span>${nearby?'可切换到其他指数查看基金':'可在左侧选择其他指数'}</span>
       ${nearby?button('openIndex',also,'切换到'+esc(nearby.name)+icon('right',14),'link'):''}</div>`
-    return head+body+`<div class="fund-foot"><span>基金目录 · ${date(this.asOf)}</span>${more(item)}</div>`
+    const pick=S.info?.library?.baskets[item.symbol]
+    const foot=pick?button('page','pool/industry/'+item.symbol,'选成分股 '+pick.size+icon('right',13),'link','查看指数成分并筛选'):'<span>基金目录 · '+date(this.asOf)+'</span>'
+    return head+body+`<div class="fund-foot">${foot}${more(item)}</div>`
   }
   paintFunds(L){
     const el=$('#fundRows')

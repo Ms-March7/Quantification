@@ -1,6 +1,7 @@
 import {S,benchmarkGap,category,categories,families,family,isFactor,frequency,ext,$,api,button,cash,css,date,empty,esc,icon,loading,main,notify,num,pageTitle,pct,segment,signed,tag,tone} from './ui.js'
 import {area,shade,watchPlot,plot,ticks,txt,line,path,grid,dash,poly,dot,pos} from './charts.js'
 import {starButton,strategyStars} from './stars.js'
+import {researchLink} from './diagnostics.js'
 import {savedItems,sameConfig} from './presets.js'
 
 export const descriptions={
@@ -208,7 +209,7 @@ function title(){
   const controls=(S.info.mobile?'':button('matchPick','',icon('target',16)+'个股优选','btn match-launch'))+
     button('planList','',icon('bookmark',16)+'我的策略','btn')+
     button('labCustomize','',icon('sliders',16)+'调整条件','btn')
-  return pageTitle('策略库'+tag(Object.keys(S.info.models).length+' 套 · 历史模拟','soft'),
+  return pageTitle('策略库'+tag(Object.keys(S.info.models).length+' 套 · 历史模拟','soft')+researchLink('strategies'),
    `<span>${date(p.start)} – ${date(p.end)}</span><em>·</em><span>${S.info.scopes[p.scope]}</span><em>·</em><span>${p.slots} 仓</span><em>·</em><span>单边滑点 ${p.slip} bp</span>`,controls)
 }
 function selector(){
@@ -278,7 +279,11 @@ function detail(){
     return t===k||t==='bench'?'<span>'+text+'</span>':button('labPin',t,text+icon('close',11),'lab-unpin','移出对比 · '+label)
   }).join('')
   const spread=!S.info.mobile&&benchmarkGap(current()?.excess)
-  const emptyMsg=S.labError
+  const emptyMsg=S.labError,statsNow=current()
+  const checks=statsNow&&!S.info.mobile?`<div class="lab-diagnostics">
+    <span>平均仓位 <b>${pct(statsNow.exposure,1,false)}</b></span><span>费用及滑点 <b>${cash(statsNow.charges)} 元</b></span>
+    <span>平仓 <b>${statsNow.trades} 笔</b></span>${statsNow.trades<10?'<small class="risk-chip">交易样本偏少</small>':statsNow.drawdown<=-.3?'<small class="risk-chip">回撤较大</small>':''}
+    </div>`:''
   return `<article class="panel lab-detail${compare?'':' lab-preview'}">
     <div class="lab-top"><div><h2>${S.info.models[k]}</h2><span class="lab-current">${subtitle}</span></div>
      <div>${button('planSave','',icon('bookmark',16)+'保存策略','btn')+
@@ -287,7 +292,7 @@ function detail(){
     ${current()&&isFactor(k)&&!current().counts.reviews?'<p class="warntext">区间内没有已完成的'+frequency(k)+'评估日，组合保持现金。</p>':''}
     <div class="lab-chartTitle"><h3>累计收益对比${spread?'<small class="return-gap">'+spread+'</small>':''}</h3><div>${labels}</div></div>
     <div class="plot" id="race">${current()?'':emptyMsg?empty(emptyMsg):loading('按相同条件计算本组策略…')}</div>`:''}
-    <div class="lab-logic">
+    ${checks}<div class="lab-logic">
       <div><b>${isFactor(k)?icon("filter",15)+"选股":"<i>G</i>入场"}</b><p>${enter}</p></div>
       <div><b>${isFactor(k)?icon('refresh',15)+'调仓':'<i>S</i>退出'}</b><p>${exit}${isFactor(k)?'':p.hold?'另设 '+p.hold+' 日持仓上限。':'无持仓天数上限。'}</p></div>
     </div>

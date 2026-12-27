@@ -1,5 +1,6 @@
 import {S,benchmarkGap,category,categories,isFactor,factorMetric,frequency,$,$$,api,button,cash,codeButton,css,date,empty,esc,filtered,icon,loading,main,name,
   notify,num,opts,pageTitle,paginate,pct,row,search,segment,signed,table,tag,ticker,tone} from './ui.js'
+import {portfolioNote,researchLink} from './diagnostics.js'
 import {performanceChart,watchPlot} from './charts.js'
 
 function kpi(label,value,hint,style=''){
@@ -13,7 +14,7 @@ function headline(){
   const group=categories[category(p.model)].name
   const spread=!S.info.mobile&&benchmarkGap(d.excess)
   const trail=`<span>${group}</span><em>·</em><span>${isFactor(p.model)?frequency(p.model)+'调仓':S.info.filters[p.filters]}</span><em>·</em><span>${S.info.scopes[p.scope]}</span>${spread?'<em>·</em><span class="return-gap">全期收益'+spread+'</span>':''}`
-  return pageTitle(button('switchLab','',S.info.models[p.model]+icon('down',18),'title-switch','选择策略')+tag('历史模拟','soft'),trail,top)
+  return pageTitle(button('switchLab','',S.info.models[p.model]+icon('down',18),'title-switch','选择策略')+tag('历史模拟','soft')+researchLink('test'),trail,top)
 }
 function equity(){
   const s=S.data.summary,b=s.benchmark
@@ -77,7 +78,7 @@ export function renderTest(){
     tabs.scan='调仓排名'
     if(S.tab==='event')S.tab='trades'
   }
-  main().innerHTML=headline()+`<div class="grid testgrid">${equity()}${funnel()}</div>
+  main().innerHTML=headline()+portfolioNote(S.data)+`<div class="grid testgrid">${equity()}${funnel()}</div>
     <section class="panel lower" id="details"><div class="tabstrip">
     ${Object.entries(tabs).map(([key,title])=>button('tab',key,title+(key==='trades'||key==='open'?' <small>'+S.data[key].length+'</small>':''),key===S.tab?'active':'')).join('')}
     </div><div id="tabbody"></div></section>`

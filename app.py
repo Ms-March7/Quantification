@@ -27,13 +27,13 @@ from research.preview import evaluate
 from research.rules import Settings,FILTERS,SCOPES,FACTORS
 from research.storage import usage,verify
 from research.paths import LOCAL, ensure_directory
-from research import preferences,hk_directory,cn_directory,benchmarks,matcher
+from research import preferences,hk_directory,cn_directory,benchmarks,matcher,instruments,simulation
 
 WEB=BASE/"web"
 ASSETS={"/":("index.html","text/html"),"/style.css":("style.css","text/css"),
         "/app.js":("app.js","text/javascript"),"/charts.js":("charts.js","text/javascript"),
         "/mark.svg":("mark.svg","image/svg+xml")}
-for script in ("ui","dashboard","cases","live","settings","livechart","pool","strategies","presets","rights","plots","technicals","panels","chartprefs","viewport","storage","watchlist","watchgrid","hkmarket","indexboard","markettools","stars","starred","matcher","quickfind","preferences","folders","studies","layout","quoteclock","sparkline","alerts","alertpanel"):
+for script in ("ui","dashboard","cases","live","settings","livechart","pool","strategies","presets","rights","plots","technicals","panels","chartprefs","viewport","storage","watchlist","watchgrid","hkmarket","indexboard","markettools","stars","starred","matcher","quickfind","preferences","folders","studies","layout","quoteclock","sparkline","alerts","alertpanel","sections","library","single","diagnostics"):
     ASSETS[f"/{script}.js"]=(script+".js","text/javascript")
 ASSETS["/strategies.css"]=("strategies.css","text/css")
 ASSETS["/workspace.css"]=("workspace.css","text/css")
@@ -42,6 +42,7 @@ ASSETS["/matcher.css"]=("matcher.css","text/css")
 ASSETS["/stars.css"]=("stars.css","text/css")
 ASSETS["/desktop.css"]=("desktop.css","text/css")
 ASSETS["/preferences.css"]=("preferences.css","text/css")
+ASSETS["/invest.css"]=("invest.css","text/css")
 ASSETS["/desktools.css"]=("desktools.css","text/css")
 APP="guanlan-local-1"
 work=threading.RLock()  # Historical calculations and publication of a new daily snapshot.
@@ -77,7 +78,7 @@ def info():
     return dict(app=APP,start=FIRST,end=end,referenceEnd=ASOF,settings=Settings(end=end).dump(),available=available,missing=len(missing),historyIssue=issue,
                 models=MODELS | FACTORS,trends=MODELS,factors=FACTORS,filters=FILTERS,flows=FLOWS,scopes=SCOPES,
                 symbols=symbols,universe=universe(),groups=watchlists(),hkStocks=hk_stocks(),
-                benchmarks=list(benchmarks.catalog().values()),fundsAsOf=benchmarks.ASOF,series=count,bars=bars,storage=usage())
+                library=instruments.directory(),benchmarks=list(benchmarks.catalog().values()),fundsAsOf=benchmarks.ASOF,series=count,bars=bars,storage=usage())
 
 
 @lru_cache(maxsize=6)
@@ -217,6 +218,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"app":APP,"end":ASOF})
             if path=="/api/info":
                 return self.reply(info())
+            if path=="/api/constituents":
+                return self.reply(instruments.constituents(q.get("code",[""])[0]))
             if path=="/api/cn-names":
                 try:
                     if q.get("initials")==["1"]:
@@ -323,7 +326,7 @@ class Handler(BaseHTTPRequestHandler):
                     reason=str(e)[:80] if isinstance(e,ValueError) else "行情源暂时不可用，请稍后再试"
                     return self.reply({"error":reason},502)
                 return self.reply(dict(book,served_at=quote_time().isoformat(timespec="milliseconds")))
-        elif path in ("/api/run","/api/compare","/api/scan","/api/stop","/api/storage","/api/indicator","/api/models","/api/validate"):
+        elif path in ("/api/run","/api/compare","/api/scan","/api/stop","/api/storage","/api/indicator","/api/models","/api/validate","/api/simulate","/api/checks"):
             n=int(self.headers.get("Content-Length","0"))
             limit=preferences.LIMIT if path=="/api/storage" else 4096
             if self.headers.get_content_type()!="application/json" or not 0<n<=limit:
@@ -343,6 +346,11 @@ class Handler(BaseHTTPRequestHandler):
                 except (TypeError,KeyError,OverflowError,RecursionError):
                     return self.reply({"error":"设置备份格式有误，原内容未改动"},400)
                 return self.reply(result)
+            if path=="/api/simulate":
+                try:
+                    return self.reply(simulation.run(obj))
+                except (OSError,LookupError,ArithmeticError):
+                    return self.reply({"error":"暂时无法读取已收盘日线，请稍后重试"},502)
             if path=="/api/validate":
                 return self.reply(Settings.parse(obj).dump())
             if path=="/api/indicator":
@@ -370,6 +378,8 @@ class Handler(BaseHTTPRequestHandler):
             with work:
                 if path=="/api/scan":
                     result=candidates(cfg,obj["day"])
+                elif path=="/api/checks":
+                    result=simulation.portfolio_checks(cfg,[r[0] for r in portfolio(cfg)["curve"]])
                 else:
                     result={"/api/run":portfolio,"/api/compare":experiments,"/api/models":model_paths}[path](cfg)
             return self.reply(result)
@@ -399,7 +409,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port",type=int,default=8765)
     parser.add_argument("--open",action="store_true",help="打开本地研究界面")
-    parser.add_argument("--view",choices=("live","strategies","pool","test","replay","cases"))
+    parser.add_argument("--view",choices=("live","etf","strategies","pool","test","replay","cases"))
     args=parser.parse_args()
     address=f"http://127.0.0.1:{args.port}/"
     launch=address+("#"+args.view if args.view else "")

@@ -150,7 +150,7 @@ export function renderPool(){
   const catalog=directoryOnly()
   const secondary=catalog?button('setup','',icon('database',16)+'历史数据','btn'):button('poolExport','',icon('export',16)+'导出','btn')
   const actions='<button class="btn" id="poolReorder" data-a="starred" data-v="watch/pool" hidden>'+icon('sort',16)+'调整自选顺序</button>'+secondary+button('poolLive','',icon('pulse',16)+'查看行情','btn primary')
-  main().innerHTML=pageTitle('预选池',(catalog?'证券目录':date(S.pool.date)+' 收盘')+' <em>·</em> 6 个产业组，2 个权重组',actions)+
+  main().innerHTML=pageTitle('预选池'+(S.info.mobile?'':button('page','pool/industry','行业选股 '+icon('right',14),'go-industry')),(catalog?'证券目录':date(S.pool.date)+' 收盘')+' <em>·</em> 6 个产业组，2 个权重组',actions)+
   `<div id="poolGroups" aria-label="筛选行业或指数"></div>
    <section class="panel pool-panel">
     <div class="pool-top"><div id="poolViews"></div><div id="poolStats"></div><div class="pool-tools">

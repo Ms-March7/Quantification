@@ -7,6 +7,9 @@ const shortcuts=[
   ['指数与 ETF','live/index/sh000001/day','chart','基金 宽基 指数'],
   ['策略优选','matchPick','target','个股优选 自动选策略'],
   ['走势对比','compareQuotes','chart','多股对比 叠加 指数比较'],
+  ['ETF 库','etf','funds','场内基金 行业主题 筛选'],
+  ['行业选股','pool/industry','filter','成分股 按行业筛选'],
+  ['编辑栏目','sections','edit','菜单 添加栏目 排序'],
   ['行情提醒','alerts','bell','价格提醒 涨跌幅 均线 穿越 到价 预警'],
   ['批量优选','batchMatch','target','自选策略 批量选策略'],
   ['策略回测','test','bars','组合 模拟'],
@@ -25,8 +28,8 @@ const shortcuts=[
   ['方法与数据','about','info','说明 帮助']
 ]
 const normalize=s=>s.normalize('NFKC').toLowerCase().replace(/\s/g,'')
-const direct=new Set(['storage','starred','folders','planList','about','matchPick','replay','compareQuotes','batchMatch','alerts'])
-export function quickResults(query,models,quotes=[]){
+const direct=new Set(['storage','starred','folders','planList','about','matchPick','replay','compareQuotes','batchMatch','alerts','sections'])
+export function quickResults(query,models,quotes=[],tabs=[]){
   const q=normalize(query)
   const routes=shortcuts.map(([name,key,pic,words])=>({
     name,kind:'功能',key,pic,words,action:['appearance','quotes','chart','layout'].includes(key)?'preferences':direct.has(key)?key:'route'
@@ -46,6 +49,16 @@ export function quickResults(query,models,quotes=[]){
     if(id!=='my')routes.push({name:titles[id]||group,kind:'分组',key:'live/list/'+id,action:'route',
       pic:'filter',words:id==='hk'?'港股观察 港股':titles[id]?group+'权重':''})
   }
+  for(const item of tabs){
+    const path=({index:'live/index/sh000001/day',etf:'etf',industry:'pool/industry'})[item.id]||'live/list/'+item.id
+    const group=routes.find(r=>r.key===path)
+    if(group){
+      if(group.name!==item.name){group.words+=' '+group.name;group.name=item.name}
+      if(item.id==='index'&&item.codes?.length)group.key='live/index/'+item.codes[0]+'/day'
+    }else if(item.id.startsWith('u')){
+      routes.push({name:item.name,kind:'栏目',key:path,action:'route',pic:'layers',words:'自建栏目'})
+    }
+  }
   for(const item of routes){
     const name=normalize(item.name),aliases=item.words.toLowerCase().split(' ')
     const rank=name===q||aliases.includes(q)?1:name.startsWith(q)?2:name.includes(q)?4:aliases.some(a=>a.includes(q))?5:9
@@ -54,7 +67,7 @@ export function quickResults(query,models,quotes=[]){
   return rows.sort((a,b)=>a.rank-b.rank).slice(0,12)
 }
 
-export function showQuickFind({models,search,load,choose},initial=''){
+export function showQuickFind({models,search,load,choose,tabs},initial=''){
   if(document.querySelector('dialog[open]'))return
   const box=document.createElement('dialog')
   box.id='quickFind'
@@ -79,7 +92,7 @@ export function showQuickFind({models,search,load,choose},initial=''){
   }
   function draw(query,waiting=false,preserve=false){
     const previous=preserve&&moved&&rows[active]
-    rows=quickResults(query,models,query?search(query):[])
+    rows=quickResults(query,models,query?search(query):[],tabs)
     status.textContent=!query?'快捷入口':waiting?'正在补全证券名称…':rows.length?'搜索结果':'没有匹配项，试试简称或证券代码'
     list.innerHTML=rows.map((r,i)=>`<div role="option" id="hit-${i}" aria-selected="false" data-hit="${i}">
       <span class="find-kind">${icon(r.pic,16)}${r.kind}</span>

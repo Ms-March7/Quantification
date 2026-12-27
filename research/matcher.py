@@ -38,33 +38,34 @@ def market_of(code):
     return "etf" if code[0] in "15" else "cn"
 
 
-def charge(value, day, side, market):
+def charge(value, day, side, market, cfg=CFG):
     if market == "cn":
-        return sum(costs(value, day, side, CFG))
+        return sum(costs(value, day, side, cfg))
     if market == "hk":
         # 港股按港元名义仓位与统一费用研究，不模拟逐只股票的每手股数。
-        return value * .002
-    return max(CFG.minimum, value * CFG.commission / 10000) + value * CFG.slip / 10000
+        return value * (.002 + (cfg.slip - CFG.slip) / 10000)
+    return max(cfg.minimum, value * cfg.commission / 10000) + value * cfg.slip / 10000
 
 
-def quantity(cash, bar, market):
+def quantity(cash, bar, market, cfg=CFG):
     if market == "cn":
-        return shares_for(cash, bar.o, bar.date, CFG)
+        return shares_for(cash, bar.o, bar.date, cfg)
     if market == "hk":
-        return cash / (bar.o * 1.002)
+        return cash / (bar.o * (1 + charge(1, bar.date, "buy", market, cfg)))
     lots = int(cash / (100 * bar.o))
     while lots > 0:
         value = lots * 100 * bar.o
-        if value + charge(value, bar.date, "buy", market) <= cash:
+        if value + charge(value, bar.date, "buy", market, cfg) <= cash:
             return lots * 100
         lots -= 1
     return 0
 
 
-def trial(code, bars, model, *, gaps=(), details=False, max_hold=CFG.hold):
+def trial(code, bars, model, *, gaps=(), details=False, max_hold=CFG.hold, cfg=CFG, ledger=False):
     """bars[0] 仅提供前一收盘信号。每段独立空仓起步，期末持仓只估值。"""
     market = market_of(code)
-    initial = cash = peak = CFG.capital
+    initial = cash = peak = cfg.capital
+    paid = entry_fee = entry_price = 0.
     drawdown = 0.
     qty = 0.
     exit_reason = ""
@@ -91,22 +92,29 @@ def trial(code, bars, model, *, gaps=(), details=False, max_hold=CFG.hold):
                     blocked += 1
                 else:
                     gross = qty * b.o
-                    cash += gross - charge(gross, b.date, "sell", market)
+                    exit_fee = charge(gross, b.date, "sell", market, cfg)
+                    cash += gross - exit_fee
+                    paid += exit_fee
                     fills += 1
                     returns.append(cash / entry - 1)
                     if details:
                         trades.append(dict(signal=signal_day, buy=entry_day, exitSignal=exit_day,
                                            sell=b.date, reason=exit_reason, net=returns[-1], days=age))
+                        if ledger:
+                            trades[-1].update(buyPrice=entry_price, sellPrice=b.o, fees=entry_fee+exit_fee)
                     qty, age, exit_reason = 0., 0, ""
         elif hold or event == "G":
             # 缺了一次预定开盘就放弃该次买入。持有基准则等到首次可成交。
             refused = (not hold and b.date in gaps) or (
                 market == "cn" and block_reason(code, b.date, b, "buy"))
-            qty = 0 if refused else quantity(cash, b, market)
+            qty = 0 if refused else quantity(cash, b, market, cfg)
             if qty:
                 entry, entry_day, signal_day = cash, b.date, previous.date
                 value = qty * b.o
-                cash -= value + charge(value, b.date, "buy", market)
+                entry_price = b.o
+                entry_fee = charge(value, b.date, "buy", market, cfg)
+                paid += entry_fee
+                cash -= value + entry_fee
                 fills += 1
             else:
                 blocked += 1
@@ -141,7 +149,11 @@ def trial(code, bars, model, *, gaps=(), details=False, max_hold=CFG.hold):
         if qty and not hold:
             trades.append(dict(signal=signal_day, buy=entry_day, exitSignal=exit_day or None,
                                sell=None, reason="期末持仓", net=value / entry - 1, days=age))
+            if ledger:
+                trades[-1].update(buyPrice=entry_price, sellPrice=None, fees=entry_fee)
         result.update(trades=trades, nav=path, years=years)
+        if ledger:
+            result.update(fees=paid, fills=fills, endValue=value, daysHeld=age)
     return result
 
 
@@ -286,12 +298,7 @@ def rolling_check(code, bars, start, gaps, models, warning):
     return windows
 
 
-def evaluate(code, raw, *, source="", warning="", through=None, sessions=(),
-             catalog="auto", period="default", start="", brief=False):
-    """所有策略共享日期和预热期。回看起点只截取收益，指标仍由之前的已知历史预热。"""
-    check_options(catalog, period, start, through)
-    period = "custom" if start else period
-    market = market_of(code)
+def closed_rows(raw, through, market, sessions, warning):
     clean = []
     for row in raw:
         day, o, c, h, l, ref, v, amt, turn = row
@@ -310,6 +317,26 @@ def evaluate(code, raw, *, source="", warning="", through=None, sessions=(),
         warning = "最近日线已超过 7 天"
     if market != "hk" and any(end < d <= (through or end) for d in sessions):
         warning = "最近交易日缺行情或停牌"
+    return clean, warning
+
+
+def missing_opens(bars, start, clean, sessions):
+    missing = set(sessions).difference(r[0] for r in clean)
+    gaps = set()
+    for a, b in zip(bars[start-1:], bars[start:]):
+        if any(a.date < d < b.date for d in missing):
+            gaps.add(b.date)
+    return gaps
+
+
+def evaluate(code, raw, *, source="", warning="", through=None, sessions=(),
+             catalog="auto", period="default", start="", brief=False):
+    """所有策略共享日期和预热期。回看起点只截取收益，指标仍由之前的已知历史预热。"""
+    check_options(catalog, period, start, through)
+    period = "custom" if start else period
+    market = market_of(code)
+    clean, warning = closed_rows(raw, through, market, sessions, warning)
+    end = clean[-1][0]
     base = catalog == "base" or (catalog == "auto" and len(clean) < MIN_BARS)
     models = BASE_MODELS if base else tuple(MODELS)
     warmup = BASE_WARMUP if base else WARMUP
@@ -336,11 +363,7 @@ def evaluate(code, raw, *, source="", warning="", through=None, sessions=(),
     cut = start + 3 * length
     # 一根前置日线提供上一收盘信号，每个收益日只出现一次。
     segments = [bars[a-1:a+length] for a in range(start, cut, length)]
-    missing = set(sessions).difference(r[0] for r in clean)
-    gaps = set()
-    for a, b in zip(bars[start-1:], bars[start:]):
-        if any(a.date < d < b.date for d in missing):
-            gaps.add(b.date)
+    gaps = missing_opens(bars, start, clean, sessions)
     rows = shortlist(code, segments, gaps, models)
     candidates = [row["model"] for row in rows if row["selected"]]
     test = bars[cut-1:]

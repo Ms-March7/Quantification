@@ -48,6 +48,23 @@ class LocalServiceTest(unittest.TestCase):
         finally:
             con.close()
 
+    def test_research_library_and_simulation_routes(self):
+        for path in ("invest.css","sections.js","library.js","diagnostics.js","single.js"):
+            self.assertIn("/"+path,ASSETS)
+            self.assertTrue(self.req("/"+path))
+        self.assertIn("588170",self.req("/api/info")["library"]["funds"])
+        group=self.req("/api/constituents?code=cs931743")
+        self.assertEqual(group["members"]["002371"],"北方华创")
+        self.req("/api/constituents?code=invalid",status=400)
+        self.req("/api/simulate",dict(code="159516",model="lowvol"),status=400)
+        payload=dict(code="588170",period="all",model="cross")
+        with patch("app.simulation.run",return_value=payload) as run:
+            self.assertEqual(self.req("/api/simulate",payload),payload)
+            run.assert_called_once_with(payload)
+        with patch("app.simulation.run",side_effect=OSError):
+            self.req("/api/simulate",payload,status=502)
+        self.req("/api/checks",dict(code="159516"),status=400)
+
     def test_match_contract_and_failures(self):
         for bad in ("","1234","sh000001","999999","%2E%2E%2F","00001z"):
             self.req("/api/match?code="+bad,status=400)

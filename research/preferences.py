@@ -134,9 +134,42 @@ def validate_grid(grid):
             and len(set(cols))==len(cols))
 
 
+def validate_sections(rows):
+    from .benchmarks import catalog
+    builtin = {"my","index","etf","industry","hk","memory","optics","pcb","equipment",
+               "compute","foundry","000001","000016"}
+    require(isinstance(rows,list))
+    ids,names=set(),set()
+    visible=False
+    for row in rows:
+        fields={"id","name","show"}
+        require(isinstance(row,dict) and fields<=set(row)<=fields|{"codes"})
+        key,name=row["id"],row["name"]
+        require(isinstance(key,str) and key not in ids and
+                (key in builtin or re.fullmatch(r"u[a-z0-9]{5,32}",key)))
+        require(isinstance(name,str) and 1<=len(name)<=20 and name.strip()==name and
+                name.lower() not in names and not re.search(r"[\x00-\x1f\x7f]",name))
+        require(type(row["show"]) is bool)
+        if row["show"] and key not in {"etf","industry","index"}:
+            visible=True
+        ids.add(key)
+        names.add(name.lower())
+        if "codes" in row:
+            codes=row["codes"]
+            require(key not in {"my","etf","industry"} and isinstance(codes,list))
+            if key=="index":
+                require(all(isinstance(c,str) and c in catalog() for c in codes) and len(codes)==len(set(codes)))
+            elif codes:
+                validate_codes(codes)
+                if key=="hk":
+                    require(all(len(k)==5 for k in codes))
+    require(visible and builtin<=ids)
+    return ids
+
+
 def validate(values):
     keys={"watch","group","period","theme","price","plans","charts"}
-    require(isinstance(values,dict) and keys<=set(values)<=keys|{"grid","indices","stars","poll","folders","layout"})
+    require(isinstance(values,dict) and keys<=set(values)<=keys|{"grid","indices","stars","poll","folders","layout","sections"})
     if "layout" in values:
         layout=values["layout"]
         require(isinstance(layout,dict) and set(layout)=={"font","colors","double","resume","left","right"}
@@ -169,7 +202,9 @@ def validate(values):
     validate_codes(values["watch"])
     if "folders" in values:
         validate_folders(values["folders"],values["watch"])
-    require(values["group"] in ("我的自选","港股观察") or values["group"] in watchlists())
+    ids=validate_sections(values["sections"]) if "sections" in values else set()
+    require(values["group"] in ("我的自选","港股观察") or values["group"] in watchlists()
+            or values["group"] in ids and values["group"].startswith("u"))
     require(values["period"] in PERIODS and values["theme"] in ("light","dark","system"))
     price=values["price"]
     require(isinstance(price,dict) and set(price)=={"basis","marks"}
