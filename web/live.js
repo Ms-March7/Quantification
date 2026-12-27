@@ -1,5 +1,5 @@
 import {S,breadth,study,isFactor,$,$$,api,groupFromId,groupIds,button,css,date,drawer,ext,empty,esc,icon,loading,main,name,notify,num,opts,remember,pageTitle,row,segment,signed,tag,tone,cash} from './ui.js'
-import {bindBoard} from './layout.js'
+import {bindBoard,bindQuoteTable} from './layout.js'
 import {recordPacket,acceptQuote,quoteIssue,quoteAge,staleAfter,snapshotDays} from './quoteclock.js'
 import {watchPlot} from './charts.js'
 import {bases,priceMenu,eventDialog,setPriceView} from './rights.js'
@@ -10,7 +10,7 @@ import {overlays,inks} from './technicals.js'
 import {bindViewer,bindSize,chartTools,expandChart,paneButtons,loadProfile,saveProfile,profile,scrubBar,zoomBar,updateZoom} from './chartprefs.js'
 
 import {personal,members,valid,hk,hkGroup,symbol,quoteBatches,liveGroups,marketCodes,visibleMode,matchingSymbols} from './watchlist.js'
-import {labels,readGrid,saveGrid,readPoll,pollKey,speeds,fields,nextSort,ordered,reading,freshness,ageSlot,patchGrid,folderButton,gridBar,gridFooter,gridHead,gridRows,compactHeading,configureGrid} from './watchgrid.js'
+import {labels,readGrid,saveGrid,readPoll,pollKey,speeds,fields,nextSort,ordered,reading,freshness,ageSlot,patchGrid,folderButton,watchTools,gridBar,gridFooter,gridHead,gridRows,compactHeading,configureGrid} from './watchgrid.js'
 
 import {HKMarket,marketHeading,marketFooter,marketEmpty,marketSearch,pageSize,scopes as hkScopes} from './hkmarket.js'
 
@@ -30,20 +30,27 @@ I.reorderFunds=ids=>editWatch('reorder',ids)
 const HK=new HKMarket()
 const watch=personal.codes
 const L={watch,personal:[...watch],group:'我的自选',selected:watch[0],books:new Map(),packet:null,period:globalThis.GuanlanMobile?'day':'line',delay:5,auto:true,
-    grid:null,positions:new Map(),lastOpened:new Map(),known:new Map(),
+    grid:null,armed:new Set(),positions:new Map(),lastOpened:new Map(),known:new Map(),
     cfg:null,raw:null,data:null,busy:false,seq:0,nonce:0,time:0,skip:0,
     error:'',stopped:true,loading:null}
+function syncBells(){
+  L.armed=new Set(alerts.rules.filter(r=>r.enabled).map(r=>r.code))
+  if(L.stopped)return
+  $('.alert-bell')?.classList.toggle('armed',L.armed.has(L.selected))
+  if(wide()&&$('#gridRows'))watchRows()
+}
+function reloadBells(e){
+  if(e.key===alertKey||e.key===null)alerts.reload()
+}
 export async function initializeWatch(){
   L.grid=readGrid()
   if(!globalThis.GuanlanMobile){
     Object.assign(L,readPoll())
+    alerts.addEventListener('change',syncBells)
     alerts.setup({enabled:()=>!L.stopped&&L.auto&&!document.hidden,watch:()=>L.watch,delay:()=>L.delay,
       schedule:pollDelay,book:code=>!L.stopped&&L.watch.includes(code)?L.books.get(code):null,hit:alertHits})
-    alerts.addEventListener('change',()=>{
-      const bell=$('.alert-bell')
-      if(bell)bell.classList.toggle('armed',alerts.armed(L.selected))
-    })
-    globalThis.addEventListener?.('storage',e=>{if(e.key===alertKey||e.key===null)alerts.reload()})
+    syncBells()
+    globalThis.addEventListener?.('storage',reloadBells)
   }
   L.personal=[...await personal.open()]
   L.watch=[...L.personal];L.selected=L.watch[0]
@@ -168,7 +175,7 @@ function groupNav(){
   const nav=gs.map((g,i)=>button('group',g,title(g),!L.index&&L.group===g?'chosen':'')+
     (!i&&ix?button('openIndex','',icon('chart',15)+'指数与 ETF','index-nav'+(L.index?' chosen':'')):'')).join('')
   return '<div class="groupline"><div class="groupnav">'+nav+'</div>'+control+
-    (L.index||L.lookup?'':button('groupInfo','',icon('book',15)+'预选依据','subtle'))+'</div>'
+    (L.index||L.lookup?'':button('groupInfo','',icon('book',15)+'预选依据','subtle','查看预选依据'))+'</div>'
 }
 function groupStats(){
   const list=L.watch.map(k=>L.books.get(k)).filter(b=>b?.last>0&&b.prev>0)
@@ -464,7 +471,7 @@ function mobileList(){
 }
 function searchInput(){
   if(I.items.length)return `<form id="addStock" class="search company-find">${icon('search',16)}
-    <input id="watchInput" type="search" aria-label="输入公司名称、拼音首字母或证券代码" placeholder="名称或代码" title="也可输入沪深股票拼音首字母" maxlength="48" autocomplete="off" aria-controls="suggest" aria-expanded="false">
+    <input id="watchInput" type="search" aria-label="输入公司名称、拼音首字母或证券代码" placeholder="${wide()?'名称、代码或拼音':'名称或代码'}" title="也可输入沪深股票拼音首字母" maxlength="48" autocomplete="off" aria-controls="suggest" aria-expanded="false">
     <button type="button" data-a="addSearch" aria-label="加入自选" title="加入自选">${icon('plus',17)}</button>
     <div id="suggest" aria-label="匹配结果" hidden></div></form>`
   return `<form id="addStock" class="search">${icon('search',16)}<input id="watchInput" type="search" aria-label="输入沪深六位代码、港股五位代码或名称" placeholder="代码或名称" maxlength="24" autocomplete="off">
@@ -480,7 +487,7 @@ function watchHTML(){
     <thead id="gridHead"></thead><tbody id="gridRows"></tbody></table></div>
     <div class="q-note" id="gridFoot"></div></aside>`
   return `<aside class="panel watchlist"><div class="section-top"><h2>${own()&&!globalThis.GuanlanMobile?folderButton(title):esc(title)} <small>${count} 只</small></h2>
-    <div class="watch-tools">${button('refresh','',icon('refresh',16),'iconbtn watch-reload','刷新行情')+ (own()?(globalThis.GuanlanMobile?'':button('starred','watch','排序','link','调整我的自选顺序'))+button('manage','',L.edit?'完成':'管理','link'):L.lookup?'':market?button('watchHome','','列表','link'):button('groupInfo','','成分','link'))}</div></div>
+    <div class="watch-tools">${button('refresh','',icon('refresh',16),'iconbtn watch-reload','刷新行情')+ (own()?globalThis.GuanlanMobile?button('manage','',L.edit?'完成':'管理','link'):watchTools(L.edit):L.lookup?'':market?button('watchHome','','列表','link'):button('groupInfo','','成分','link'))}</div></div>
     ${searchInput()}
     <div class="groupstats" id="groupStats"></div><div class="watchcapt"></div>
     <div id="watchRows"></div><div class="watch-foot">${icon('database',14)} ${L.lookup?'仅保留本次浏览记录':market?(hkScopes[HK.filter]+' · 第 '+HK.page+' / '+HK.pages+' 页 · 侧栏仅排本页'):own()?(personal.error?'自选文件暂不可用':'自选保存在本机'):groupRow(L.selected)?.weight?"2026.11.30 指数权重":"按业务环节分组"}</div>
@@ -506,14 +513,12 @@ function watchRows(){
     if(L.header!==head||!$('#gridHead').childElementCount){
       css($('#gridHead'),head);L.header=head
       L.pin?.disconnect()
-      const table=$('.q-table'),first=$('#gridHead th')
-      const align=()=>table.style.setProperty('--price-left',first.getBoundingClientRect().width+'px')
-      L.pin=new ResizeObserver(align);L.pin.observe(first)
+      L.pin=bindQuoteTable($('.q-table'))
     }
     const box=$('#quoteScroll'),x=box.scrollLeft,y=box.scrollTop
     const focused=$('#gridRows').contains(document.activeElement)?document.activeElement.dataset:null
     const options={edit:L.edit,own:own(),issues,names:securityName,spark,
-      saved:isFavorite,selected:L.lastOpened.get(L.group),date}
+      saved:isFavorite,selected:L.lastOpened.get(L.group),date,armed:L.armed}
     const blank=inMarket()?marketEmpty(HK):activeFolder()&&!L.total?button('folders','','分组暂无成员 · 编辑分组','link'):button('market','all','显示已保存的 '+L.hkCount+' 只港股','link')
     patchGrid($('#gridRows'),watchOrder(),L.books,grid,options,`<tr><td colspan="${fields(grid).length+1+Number(spark)+Number(!!L.edit)}" class="q-empty">${blank}</td></tr>`)
     if(focused)$('#gridRows button[data-a="'+focused.a+'"][data-v="'+focused.v+'"]')?.focus({preventScroll:true})
@@ -528,8 +533,9 @@ function watchRows(){
   if(!$('.watchcapt').childElementCount||L.sideHeading!==heading){
     css($('.watchcapt'),heading);L.sideHeading=heading
   }
-  const focused=$('#watchRows').contains(document.activeElement)?document.activeElement.dataset:null
-  css($('#watchRows'),watchOrder().map(k=>{
+  const box=$('#watchRows'),x=box.scrollLeft,y=box.scrollTop
+  const focused=box.contains(document.activeElement)?document.activeElement.dataset:null
+  css(box,watchOrder().map(k=>{
     const b=L.books.get(k),ok=b?.last>0&&b?.prev>0,diff=ok?(b.last/b.prev-1)*100:0
     const missing=issues[symbol(k)]
     const metric=missing?(L.packet?.offline?'无日线':'缺报'):
@@ -545,6 +551,8 @@ function watchRows(){
     </div>`
   }).join(''))
   if(focused)$('#watchRows button[data-a="'+focused.a+'"][data-v="'+focused.v+'"]')?.focus({preventScroll:true})
+  if(x)box.scrollLeft=x
+  if(y)box.scrollTop=y
 }
 function quote(b){
   const d=digits(b),ok=b.prev>0&&b.last>0
@@ -776,7 +784,7 @@ function display(){
   if(trading&&b.flags.includes('非当日'))msg.push('非当日快照')
   const replay=S.info.available?.replay&&S.info.symbols[L.selected]?button('stock',L.selected+':'+S.info.end,icon('bars',14)+'历史复盘','replay-link','打开'+b.name+'的历史复盘'):''
   const paused=b.offline?'内置日线':L.error?'上次快照':!L.auto?'已暂停':trading?'每 '+L.delay+' 秒刷新':'仅显示快照'
-  css($('#stamp'),`<span>${b.offline?'数据日期':'来源时间'} <strong>${b.offline?b.quote_at.slice(0,10):b.quote_at.slice(0,19).replace('T',' ')}</strong></span>
+  css($('#stamp'),`<span>${b.offline?'数据日期':S.info.mobile?'来源时间':'腾讯行情'} <strong>${b.offline?b.quote_at.slice(0,10):b.quote_at.slice(0,19).replace('T',' ')}</strong></span>
    <span class="status-wrap">${paused}${quickSpeed("detailDelay")}</span>${clockMark(b)}${msg.length?'<span class="warntext">'+esc(msg.join(' · '))+'</span>':''}${replay}`)
 }
 const fund=()=>primary()?(L.index.closeOnly?'close-index':selectedHK()?'hk-index':'index'):selectedHK()||/^[15]/.test(L.selected)
@@ -865,12 +873,6 @@ function paint(reuse=false){
   if(view){L.skip=view.skip;updateZoom(view)}
   legend(raw[(view?.end||raw.length)-1])
   const p=liveStudy()
-  S.stopPlot=watchPlot(host,(el,w,h)=>{
-    const focusTime=L.focusTime
-    L.focusTime=null
-    return tapeChart(el,w,h,raw,{book:b,period:L.period,cfg:L.trial?{...L.cfg,signals:true}:L.cfg,focusTime,count:L.cfg.count,
-      data:L.data,marks:!primary()&&S.marks,onHover:legend,offset:L.skip,threshold:p.activity,flowLabel:S.info.flows[p.flow],floor:p.floor})
-  })
   const matched=!b||L.data.date===b.quote_at.slice(0,10)
   const {warning,anchor,source,basis}=L.data
   const hkMinute=selectedHK()&&L.period!=='line'&&!isDay()
@@ -878,6 +880,12 @@ function paint(reuse=false){
   const scale=primary()?'':selectedHK()&&isDay()?bases[basis]:anchor?bases[basis]+'基准 '+date(anchor)+(basis==='hfq'?' · 盘口为实价':''):''
   $('#chartSource').classList.toggle('adjusted-note',isDay())
   css($('#chartSource'),`<span>${esc(source)} · ${date(L.data.date)}</span>${scale?'<span class="basis-note">'+esc(scale)+'</span>':''}${extra?'<span class="warntext">'+esc(extra)+'</span>':''}`)
+  S.stopPlot=watchPlot(host,(el,w,h)=>{
+    const focusTime=L.focusTime
+    L.focusTime=null
+    return tapeChart(el,w,h,raw,{book:b,period:L.period,cfg:L.trial?{...L.cfg,signals:true}:L.cfg,focusTime,count:L.cfg.count,
+      data:L.data,marks:!primary()&&S.marks,onHover:legend,offset:L.skip,threshold:p.activity,flowLabel:S.info.flows[p.flow],floor:p.floor})
+  })
 }
 async function loadTape(force=false){
   if(L.stopped||document.hidden||listing())return
@@ -1034,7 +1042,11 @@ function revealSelected(){
   const box=$('#watchRows'),item=$('.watchrow.active')
   if(!box||!item)return
   const r=item.getBoundingClientRect(),frame=box.getBoundingClientRect()
-  if(r.top<frame.top||r.bottom>frame.bottom)box.scrollTop+=r.top-frame.top-(frame.height-r.height)/2
+  if(r.top<frame.top||r.bottom>frame.bottom){
+    const center=(frame.height-r.height)/2
+    const offset=!S.info.mobile&&innerWidth>=990&&r.height?Math.round(center/r.height)*r.height:center
+    box.scrollTop+=r.top-frame.top-offset
+  }
   if(r.left<frame.left||r.right>frame.right)box.scrollLeft+=r.left-frame.left-(frame.width-r.width)/2
 }
 function select(k){
@@ -1515,26 +1527,6 @@ export function liveAction(action,v){
     }
   }
 }
-// Header height changes when indices wrap, a quote arrives, or the window is resized.
-// Measure the document position, so scrolling alone never resizes the chart.
-function fitChartArea(){
-  if(S.info.mobile)return ()=>{}
-  const tape=$('#tape'),panel=$('.middle')
-  let frame=0,previous=-1
-  const measure=()=>{
-    frame=0
-    if(!tape.isConnected||!tape.offsetWidth||panel.classList.contains('expanded'))return
-    const top=Math.round(tape.getBoundingClientRect().top+window.scrollY)
-    if(top===previous)return
-    previous=top
-    tape.style.setProperty('--chart-top',top+'px')
-  }
-  const observer=new ResizeObserver(()=>{
-    if(!frame)frame=requestAnimationFrame(measure)
-  })
-  for(const el of $$('.marketline,.groupline,#liveError,#quote,#stamp,.chart-head,.middle'))observer.observe(el)
-  return ()=>{observer.disconnect();cancelAnimationFrame(frame)}
-}
 export function renderLive(){
   L.stopped=false;L.error='';L.busy=false;L.hkSide=null
   const [,route,p,id,child]=location.hash.split('/')
@@ -1610,14 +1602,14 @@ export function renderLive(){
      <div id="chartControls"></div>
      <div class="chart-head"><div id="maLabels"></div><div id="chartActions"></div></div>
      <div class="plot" id="tape"></div>
-     <div id="chartBottom"></div><div id="chartSource" class="chartSource"></div>
+     <div id="chartBottom"></div>${S.info.mobile?'':'<div class="chart-meta">'}<div id="chartSource" class="chartSource"></div>
      <details id="studyToggle"><summary>${isFactor(S.params.model)?'技术参考':'策略信号'}<span>${S.info.models[study().model]} ${icon('down',14)}</span></summary>
-       <div id="signalStrip" hidden></div></details>
+       <div id="signalStrip" hidden></div></details>${S.info.mobile?'':'</div>'}
    </div>
    <aside class="panel depth" id="depth"></aside></section>
    <div class="hint-line live-note"><span id="snapAt">腾讯公开行情</span><span>北京时间 · 仅在连续竞价时自动刷新</span></div>`
   setDetail(L.detail);revealGroup()
-  const unfit=fitChartArea(),unbindBoard=bindBoard($('.board'))
+  const unbindBoard=bindBoard($('.board'))
   $('#studyToggle').addEventListener('toggle',e=>{
     if(L.stopped||e.currentTarget!==$('#studyToggle'))return
     L.previewID=(L.previewID||0)+1
@@ -1732,7 +1724,7 @@ export function renderLive(){
   document.addEventListener('keydown',back,true)
   S.stopLive=()=>{
     clearInterval(clock);mini.clear()
-    unfit();unbindBoard();savePosition();L.pin?.disconnect();HK.cancel();clearTimeout(L.hkInput)
+    unbindBoard();savePosition();L.pin?.disconnect();HK.cancel();clearTimeout(L.hkInput)
     L.trial=null;L.stopped=true;L.previewID=(L.previewID||0)+1;clearTimeout(L.timer);L.seq++;L.nonce++;L.busy=false;L.loading=null
     clearTimeout(I.refreshTimer)
     alerts.sync()

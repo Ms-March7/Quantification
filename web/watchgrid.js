@@ -157,7 +157,7 @@ export function ageSlot(code,book){
   return book?.trading&&!book.offline&&!globalThis.GuanlanMobile?
     `<span data-quoted="${esc(code)}">${notice}</span>`:notice
 }
-export function gridRows(codes,books,grid,{edit,own,issues,names,saved,selected,date,spark=false}){
+export function gridRows(codes,books,grid,{edit,own,issues,names,saved,selected,date,spark=false,armed}){
   const keys=gridColumns(grid,spark)
   return codes.map(code=>{
     const b=books.get(code)
@@ -168,9 +168,12 @@ export function gridRows(codes,books,grid,{edit,own,issues,names,saved,selected,
     const label=esc(b?.name||names(code))
     const isSaved=!own&&saved(code)
     const star=own?'':starButton('watchStar',code,b?.name||names(code),isSaved)
-    const name=`<span class="stockname"><b>${label}</b><small>${market} ${code}${suffix}${missing?'':ageSlot(code,b)}</small></span>`
+    const marked=armed?.has(code)
+    const alert=!armed||edit?'':button('alerts',code,icon('bell',15),'q-alert'+(marked?' armed':''),
+      (marked?'查看已开启的行情提醒':'设置行情提醒')+' · '+(b?.name||names(code))+' '+code)
+    const name=`<span class="stockname"><b>${label}</b><small><span class="venue venue-${market}">${market} ${code}${suffix}</span>${missing?'':ageSlot(code,b)}</small></span>`
     return `<tr data-a="selectTicker" data-v="${code}" class="${selected===code?'q-last':''}"><td><div>${star}
-       <button type="button" aria-label="查看${label} ${code} 的行情" data-a="selectTicker" data-v="${code}">${name}</button>
+       <button type="button" title="${label} · ${code}" aria-label="查看${label} ${code} 的行情" data-a="selectTicker" data-v="${code}">${name}</button>${alert}
        </div></td>${keys.map(k=>k==='spark'?`<td class="q-spark" data-spark="${code}">—</td>`:fieldCell(b,k,grid)).join('')}${edit?'<td class="q-action">'+button('remove',code,icon('minus',16),'q-remove','移除 '+code)+'</td>':''}</tr>`
   }).join('')
 }
@@ -208,6 +211,9 @@ export function gridModes(grid){
   return Object.fromEntries(Object.entries(modes).filter(([k])=>k!=='custom'||grid.mode===k||grid.custom.join()!==presets.overview.slice(1).join()))
 }
 export const folderButton=title=>button('folders','','<span>'+esc(title)+'</span>'+icon('down',15),'folder-select',title+' · 切换或管理自选分组')
+export const watchTools=edit=>edit?button('manage','','完成','link manage-done'):
+  `<button type="button" class="watch-organize" data-watch-tools aria-expanded="false"
+    aria-label="管理自选" title="自选排序、分组和移除">管理${icon('down',14)}</button>`
 export function gridBar(group,count,grid,search,edit,own,heading=''){
   return `<div class="q-toolbar">
     <div class="q-caption">${heading||`<h2>${own?folderButton(group):esc(group)} <small>${count} 只</small></h2>
@@ -216,15 +222,15 @@ export function gridBar(group,count,grid,search,edit,own,heading=''){
       <div class="q-study">${button('compareQuotes','',icon('chart',16)+'<span>对比</span>','link','多股走势对比')+
         button('batchMatch','',icon('target',16)+'<span>批量优选</span>','link','逐只筛选并验证策略')}</div>
       <div class="segment q-modes">${Object.entries(gridModes(grid)).map(([k,v])=>button('gridMode',k,v,k===grid.mode?'selected':'')).join('')}</div>
-      ${button('gridSettings','',icon('sliders',16)+'列设置','btn','选择行情列和显示顺序')}
-      ${heading?'':own?button('starred','watch',icon('sort',15)+'排序','link','调整我的自选顺序')+button('manage','',edit?'完成':'管理','link'):button('groupInfo','','成分','link')}
+      ${button('gridSettings','',icon('sliders',16)+'<span>列设置</span>','btn q-columns','列设置 · 选择行情列和显示顺序')}
+      ${!heading&&own?watchTools(edit):''}
       ${button('refresh','',icon('refresh',16),'iconbtn watch-reload','刷新行情')}</div>
     </div>`
 }
 export function gridFooter(grid,hasHK,issues,stamp=''){
   const reset=grid.order?button('watchSort','','恢复默认顺序','link'):''
-  return `<span>${issues?'<span class="warntext">'+issues+' 只缺报</span>　':''}${reset}${reset?'　':''}点行看图，右键设提醒或对比${grid.showRange?'　·　圆点表示日内价格位置':''}</span>
-    <span>${stamp?'<strong class="q-dates">'+esc(stamp)+'</strong>　·　':''}${hasHK?'港股按港元显示，可能延迟，排序未换汇　·　':''}成交量按股或份显示${stamp?'':'　·　缺失值排在最后'}</span>`
+  return `<span>${issues?'<span class="warntext">'+issues+' 只缺报</span>　':''}${reset}${reset?'　':''}点行看图，右键更多操作${grid.showRange?'　·　圆点表示日内价格位置':''}</span>
+    <span>${stamp?'<strong class="q-dates">'+esc(stamp)+'</strong>　·　':''}${hasHK?'港股以港元计，可能延迟，排序未换汇　·　':''}成交量按股或份显示${stamp?'':'　·　缺失值排在最后'}</span>`
 }
 export function compactHeading(grid){
   const k=grid.metric

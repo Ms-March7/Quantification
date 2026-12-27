@@ -5,16 +5,16 @@
 .desktop .watchrow .quote-age{margin-left:3px;padding:0 2px}
 /* Shared desktop palette and navigation. Native editions keep their own chrome. */
 :root.desktop{
-  --bg:#eff3f8;--sunken:#f5f8fc;--text:#142238;--mid:#374a64;--muted:#5f7189;--dim:#8595ac;
-  --line:#dfe6f0;--grid:#e7edf5;--blue:#235ed1;--hover:#174caf;--accent:#eaf2ff;
+  --bg:#f2f5f9;--sunken:#f5f7fb;--text:#172841;--mid:#3d5069;--muted:#62748d;--dim:#8497b0;
+  --line:#dfe6ef;--grid:#e9eef5;--blue:#205fd1;--hover:#184ba8;--accent:#eaf2ff;
   --up:#cf3347;--down:#027c64;--pool:#118a9f;--gold:#b07513;--star:#b7770c;
-  --rail:#d7e1f0;--track:#82a7eb;--shadow:0 1px 3px #182f5710;
+  --rail:#d7e1f0;--track:#82a7eb;--shadow:0 2px 6px #152f5306;
   --font:"Segoe UI","Microsoft YaHei UI","PingFang SC","Noto Sans SC",sans-serif;
-  --nav-bg:#142641;--nav-dim:#c5d2e6;--nav-line:#70dcde;--action:#235ed1;--action-hover:#174caf;
+  --nav-bg:#112440;--nav-dim:#c7d5eb;--nav-line:#69dcdd;--action:#235ed1;--action-hover:#174caf;
 }
 :root.desktop.dark{
-  --bg:#0c131f;--sunken:#1b293b;--paper:#142032;--text:#ebf2fc;--mid:#c4d0e1;--muted:#a0b1c9;--dim:#8192ab;
-  --line:#2a3a50;--grid:#243448;--blue:#89b2ff;--hover:#b2ccff;--accent:#203a5c;
+  --bg:#0c1421;--sunken:#19283c;--paper:#131f30;--text:#ebf2fc;--mid:#c4d0e1;--muted:#a0b1c9;--dim:#8192ab;
+  --line:#293950;--grid:#253449;--blue:#89b2ff;--hover:#b2ccff;--accent:#203a5c;
   --up:#ff7884;--down:#40d3a8;--pool:#49cdd7;--gold:#efba67;--star:#f6be59;
   --rail:#33445f;--track:#759ee8;--shadow:0 1px 3px #0002;--nav-bg:#101c2d;
   --action:#285fc2;--action-hover:#286cda;
@@ -38,14 +38,21 @@
 .desktop .top nav button.active:after{inset:auto 12px -1px;transform:none;width:auto;background:var(--nav-line);height:3px;border-radius:2px 2px 0 0}
 .desktop .head :focus-visible{outline-color:var(--nav-line);outline-offset:-2px}
 .desktop .tools{color:var(--nav-dim);gap:6px;min-width:0}
+.desktop .top .tools>button:is(.star-hub,.settings-open,.find-open){font-size:13px;font-weight:500}
+.desktop .tools :is(.star-hub,.settings-open){padding:0 9px}
+.desktop .head .top nav button{white-space:nowrap}
 .desktop .tools>button{flex:none}
 .desktop .tools .settings-open{height:33px;padding:0 9px;gap:6px;border-radius:8px;color:inherit;font-size:13px}
 .desktop .tools .star-hub,.desktop .tools .iconbtn{color:inherit}
 .desktop .tools .star-hub .icon{color:#ffcb72}
 .desktop .tools button:hover{background:#ffffff17;color:#fff}
-.find-open{color:#d2ddee;background:#ffffff0e;border:1px solid #ffffff24;gap:9px;padding:0 8px 0 12px;height:33px;
-  border-radius:8px;width:clamp(218px,19vw,300px);justify-content:flex-start;font-size:13px;margin-right:10px}
-.find-open kbd{margin-left:auto;line-height:1.5;font:12px var(--num);border:1px solid #ffffff36;border-radius:4px;padding:1px 6px}
+.find-open{color:inherit;gap:7px;padding:0 10px;height:33px;border-radius:7px;font-size:13px}
+.find-open kbd{font:11.5px var(--num);border:1px solid #ffffff2b;background:#ffffff0c;border-radius:4px;padding:1px 5px}
+@media(min-width:1181px){
+  .desktop .find-open{margin-right:10px}
+  .desktop .head .star-hub{position:relative}
+  .desktop .head .star-hub:before{content:"";position:absolute;left:-8px;height:16px;width:1px;background:#ffffff30}
+}
 @media(min-width:1250px){
   .desktop .top nav button{font-size:15px}
   .desktop .top nav .icon{width:18px;height:18px}
@@ -57,7 +64,7 @@
   .desktop .tools{gap:4px}
 }
 @media(max-width:1180px){
-  .find-open{width:174px;margin-right:2px}
+  .find-open{margin-right:2px}
   .find-open kbd{display:none}
 }
 @media(max-width:965px){
@@ -137,21 +144,34 @@
   .desktop .segment{padding:3px;border-radius:8px;background:var(--sunken)}
   .desktop .segment button.selected{box-shadow:0 1px 4px #233d6d14,inset 0 0 0 1px #8595ab20;color:var(--blue)}
   .desktop .segment button:not(.selected):hover{color:var(--blue);background:var(--accent)}
-  .desktop .groupnav button.chosen{background:var(--paper);box-shadow:0 1px 3px #15233c0d,inset 0 0 0 1px var(--line)}
+  .desktop .head .top{height:clamp(48px,6dvh,56px)}
+  .desktop .groupnav button.chosen{background:var(--paper);color:var(--blue);box-shadow:0 1px 2px #15233c0a,inset 0 0 0 1px var(--line)}
   .desktop .groupnav button.chosen .icon{color:var(--blue)}
-  .desktop .marketline:has(.index-strip){border-color:color-mix(in srgb,var(--mid) 14%,transparent)}
+  /* Carry the quote strip across the window without introducing a horizontal scrollbar. */
+  .desktop .marketline:has(.index-strip){
+    border-image:linear-gradient(var(--paper),var(--paper)) fill 0//0 100vw;
+    border-bottom:0;min-height:48px;padding-block:5px
+  }
+  .desktop .market-actions .choose-indices,.desktop .market-actions .polling{background:var(--sunken);box-shadow:none}
+  .desktop .market-actions .choose-indices:hover,.desktop .marketline .ix-tile:hover{background:var(--accent)}
+  .desktop .marketline .ix-tile[aria-current=true]{background:var(--accent);box-shadow:inset 0 -2px var(--blue)}
+  .desktop .market-actions .status-wrap{font-variant-numeric:tabular-nums}
+  .desktop .market-actions .polling{border-color:transparent}
+  .desktop .groupline{margin-block:8px}
+  .desktop .groupnav button{color:var(--mid);border-radius:7px}
+  .desktop .groupline>.subtle{display:inline-flex;flex:none;align-items:center}
+  .desktop .groupnav button:hover{color:var(--blue);background:var(--accent)}
   .desktop .ix-tile+.ix-tile:before{background:color-mix(in srgb,var(--mid) 13%,transparent)}
   .desktop .ix-tile>span>span{font-weight:550}
-  .desktop .ix-tile[aria-current=true]{background:var(--paper);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--blue) 35%,transparent)}
   .desktop .ix-tile:focus-visible{outline-offset:-2px}
-  .desktop .watchlist .q-toolbar{row-gap:12px}
-  .desktop .q-table th,.desktop .pool-table th{border-block:1px solid var(--line);color:var(--mid)}
+  .desktop .watchlist .q-toolbar{row-gap:10px;padding-block:12px}
+  .desktop .q-table th,.desktop .pool-table th{border-block:1px solid var(--grid);background:var(--sunken);color:var(--mid)}
   .desktop .q-table th button:not(.sorted,.active,:hover){color:var(--mid)}
   .desktop .q-table .q-last td,.desktop .q-table tr.q-last:hover td{background:var(--accent)}
   .desktop .q-table tr:not(.q-last):is(:hover,:focus-within) td,
   .desktop .pool-table tr:is(:hover,:focus-within) td{background:color-mix(in srgb,var(--blue) 4%,var(--paper))}
-  .desktop .q-table .stockname small{letter-spacing:.18px;font-size:11.5px}
-  .desktop .q-table td.q-change span,.desktop .watchrow .delta:not(.plain){background:color-mix(in srgb,currentColor 9%,transparent)}
+  .desktop .q-table .stockname small{letter-spacing:.15px;font-size:11.5px;line-height:1.35}
+  .desktop .q-table td.q-change span,.desktop .watchrow .delta:not(.plain){background:color-mix(in srgb,currentColor 9%,transparent);border-radius:5px}
   .desktop .q-table td.q-change.is-blank span{background:none}
   .desktop .pool-table td:nth-child(3){font-weight:600}
   .desktop .watchrow.active:hover{background:var(--accent)}
@@ -260,14 +280,215 @@
   .desktop #nav button:nth-child(5){display:none}
 }
 
-/* Keep the time axis in reach. For many indicators, preserve a legible minimum and allow scrolling. */
-@media(min-width:1081px){
-  .desktop .middle:not(.expanded) #tape[data-density=compact]:not(.no-panes){
-    --panel-h:clamp(77px,9dvh,94px);
-    --chart-foot:clamp(72px,calc(100dvh - 815px),154px);
-    --price-h:clamp(148px,calc(100dvh - var(--chart-top,435px) - var(--chart-foot) - var(--panes,1)*var(--panel-h)),404px)
+/* Keep the chart and the book aligned. Let extra indicator panes grow instead of compressing axes. */
+@media(min-width:721px){
+  .desktop .chart-meta{display:flex;gap:4px 12px;flex-wrap:wrap;align-items:center;
+    border-top:1px solid var(--grid);padding-top:5px;margin-top:5px}
+  .desktop .chart-meta #chartSource{margin:0;flex:1;justify-content:flex-start;column-gap:12px}
+  .desktop .chart-meta #studyToggle{border:none;margin:0;padding:0;flex:none}
+  .desktop .chart-meta #studyToggle[open]{width:100%}
+  .desktop .chart-meta #studyToggle summary{gap:8px;line-height:22px;padding:0;font-size:12px;color:var(--blue)}
+  .desktop .chart-meta #studyToggle summary span{font-size:11.5px;color:var(--mid)}
+  .desktop .chart-meta #studyToggle summary:hover span{color:var(--blue)}
+  .desktop .middle:not(.expanded) .detail-nav{min-height:28px;margin:0 0 5px}
+  .desktop .detail-nav .link{font-size:13px}
+  .desktop .detail-nav .iconbtn{width:27px;height:27px;border-radius:6px}
+  .desktop .middle:not(.expanded) .quote-top{gap:clamp(14px,1.6vw,30px)}
+  .desktop .middle:not(.expanded) .stat-grid{padding-left:12px;border-left:1px solid var(--grid);line-height:1.38}
+  .desktop .middle:not(.expanded) #stamp{border-color:var(--grid);margin-bottom:7px}
+  .desktop .middle:not(.expanded) .chart-head{margin:5px 0 3px}
+  .desktop .middle:not(.expanded) #chartBottom{margin-top:2px}
+  .desktop .middle:not(.expanded) .last{margin-top:3px}
+  .desktop .watchlist:not(.watch-wide) .section-top{align-items:center}
+  .desktop .depthrow b i{opacity:.14;border-radius:3px 0 0 3px}
+  .desktop .depth .depthrow.best{background:var(--sunken);border-radius:4px}
+  .desktop .depth .depthrow:is(.best,:hover){box-shadow:0 0 0 2px var(--sunken)}
+  .desktop .depth .depthrow:hover{background:var(--sunken)}
+  .desktop .depth .spread{margin-block:6px;padding:4px 0;background:none;border-radius:0;
+    border-block:1px solid var(--grid);font-size:12px;color:var(--muted)}
+  .desktop .depth .spread b{color:var(--text);font-variant-numeric:tabular-nums}
+}
+@media(min-width:990px){
+  .desktop #main.show-security .live-note{display:none}
+  .desktop #main.show-security .watchlist #watchRows{scroll-snap-type:y proximity;scrollbar-width:thin}
+  .desktop .watchrow{scroll-snap-align:start}
+  .desktop #main.show-security .middle{display:flex;flex-direction:column}
+  .desktop #main.show-security .middle:not(.expanded){min-height:var(--room);padding:12px 17px 9px}
+  .desktop #main.show-security .middle>*{flex:none}
+  .desktop #main.show-security .middle #tape{
+    --floor:165px;--pane-floor:86px;
+    flex:1 0 calc(var(--floor) + var(--panes,1)*var(--pane-floor) + 25px);min-height:0;height:auto
   }
-  .desktop .middle:not(.expanded) #tape[data-density=normal]:not(.no-panes){
-    --price-h:clamp(184px,calc(100dvh - var(--chart-top,435px) - clamp(68px,calc(100dvh - 830px),128px) - var(--panes,1)*var(--panel-h)),550px)
+  .desktop #main.show-security .middle #tape[data-density=compact]{--floor:150px;--pane-floor:74px}
+  .desktop #main.show-security .middle #tape[data-density=large]{--floor:322px;--pane-floor:150px}
+  .desktop #main.show-security .watchlist:not(.watch-wide,.idx-list){
+    height:var(--room);display:flex;flex-direction:column;gap:0
   }
+  .desktop .watchlist:not(.watch-wide)>:not(#watchRows){flex-shrink:0}
+  .desktop .watchlist:not(.watch-wide) #watchRows{max-height:none;min-height:0;flex:1 1 auto;overscroll-behavior-y:contain}
+  .desktop .watchlist .watch-foot{padding-block:10px;display:flex;border-top:1px solid var(--grid)}
+  .desktop .watchlist .watchcapt{display:grid;padding-block:9px 7px}
+  .desktop .watchlist:not(.watch-wide) .section-top{padding:12px 14px 9px}
+  .desktop #watchRows .watchrow>button:first-child{height:var(--side-row,50px);padding-block:2px}
+  .desktop #watchRows .watchrow.active:hover{background:var(--accent)}
+  .desktop .depth:has(.depthrow){min-height:var(--room);padding:15px 16px 11px}
+  .desktop .depth .depthlabels{padding:2px 0 4px}
+  .desktop .depth .depthrow{min-height:24px;padding-block:1px;max-height:none}
+  .desktop .depth .bar-share{margin-top:7px;padding-top:9px}
+  .desktop .depth .facts{margin-top:10px;gap:0}
+  .desktop .depth .facts .pair{min-height:clamp(22px,2.95dvh,34px)}
+  .desktop .depth .facts .pair b{font-weight:550}
+}
+@media(min-width:990px) and (max-height:800px){
+  .desktop #main.show-security .middle.panel{padding:8px 14px 7px}
+  .desktop #main.show-security .middle #tape[data-density=normal]{--floor:153px;--pane-floor:76px}
+  .desktop .show-security .middle .detail-nav{margin-bottom:3px}
+  .desktop .show-security .middle #stamp{margin-bottom:4px;padding-block:3px 5px}
+  .desktop .show-security .middle .chart-head{margin-block:3px 1px}
+  .desktop .show-security .middle .stat-grid{gap:4px 8px;line-height:1.23}
+  .desktop .show-security .middle .quote-name h2{line-height:1.3}
+  .desktop .show-security .middle .last{line-height:1.12}
+  .desktop .show-security .middle .quote-top .last b{font-size:clamp(29px,2.4vw,34px)}
+  .desktop .show-security .middle .quote-top .last>div{font-size:13px}
+  .desktop .show-security .middle .chart-meta{padding-top:3px;margin-top:3px}
+  .desktop .show-security .middle .window-rail button{height:24px}
+  .desktop .marketline:has(.index-strip){padding-block:3px}
+  .desktop .groupline{margin-block:7px}
+  .desktop .show-security .middle .stat-grid div{gap:0}
+  .desktop .depth:has(.depthrow){padding:12px 14px 8px}
+  .desktop .depth .depthrow b{line-height:20px}
+  .desktop .depth .facts{margin-top:6px}
+  .desktop .depth .depthlabels{margin-top:4px}
+  .desktop .depth .bar-share{margin-top:5px;padding-top:6px}
+}
+@media(min-width:990px){
+  .desktop .index-view .board>:is(.idx-list,.depth:not(.show-depth)){height:var(--room);max-height:none}
+  .desktop .index-view #fundRows{scroll-snap-type:y proximity;scroll-padding-block:4px 7px}
+  .desktop .index-view .fund-row{scroll-snap-align:start}
+  .desktop .index-view .fund-row>button:first-child{height:var(--side-row,50px);padding-block:3px}
+}
+@media(min-width:961px) and (max-width:1150px){
+  .desktop .groupline>.subtle{font-size:0;gap:0;width:26px;justify-content:center}
+  .desktop .groupline{gap:7px}
+  .desktop .groupnav button{padding-inline:7px}
+}
+@media(min-width:990px) and (max-width:1080px){
+ .desktop #main.index-view .board{grid-template-columns:208px minmax(0,1fr) 212px;gap:9px}
+ .desktop #main.index-view .board>.idx-list{grid-column:1;grid-row:1}
+ .desktop .idx-heading{padding-inline:9px}
+ .desktop .idx-heading h2{font-size:14px}
+ .desktop .idx-heading .star-switch button{padding-inline:5px}
+ .desktop .idx-scroll .fund-row b{font-size:12.5px}
+ .desktop #main.show-security:not(.index-view) .board{grid-template-columns:208px minmax(0,1fr) 192px;gap:9px}
+ .desktop #main.show-security:not(.index-view) .watchlist{grid-column:1;grid-row:1;padding:0}
+ .desktop #main.show-security:not(.index-view) .watchlist .search{margin-inline:10px;height:32px}
+ .desktop #main.show-security:not(.index-view) .watchlist #watchRows{display:block;overflow:auto;scrollbar-width:thin}
+ .desktop .watchlist .watchrow{margin-inline:4px}
+ .desktop .watchlist .watchcapt,.desktop .watchlist .watchrow>button:first-child{display:grid;grid-template-columns:minmax(50px,1fr) 26% 31%;gap:3px;padding-inline:4px}
+ .desktop .watchlist .watchcapt{padding-inline:8px}
+ .desktop .watchlist .watchrow .stockname{flex-direction:column;gap:0;align-items:flex-start}
+ .desktop .watchlist :is(.watchrow .stockname b,.watchrow strong){font-size:12.5px}
+ .desktop .watchrow .delta,.desktop .watchcapt button{font-size:11.5px}
+ .desktop #main.show-security .depth:has(.depthrow){padding-inline:10px}
+ .desktop #main.show-security .middle:not(.expanded){padding-inline:12px}
+ .desktop .middle:not(.expanded) .stat-grid{padding-left:6px;gap:4px}
+ .desktop .middle:not(.expanded) .stat-grid strong{font-size:12px}
+ .desktop .middle:not(.expanded) .last b{font-size:27px}
+ .desktop .middle:not(.expanded) .last>div{font-size:12px}
+ .desktop .middle:not(.expanded) .quote-top{gap:8px}
+ .desktop .middle:not(.expanded) .quote-name h2{font-size:18px}
+ .desktop .middle:not(.expanded) .quote-name{gap:4px;font-size:11px}
+ .desktop .middle:not(.expanded) #chartControls .gs-switch{display:inline-flex}
+}
+@container(min-width:466px) and (max-width:599px){
+ .desktop .show-security .chart-head{flex-wrap:nowrap;align-items:center}
+ .desktop .show-security #maLabels{gap:3px 6px}
+ .desktop .show-security #maLabels>span:first-child:has(~button:nth-child(5)){display:none}
+ .desktop .show-security #chartActions{width:auto;gap:4px}
+ .desktop .show-security .pane-settings .icon:first-child{display:none}
+ .desktop .show-security :is(.pane-add,.zoom-icon){width:23px}
+ .desktop .show-security .zoom-all{padding-inline:5px}
+ .desktop .show-security #barLimit{display:none}
+}
+
+/* Research screens share a title, action height and type scale. */
+.desktop .return-gap{font-weight:500;font-size:12.5px;letter-spacing:0;color:var(--mid);font-variant-numeric:tabular-nums}
+.desktop .lab-chartTitle h3{align-items:baseline;flex-wrap:wrap;gap:4px 12px}
+.desktop .lab-chartTitle .return-gap{font-weight:400;color:var(--muted)}
+.desktop .filter-label{font-size:12.5px;padding-right:5px;color:var(--mid);white-space:nowrap}
+@media(min-width:921px){
+  .desktop .page-title{margin-block:clamp(15px,2.2vh,26px) 16px}
+  .desktop .page-title h1{font-size:clamp(22px,1.8vw,27px);letter-spacing:-.3px}
+  .desktop .page-title .caption{gap:7px;color:var(--muted);margin-top:4px}
+  .desktop .page-title .actions,.desktop .lab-top>div:last-child{gap:8px}
+  .desktop :is(.page-title,.lab-top) .btn{height:36px;box-shadow:none;border-radius:8px;font-weight:520}
+  .desktop :is(.page-title,.lab-top) .btn.primary{font-weight:600}
+  .desktop .page-title .match-launch{color:var(--blue);border-color:color-mix(in srgb,var(--blue) 19%,var(--paper))}
+  .desktop .page-title .match-launch:hover{color:#fff;background:var(--action)}
+  .desktop .page-title .btn:not(.primary,.match-launch),.desktop .lab-top .btn:not(.primary){color:var(--mid)}
+  .desktop .page-title .btn:not(.primary,.match-launch):hover,.desktop .lab-top .btn:not(.primary):hover{color:var(--blue)}
+  .desktop .lab-filter{margin-bottom:13px;gap:8px}
+  .desktop .lab-filter h3{font-size:12.5px;font-weight:500}
+  .desktop .lab-filter .segment{gap:5px;background:transparent;padding:1px}
+  .desktop .lab-filter .segment button,.desktop #poolGroups button{font-size:13.5px;padding:7px 13px;border-radius:8px}
+  .desktop .lab-filter .segment button.selected,.desktop #poolGroups button[aria-pressed=true]{
+    color:var(--blue);background:var(--paper);box-shadow:inset 0 0 0 1px var(--line),0 1px 2px #182f5709
+  }
+  .desktop .lab-filter .family-filter:has(button){gap:3px}
+  .desktop .family-filter button{padding:6px 11px;border-radius:7px}
+  .desktop .family-filter button.chosen{background:var(--accent);box-shadow:none;font-weight:600;color:var(--blue)}
+  .desktop .family-filter button:not(.chosen):hover{background:var(--paper);color:var(--blue)}
+  .desktop .lab-top h2{font-size:clamp(18px,1.45vw,22px);letter-spacing:-.2px}
+  .desktop .lab-lefthead h2{gap:0}
+  .desktop .lab-lefthead small{font-weight:400}
+  .desktop .lab-list .lab-choice{border-radius:8px}
+  .desktop .lab-list .lab-choice.focus{border-color:transparent;box-shadow:inset 3px 0 var(--blue)}
+  .desktop .lab-list .lab-choice .lab-mark{height:32px;width:32px;border-radius:8px}
+  .desktop .lab-list .lab-mark svg{height:21px;width:21px}
+  .desktop .lab-list .lab-select small,.desktop .lab-list .lab-select b{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+  .desktop .lab-list .lab-listfoot{border-top:1px solid var(--grid);padding-block:10px 4px;margin-top:8px}
+  .desktop .lab-list .lab-reference{order:2;padding-top:12px;line-height:1.65}
+  .desktop .lab-source-head{align-items:center}
+  .desktop .lab-source-head b{font-weight:600;color:var(--text)}
+  .desktop .lab-logic{border:none;padding-inline:16px}
+  .desktop .lab-caveat{line-height:1.6}
+  .desktop .lab-sheet{margin-top:13px}
+  .desktop .lab-sheet summary{padding:14px 19px}
+  .desktop .lab-sheet summary h2{font-size:15px}
+  .desktop .lab-sheet th[aria-sort=none] .icon{opacity:0}
+  .desktop .lab-sheet th[aria-sort=none] :is(:hover,:focus-visible) .icon{opacity:1}
+  .desktop .lab-chartTitle>div{gap:6px 15px}
+  .desktop .lab-figures>div:first-child b{font-weight:680}
+  .desktop .lab-figures b,.desktop .kpi strong{font-variant-numeric:tabular-nums}
+  .desktop #poolGroups{gap:5px;margin:0 0 12px;padding:1px}
+  .desktop .pool-top{padding:12px 18px;column-gap:18px}
+  .desktop .pool-tools :is(.search,select,.iconbtn){height:33px;border-radius:7px}
+  .desktop .pool-table :is(td,th){border-bottom-color:var(--grid)}
+  /* Leave enough space for the list header and the group notes. */
+  .desktop #poolScroll{
+    --pool-row:clamp(50px,6dvh,58px);
+    max-height:max(338px,calc(100dvh - 304px));
+    max-height:calc(38px + round(down,max(300px,100dvh - 342px),var(--pool-row)))
+  }
+  .desktop .pool-table td{height:var(--pool-row);padding-block:3px}
+  .desktop .pool-table tbody tr:hover td{background:var(--sunken)}
+  .desktop .pool-table th{height:38px;padding-block:5px;font-weight:500}
+  .desktop .testgrid .kpis{border-bottom-color:var(--grid)}
+  .desktop .testgrid .kpi small{line-height:1.55}
+  .desktop .testgrid .kpi strong{font-weight:635;letter-spacing:-.5px}
+  .desktop .testgrid .funnel .track{height:5px}
+  .desktop .testgrid .funnel .insight{font-size:12.5px;line-height:1.75}
+}
+@media(min-width:921px) and (max-width:1230px){
+  .desktop .page-title .actions{gap:6px}
+  .desktop .page-title .btn{padding-inline:11px;font-size:13px}
+  .desktop .lab-filter>div{gap:7px}
+  .desktop .lab-filter .segment button,.desktop #poolGroups button{padding-inline:9px}
+  .desktop .family-filter button{padding-inline:7px}
+  .desktop .lab-filter .filter-label{padding-right:1px}
+  .desktop .lab-list .lab-select{gap:7px;padding-left:7px}
+  .desktop .lab-top .btn{padding-inline:10px}
+}
+@media(max-width:920px){
+  .desktop .filter-label{display:none}
 }

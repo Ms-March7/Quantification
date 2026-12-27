@@ -1,4 +1,4 @@
-import {S,category,categories,isFactor,factorMetric,frequency,$,$$,api,button,cash,codeButton,css,date,empty,esc,filtered,icon,loading,main,name,
+import {S,benchmarkGap,category,categories,isFactor,factorMetric,frequency,$,$$,api,button,cash,codeButton,css,date,empty,esc,filtered,icon,loading,main,name,
   notify,num,opts,pageTitle,paginate,pct,row,search,segment,signed,table,tag,ticker,tone} from './ui.js'
 import {performanceChart,watchPlot} from './charts.js'
 
@@ -11,15 +11,16 @@ function headline(){
   const top=period+button('planSave','',icon('bookmark')+'<span>保存</span>','btn export','保存策略')+button('export','',icon('download')+'<span>导出</span>','btn export','导出回测数据')+
       button('settings','',icon('sliders')+'<span>调整参数</span>','btn primary','调整参数')
   const group=categories[category(p.model)].name
-  const trail=`<span>${group}</span><em>·</em><span>${isFactor(p.model)?frequency(p.model)+'调仓':S.info.filters[p.filters]}</span><em>·</em><span>${S.info.scopes[p.scope]}</span>`
+  const spread=!S.info.mobile&&benchmarkGap(d.excess)
+  const trail=`<span>${group}</span><em>·</em><span>${isFactor(p.model)?frequency(p.model)+'调仓':S.info.filters[p.filters]}</span><em>·</em><span>${S.info.scopes[p.scope]}</span>${spread?'<em>·</em><span class="return-gap">全期收益'+spread+'</span>':''}`
   return pageTitle(button('switchLab','',S.info.models[p.model]+icon('down',18),'title-switch','选择策略')+tag('历史模拟','soft'),trail,top)
 }
 function equity(){
   const s=S.data.summary,b=s.benchmark
   return `<section class="panel equity">
     <div class="kpis">
-      ${kpi('累计收益',pct(s.total),'沪深300  '+pct(b.total),tone(s.total))}
-      ${kpi('年化收益',pct(s.annual),'累计超额 '+signed(s.excess*100,2)+' pp',tone(s.annual))}
+      ${kpi('累计收益',pct(s.total),'沪深 300　'+pct(b.total),tone(s.total))}
+      ${kpi('年化收益',pct(s.annual),S.info.mobile?'累计超额 '+signed(s.excess*100,2)+' pp':'沪深 300　'+pct(b.annual),tone(s.annual))}
       ${kpi('最大回撤',pct(s.drawdown),date(s.trough)+' 触底')}
       ${kpi('平仓胜率',pct(s.win,1,false),num(s.trades,0)+' 笔已平仓')}
       ${kpi('夏普比率',num(s.sharpe),'日收益年化')}
@@ -86,7 +87,7 @@ export function renderTest(){
 export function redrawEquity(){
   S.stopPlot?.()
   if(!$('#equity'))return
-  const keys={nav:['本策略','--blue'],bench:['沪深300','--gold'],equal:['同池等权','--pool']}
+  const keys={nav:['本策略','--blue'],bench:['沪深 300','--gold'],equal:['同池等权','--pool']}
   const last=S.data.curve.at(-1)
   const totals={nav:last[1]-1,bench:last[2]-1,equal:S.data.equal.at(-1)-1}
   css($('#legend'),Object.entries(keys).map(([k,[t,c]])=>`<button class="${S.shown[k]?'':'off'}" data-a="legend" data-v="${k}" aria-pressed="${S.shown[k]}">
@@ -120,9 +121,9 @@ function orders(open){
 }
 function periodReturns(){
   const s=S.data.summary
-  const stats=table(['区间','策略','沪深300','算术超额'],
+  const stats=table(['区间','策略','沪深 300',S.info.mobile?'算术超额':'收益差（百分点）'],
     S.data.yearly.map(([y,p,b])=>`<tr><td>${y} 年</td><td class="${tone(p)}">${pct(p)}</td>
-    <td>${pct(b)}</td><td>${signed((p-b)*100)} pp</td></tr>`).join(''))
+    <td>${pct(b)}</td><td>${signed((p-b)*100)}${S.info.mobile?' pp':''}</td></tr>`).join(''))
   const heat=table(['年 / 月',...Array.from({length:12},(_,i)=>(i+1)+' 月'),'年度'],
     S.data.yearly.map(([y,p])=>`<tr><td>${y}</td>${Array.from({length:12},(_,i)=>{
       const m=S.data.monthly.find(r=>r[0]===y+'-'+String(i+1).padStart(2,'0'))

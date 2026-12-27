@@ -27,7 +27,7 @@ function headers(){
   if(!S.info.mobile&&!Object.hasOwn(primary,S.page))primary[S.page]=pages[S.page][1]
   css($('#nav'),Object.entries(primary).map(([key,label])=>`<button data-a="page" data-v="${key}" class="${S.page===key?'active':''}" ${S.page===key?'aria-current="page"':''}>${icon(pages[key][0],19)}${label}</button>`).join(''))
   const starred=S.info.mobile?'':button('starred','',icon('star',17)+'<span>已标星</span>','star-hub','已标星 · 查看与排序')
-  const find=S.info.mobile?'':button('quickFind','',icon('search',16)+'<span>搜证券、指数、策略</span><kbd>Ctrl K</kbd>','find-open','全局搜索 · Ctrl K 或 /')
+  const find=S.info.mobile?'':button('quickFind','',icon('search',16)+'<span>全局搜索</span><kbd>Ctrl K</kbd>','find-open','搜索证券、指数、策略或功能 · Ctrl K 或 /')
   const settings=S.info.mobile?'':button('preferences','',icon('gear',17)+'<span>设置</span>','settings-open','设置 · Ctrl + ,')
   css($('#tools'),find+starred+button('theme','',icon(theme.contains('dark')?'sun':'moon',19),'iconbtn','切换明暗主题')+
     settings+button('more','',icon('menu',20),'iconbtn more-btn','更多功能'))

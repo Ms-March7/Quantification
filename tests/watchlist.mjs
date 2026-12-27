@@ -2,8 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {PersonalList,queryCode,quoteBatches,symbol,valid,hkGroup,liveGroups,marketCodes,visibleMode,matchingSymbols} from '../web/watchlist.js'
 import {quickResults} from '../web/quickfind.js'
-import {breadth} from '../web/ui.js'
-import {dayPosition,fields,gridOptions,gridRows,gridHead,metric,nextSort,ordered,reading,gridKey,labels} from '../web/watchgrid.js'
+import {benchmarkGap,breadth} from '../web/ui.js'
+import {fitRows} from '../web/layout.js'
+import {dayPosition,fields,gridOptions,gridBar,gridRows,gridHead,metric,nextSort,ordered,reading,gridKey,labels} from '../web/watchgrid.js'
 import {preferences,restoreAll,restore} from '../web/storage.js'
 import {buildTape,digits,lots} from '../web/livechart.js'
 import {showReading} from '../web/panels.js'
@@ -1092,4 +1093,48 @@ test('An invalid future quote at setup cannot block a later real threshold',()=>
   desk.add(ruleOf())
   desk.observe([freshBook(11,4)])
   assert.equal(hits.length,1)
+})
+
+test('Desktop watch management is available only for an editable list',()=>{
+  const bar=(own,edit=false)=>gridBar('分组',6,gridOptions(),'',edit,own)
+  assert.match(bar(true),/data-watch-tools aria-expanded="false"/)
+  assert.doesNotMatch(bar(false),/data-watch-tools|manage-done/)
+  assert.match(bar(true,true),/manage-done"[^>]*>完成/)
+  assert.doesNotMatch(bar(true,true),/data-watch-tools/)
+  for(const action of ['compareQuotes','batchMatch','gridSettings','refresh']){
+    assert.match(bar(false),new RegExp('data-a="'+action+'"'))
+  }
+})
+
+test('Row alerts keep their symbol, accessible label and enabled state across sorting',()=>{
+  const rows=(codes,edit=false)=>gridRows(codes,new Map(),gridOptions(),{
+    own:true,names:code=>code==='00700'?'腾讯控股':'<样本>',edit,armed:new Set(['00700'])
+  })
+  const codes=['600000','00700']
+  for(const order of [codes,[...codes].reverse()]){
+    const html=rows(order)
+    assert.match(html,/data-a="alerts" data-v="00700" class="q-alert armed" aria-label="查看已开启的行情提醒 · 腾讯控股 00700"/)
+    assert.match(html,/data-a="alerts" data-v="600000" class="q-alert" aria-label="设置行情提醒 · &lt;样本&gt; 600000"/)
+    assert.match(html,/venue-HK">HK 00700/)
+    assert.doesNotMatch(html,/<样本>/)
+  }
+  assert.doesNotMatch(rows(codes,true),/q-alert/)
+  assert.match(rows(codes,true),/q-remove/)
+})
+
+test('Desktop list heights fit full rows without stretching compact or short lists',()=>{
+  for(const [space,preferred,n] of [[439.5,46,10],[390,40,10],[375.8,46,8],[450,49,9]]){
+    const h=fitRows(space,preferred)
+    assert.ok(h*n<=space&&space-h*n<.2)
+    assert.ok(Math.abs(h-preferred)<=3)
+  }
+  for(const space of [0,40,81,110,NaN,Infinity])assert.equal(fitRows(space,46),46)
+})
+
+test('Cumulative return gaps use percentage points without implying an annual comparison',()=>{
+  assert.equal(benchmarkGap(.1032),'比沪深 300 高 10.32 个百分点')
+  assert.equal(benchmarkGap(-.037),'比沪深 300 低 3.70 个百分点')
+  assert.equal(benchmarkGap(0),'与沪深 300 持平')
+  assert.equal(benchmarkGap(-.00001),'与沪深 300 相差不足 0.01 个百分点')
+  for(const missing of [null,undefined,NaN])assert.equal(benchmarkGap(missing),'')
 })

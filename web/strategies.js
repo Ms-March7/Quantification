@@ -1,5 +1,5 @@
-import {S,category,categories,families,family,isFactor,frequency,ext,$,api,button,cash,css,date,empty,esc,icon,loading,main,notify,num,pageTitle,pct,segment,tag,tone} from './ui.js'
-import {watchPlot,plot,ticks,txt,line,path,grid,dash,poly,dot,pos} from './charts.js'
+import {S,benchmarkGap,category,categories,families,family,isFactor,frequency,ext,$,api,button,cash,css,date,empty,esc,icon,loading,main,notify,num,pageTitle,pct,segment,signed,tag,tone} from './ui.js'
+import {area,shade,watchPlot,plot,ticks,txt,line,path,grid,dash,poly,dot,pos} from './charts.js'
 import {starButton,strategyStars} from './stars.js'
 import {savedItems,sameConfig} from './presets.js'
 
@@ -184,9 +184,15 @@ export function raceChart(el,w,h,paths,models){
     const d=date(paths.days[i]).slice(n>130?2:5)
     svg+=txt(x(i),h-6,d,j===0?'start':j===top-1?'end':'middle')
   }
+  const highlight=!S.info.mobile&&el.id==='race'
+  for(const p of parts)p.d=poly(p.data,x,y)
+  if(highlight){
+    svg+='<defs>'+shade('strategyFill',parts[0].color,.13)+'</defs>'
+    svg+=area(parts[0].d+`L${R} ${B}L${L} ${B}Z`,'url(#strategyFill)')
+  }
   for(const p of [...parts].reverse()){
     const active=p.key===models[0]
-    svg+=path(poly(p.data,x,y),p.color,active?2.2:1.45,p.key==='bench'?'stroke-dasharray="4 3" opacity=".82"':'')
+    svg+=path(p.d,p.color,active?2.2:1.45,p.key==='bench'?'stroke-dasharray="4 3" opacity=".82"':highlight&&!active?'opacity=".82"':'')
     svg+=dot(R,y(p.data[last]),active?4.2:3,p.color)
   }
   function cursor(i){
@@ -212,7 +218,7 @@ function selector(){
     Object.entries({all:'三项共振',ga:'G ＋ 活跃度',gf:'G ＋ 资金',g:'仅 G'}).map(([k,title])=>button('labFilters',k,title,p.filters===k?'chosen':'')).join('')
   const stars=S.info.mobile?'':button('starred','strategies',icon('star',15)+'已标星 <small id="strategyCount">'+strategyStars.ids.length+'</small>','lab-stars','查看和排序已标星的策略')
   return `<div class="lab-filter"><div><h3>策略分类</h3>${segment('labCategory',choices,cat)}${stars}</div>
-    <span class="family-filter">${filter}</span></div>`
+    <span class="family-filter">${S.info.mobile||cat==='factors'?'':'<span class="filter-label">入场条件</span>'}${filter}</span></div>`
 }
 function sourceNote(){
   const p=S.lab,cat=category(p.model),source=sources[p.model]
@@ -228,8 +234,9 @@ function sourceNote(){
 }
 function list(){
   const compare=S.info.available.strategies
+  const group=!S.info.mobile&&families[family(S.lab.model)]||categories[category(S.lab.model)]
   return `<aside class="panel lab-list">
-   <div class="lab-lefthead"><h2>${categories[category(S.lab.model)].name} <small>${keys().length} 种</small></h2><small>${compare?'累计收益':'规则预览'}</small></div>
+   <div class="lab-lefthead"><h2>${group.name} <small>${group.keys.length} 种</small></h2><small>${compare?'累计收益':'规则预览'}</small></div>
    ${family(S.lab.model)?'<div class="classic-groups">'+segment('labGroup',Object.fromEntries(Object.entries(families).map(([k,g])=>[k,g.name])),family(S.lab.model))+'</div>':''}
    <div class="lab-choices" style="--choices:${focusKeys().length}">${focusKeys().map(k=>{
      const s=S.labStats?.models[k],active=k===S.lab.model,pin=S.labPins.includes(k)
@@ -270,6 +277,7 @@ function detail(){
       (total==null||S.info.mobile?'':' <b class="legend-value">'+pct(total)+'</b>')
     return t===k||t==='bench'?'<span>'+text+'</span>':button('labPin',t,text+icon('close',11),'lab-unpin','移出对比 · '+label)
   }).join('')
+  const spread=!S.info.mobile&&benchmarkGap(current()?.excess)
   const emptyMsg=S.labError
   return `<article class="panel lab-detail${compare?'':' lab-preview'}">
     <div class="lab-top"><div><h2>${S.info.models[k]}</h2><span class="lab-current">${subtitle}</span></div>
@@ -277,7 +285,7 @@ function detail(){
        (compare?`<button class="btn primary" data-a="labRun" ${current()?'':'disabled'}>进入回测 ${icon('arrow',15)}</button>`:'')}</div></div>
     ${compare?`${stats(current())}
     ${current()&&isFactor(k)&&!current().counts.reviews?'<p class="warntext">区间内没有已完成的'+frequency(k)+'评估日，组合保持现金。</p>':''}
-    <div class="lab-chartTitle"><h3>累计收益对比</h3><div>${labels}</div></div>
+    <div class="lab-chartTitle"><h3>累计收益对比${spread?'<small class="return-gap">'+spread+'</small>':''}</h3><div>${labels}</div></div>
     <div class="plot" id="race">${current()?'':emptyMsg?empty(emptyMsg):loading('按相同条件计算本组策略…')}</div>`:''}
     <div class="lab-logic">
       <div><b>${isFactor(k)?icon("filter",15)+"选股":"<i>G</i>入场"}</b><p>${enter}</p></div>
@@ -300,7 +308,7 @@ export function orderedModels(items,stats,order){
   })
 }
 function columnHeader(key){
-  const label=columns[key]
+  const label=key==='excess'&&!S.info.mobile?'收益差（百分点）':columns[key]
   if(S.info.mobile)return '<th>'+label+'</th>'
   const active=key!=='group'&&S.labOrder?.key===key
   const direction=active?(S.labOrder.ascending?'ascending':'descending'):'none'
@@ -320,7 +328,7 @@ function compareRows(){
       <td class="${tone(s.total)}">${pct(s.total)}</td><td>${pct(s.annual)}</td><td>${pct(s.drawdown)}</td>
       <td>${num(s.sharpe)}</td><td>${pct(s.win,1,false)}</td><td>${num(s.trades,0)}</td>
       <td>${num(s.holding,1)}</td><td>${pct(s.exposure,1,false)}</td><td>${cash(s.charges)}</td>
-      <td>${pct(s.excess)}</td><td>${button('labRun',key,'回测 '+icon('right',13),'link')}</td></tr>`
+      <td>${S.info.mobile?pct(s.excess):signed(s.excess*100)}</td><td>${button('labRun',key,'回测 '+icon('right',13),'link')}</td></tr>`
   }).join('')
   return `<details class="panel lab-sheet">
     <summary class="section-top"><h2>完整对照表 <small>${keys().length} 套</small></h2><div><small>同期沪深 300　${pct(ref)}</small>${icon('down',15)}</div></summary>

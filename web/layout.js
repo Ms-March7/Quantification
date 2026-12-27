@@ -49,6 +49,39 @@ export function initLayout(){
   quoteMenu()
 }
 
+// Quantize only the row height. A short list keeps its natural size instead of stretching to the viewport.
+export function fitRows(available,preferred){
+  if(!Number.isFinite(available)||available<preferred*2)return preferred
+  const count=Math.max(1,Math.round(available/preferred))
+  const h=Math.floor(available*64/count)/64
+  return Math.abs(h-preferred)<=3?h:preferred
+}
+
+export function bindQuoteTable(table){
+  const head=table.tHead,first=head.rows[0].cells[0],box=table.parentElement,card=box.parentElement
+  let frame=0
+  const layout=()=>{
+    frame=0
+    if(!table.isConnected)return
+    const inset=first.getBoundingClientRect().width
+    const max=parseFloat(getComputedStyle(card).maxHeight)
+    const room=max-card.getBoundingClientRect().height+box.clientHeight-head.getBoundingClientRect().height-.5
+    const target=table.classList.contains('q-compact')?40:clamp(innerHeight*.06,46,58)
+    table.style.setProperty('--price-left',inset+'px')
+    if(Number.isFinite(max))table.style.setProperty('--quote-height',fitRows(room,target)+'px')
+    else table.style.removeProperty('--quote-height')
+  }
+  const schedule=()=>{if(!frame)frame=requestAnimationFrame(layout)}
+  const observer=new ResizeObserver(schedule)
+  for(const el of [first,box,card,card.firstElementChild,card.lastElementChild])observer.observe(el)
+  window.addEventListener('resize',schedule)
+  return {disconnect(){
+    observer.disconnect()
+    cancelAnimationFrame(frame)
+    window.removeEventListener('resize',schedule)
+  }}
+}
+
 // Maintain a useful chart area even when rotating a monitor or moving between screens.
 export function widths(total,gap,p,indices=false,priority='left'){
   const leftMin=indices?232:220,rightMin=indices?245:210
@@ -70,6 +103,15 @@ export function bindBoard(board){
   function render(){
     frames=0
     const sizes=measure()
+    const top=Math.round(board.getBoundingClientRect().top+scrollY)
+    if(board.style.getPropertyValue('--board-top')!==top+'px')board.style.setProperty('--board-top',top+'px')
+    const list=$(index?'#fundRows':'#watchRows',board)
+    if(list?.clientHeight&&innerWidth>=990){
+      const target=document.documentElement.dataset.font==='large'?56:clamp(innerHeight*.06,49,58)
+      const style=getComputedStyle(list)
+      const height=fitRows(list.clientHeight-parseFloat(style.paddingTop)-parseFloat(style.paddingBottom),target)
+      board.style.setProperty('--side-row',height+'px')
+    }
     for(const side of ['left','right']){
       board.style.setProperty('--'+side+'-width',sizes[side]+'px')
       const b=handles[side]
@@ -120,7 +162,8 @@ export function bindBoard(board){
     }
   }
   const observer=new ResizeObserver(schedule)
-  observer.observe(board)
+  for(const el of [board,...$$('.head,.marketline,.groupline,#liveError,#fundRows')])observer.observe(el)
+  window.addEventListener('resize',schedule,{signal})
   document.addEventListener('desk-layout',e=>{pref=e.detail;schedule()},{signal})
   render()
   return ()=>{observer.disconnect();ac.abort();cancelAnimationFrame(frames)}
@@ -129,9 +172,22 @@ function quoteMenu(){
   let menu,origin
   function hide(focus=false){
     if(!menu)return
+    if(origin?.hasAttribute('data-watch-tools'))origin.setAttribute('aria-expanded','false')
     menu.remove();menu=null
     if(focus)origin?.focus({preventScroll:true})
   }
+  document.addEventListener('click',e=>{
+    const trigger=e.target.closest('[data-watch-tools]')
+    if(!trigger)return
+    if(menu&&trigger===origin){hide(true);return}
+    hide()
+    origin=trigger
+    origin.setAttribute('aria-expanded','true')
+    show('管理自选',
+      button('starred','watch',icon('sort',16)+'调整顺序','')+
+      button('folders','',icon('folder',16)+'自选分组','')+
+      button('manage','',icon('minus',16)+'移除自选',''))
+  })
   document.addEventListener('contextmenu',e=>{
     hide()
     const row=e.target.closest('#gridRows tr[data-v],#watchRows .watchrow')
@@ -141,19 +197,25 @@ function quoteMenu(){
     if(!valid(code))return
     e.preventDefault()
     const label=$('.stockname b',row)?.textContent||code
-    menu=document.createElement('div')
-    menu.id='quoteMenu'
-    menu.setAttribute('role','group');menu.setAttribute('aria-label','证券快捷操作')
-    menu.innerHTML=`<b>${esc(label)} <small>${code}</small></b>`+
+    const actions=`<b>${esc(label)} <small>${code}</small></b>`+
       button('folders',code,icon('folder',16)+'加入自选分组','')+
       button('compareQuotes',code,icon('chart',16)+'对比走势','')+
       button('matchRow',code,icon('target',16)+'策略优选','')+
       button('alerts',code,icon('bell',16)+'行情提醒','')+
       '<button type="button" data-copy>'+icon('book',16)+'复制代码</button>'
+    show('证券快捷操作',actions,e,code)
+  })
+  function show(title,actions,pointer,code){
+    menu=document.createElement('div')
+    menu.id='quoteMenu'
+    menu.setAttribute('role','group');menu.setAttribute('aria-label',title)
+    menu.innerHTML=actions
     document.body.append(menu)
     const rect=origin.getBoundingClientRect()
-    menu.style.left=clamp(e.clientX||rect.left,6,innerWidth-menu.offsetWidth-8)+'px'
-    menu.style.top=clamp(e.clientY||rect.bottom,6,innerHeight-menu.offsetHeight-8)+'px'
+    const x=pointer?pointer.clientX||rect.left:rect.right-menu.offsetWidth
+    const y=pointer?.clientY||rect.bottom+5
+    menu.style.left=clamp(x,6,innerWidth-menu.offsetWidth-8)+'px'
+    menu.style.top=clamp(y,6,innerHeight-menu.offsetHeight-8)+'px'
     const items=$$('button',menu)
     menu.onclick=async e=>{
       if(!e.target.closest('button'))return
@@ -168,7 +230,11 @@ function quoteMenu(){
       items[(items.indexOf(document.activeElement)+(e.key==='ArrowDown'?1:-1)+items.length)%items.length].focus()
     }
     items[0].focus({preventScroll:true})
-  })
-  for(const type of ['pointerdown','focusin','scroll'])document.addEventListener(type,e=>{if(menu&&!menu.contains(e.target))hide()},true)
+  }
+  for(const type of ['pointerdown','focusin','scroll'])document.addEventListener(type,e=>{
+    if(!menu||menu.contains(e.target))return
+    if(type!=='scroll'&&origin?.hasAttribute('data-watch-tools')&&origin.contains(e.target))return
+    hide()
+  },true)
   for(const type of ['resize','hashchange','blur'])window.addEventListener(type,()=>hide())
 }

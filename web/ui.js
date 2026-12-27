@@ -41,6 +41,12 @@ export const num=(x,p=2)=>{
 }
 export const signed=(x,p=2)=>x==null?'—':(x>0?'+':'')+num(x,p)
 export const pct=(x,p=2,sign=true)=>x==null?'—':(sign?signed(100*x,p):num(100*x,p))+'%'
+export function benchmarkGap(excess){
+  if(!Number.isFinite(excess))return ''
+  if(!excess)return '与沪深 300 持平'
+  if(Math.abs(excess)<.00005)return '与沪深 300 相差不足 0.01 个百分点'
+  return '比沪深 300 '+(excess>0?'高 ':'低 ')+num(Math.abs(excess)*100)+' 个百分点'
+}
 export const tone=x=>x>0?'up':x<0?'down':''
 export const cash=x=>x==null?'—':Math.abs(x)>=1e8?num(x/1e8,2)+' 亿':Math.abs(x)>=10000?num(x/10000,2)+' 万':num(x,2)
 export function breadth(up,flat,down){
