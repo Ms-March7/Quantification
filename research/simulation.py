@@ -16,8 +16,8 @@ def subject(data):
     if not isinstance(data, dict) or not set(data) <= fields:
         raise ValueError("请核对单只证券回测参数")
     code, model = data.get("code"), data.get("model")
-    if not isinstance(code, str) or not re.fullmatch("(?:[01356][0-9]{5}|[0-9]{5})", code):
-        raise ValueError("请选择沪深股票、ETF 或港股")
+    if not isinstance(code, str) or not re.fullmatch("(?:[01356][0-9]{5}|920[0-9]{3}|[0-9]{5})", code):
+        raise ValueError("请选择沪深北股票、ETF 或港股")
     if not isinstance(model, str) or model not in MODELS:
         raise ValueError("单只证券需要选择技术策略")
     period, start, end = (data.get(k, "") for k in ("period", "start", "end"))

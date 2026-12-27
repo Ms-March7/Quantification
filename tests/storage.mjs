@@ -256,3 +256,16 @@ test('backing up factor choices includes no secondary stock list and supports ol
   assert.equal(savedPage('#strategies/blend/600519'),'#strategies/blend/600519')
   assert.equal(savedPage('#strategies/blend/00700'),'')
 })
+
+
+test('a legacy backup preserves market-specific presets and new backups restore both markets',()=>{
+  const store=new Store(),legacy=preferences(store)
+  const breadth={cn:{pool:'cn',board:'STAR',weights:{pb:40,mom60:60}},hk:{pool:'hk',board:'GEM',weights:{debt:40,mom60:60}}}
+  restore(store,{...legacy,breadth})
+  restore(store,legacy)
+  assert.deepEqual(preferences(store).breadth,breadth)
+  const clean=new Store()
+  restore(clean,preferences(store))
+  assert.deepEqual(preferences(clean).breadth,breadth)
+  assert.equal(clean.getItem('unrelated'),'preserve')
+})

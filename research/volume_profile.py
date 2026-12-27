@@ -95,8 +95,8 @@ def _profile(symbol, latest, revision, slot):
 
 
 def profile(code):
-    if not isinstance(code,str) or not re.fullmatch(r"(?:[01356][0-9]{5}|[0-9]{5})",code):
-        raise ValueError("请选择沪深股票、ETF 或港股")
+    if not isinstance(code,str) or not re.fullmatch(r"(?:[01356][0-9]{5}|920[0-9]{3}|[0-9]{5})",code):
+        raise ValueError("请选择沪深北股票、ETF 或港股")
     symbol = matcher.quotes.normalize(code)
     now = matcher.quotes.now()
     latest = matcher.cutoff(now,matcher.market_of(code))

@@ -72,7 +72,12 @@ def setups(panel,cfg,date,i,waiting):
     return len(new),sorted(out,key=lambda x:(-x[1].amount,x[0]))
 
 
-def run(cfg=Settings(), panel=None, *, ranked=None):
+def run(cfg=Settings(), panel=None, *, ranked=None, execution=None):
+    # An exchange adapter may specialize fees, opening limits and order units.
+    # Keep order timing, the cash ledger and all performance reporting shared.
+    fee_for = execution.costs if execution else costs
+    blocked = execution.blocked if execution else block_reason
+    risk_on = execution.warned if execution else warned
     factor = cfg.model in FACTORS
     if ranked is not None and (not factor or panel is None):
         raise ValueError("自定义排名需要明确的股票池和因子组合")
@@ -90,6 +95,7 @@ def run(cfg=Settings(), panel=None, *, ranked=None):
     lots, pending, waiting = {}, [], {}
     closed,curve,log=[],[],[]
     cash = float(cfg.capital)
+    receivables = {}
     top = 1.0
     fees = [0.]*4
     traded = 0.0
@@ -98,7 +104,7 @@ def run(cfg=Settings(), panel=None, *, ranked=None):
 
     def charge(x,day,side):
         nonlocal traded
-        line=costs(x,day,side,cfg)
+        line=fee_for(x,day,side,cfg)
         for j,amt in enumerate(line):
             fees[j]+=amt
         traded+=x
@@ -111,6 +117,17 @@ def run(cfg=Settings(), panel=None, *, ranked=None):
     for i,d in enumerate(days):
         # 1. Existing holdings roll forward. Missing sessions carry last known prices.
         for k,lot in list(lots.items()):
+            event = execution.cash_exit(lot.symbol,lot.entry,d) if execution else None
+            if event:
+                # A compulsory cancellation is not an exchange sale. Recognize
+                # the claim now but keep its value out of the buying budget.
+                lot.due,lot.reason=d,"私有化注销"
+                closed.append(lot.row(d,i,event.amount))
+                receivables[k]=(event.payment,closed[-1]["value"],lot.signal)
+                del lots[k]
+                counters["cancelledShares"]+=1
+                log.append([d,k,"私有化注销",f"每股 {event.amount:g} 港元，预计 {event.payment} 收盘结算",lot.signal])
+                continue
             converted=False
             if lot.symbol==MERGER[0] and d>=MERGER[1]:
                 lot.symbol=MERGER[2]
@@ -137,10 +154,10 @@ def run(cfg=Settings(), panel=None, *, ranked=None):
                 lot.ex+=1
                 counters["rights"]+=1
                 log.append([d,k,"调整",f"参考价折算 × {b.adjust:.6f}",lot.signal])
-            if not lot.due and warned(lot.symbol,d):
+            if not lot.due and risk_on(lot.symbol,d):
                 lot.due,lot.reason=d,"风险警示"
             if lot.due:
-                cause=block_reason(lot.symbol,d,b,"sell")
+                cause=blocked(lot.symbol,d,b,"sell")
                 if cause:
                     lot.delays+=1
                     counters["deferred"]+=1
@@ -160,13 +177,19 @@ def run(cfg=Settings(), panel=None, *, ranked=None):
         # 2. One opening opportunity per prior close order. No replacement from lower ranks.
         for k,source,budget,origin in pending:
             b=panel.stocks[k].get(d)
-            why=block_reason(k,d,b,"buy")
+            why=blocked(k,d,b,"buy")
             if not why and len(lots)>=cfg.slots:
                 why="卖单顺延，仓位不足"
             if not why and (k in lots or any(x.symbol==k for x in lots.values())):
                 why="已有持仓"
-            units=0 if why else shares_for(min(cash,budget),b.o,d,cfg)
-            if not why and units<100:
+            units=0
+            if not why:
+                available=min(cash,budget)
+                if execution:
+                    units=execution.units(k,source.date,available,b.o,d,cfg)
+                else:
+                    units=shares_for(available,b.o,d,cfg)
+            if not why and not units:
                 why="不足一手"
             if why:
                 log.append([d,k,"买单取消",why,source.date])
@@ -203,7 +226,13 @@ def run(cfg=Settings(), panel=None, *, ranked=None):
                     lot.due,lot.reason=d,"到期"
         # Settle each line in cents, including fractional units from reference-price adjustments.
         value=round(sum(round(lot.last*lot.qty,2) for lot in lots.values()),2)
-        equity=round(cash+value,2)
+        for k,(payment,credit,signal) in list(receivables.items()):
+            if d>=payment:
+                cash=round(cash+credit,2)
+                del receivables[k]
+                log.append([d,k,"现金结算",f"按预计付款期限入账 {credit:,.2f} 港元",signal])
+        outstanding=round(sum(item[1] for item in receivables.values()),2)
+        equity=round(cash+value+outstanding,2)
         if factor and equity>0 and lots:
             biggest=max(lots.values(),key=lambda t:t.last*t.qty)
             weight=round(biggest.last*biggest.qty,2)/equity
@@ -239,6 +268,8 @@ def run(cfg=Settings(), panel=None, *, ranked=None):
     if counters["entries"]!=len(opened)+len(closed) or counters["orders"]!=counters["entries"]+counters["skipped"]:
         raise AssertionError("ledger mismatch")
     summary,monthly,yearly=describe(curve,closed,opened,counters,fees,traded)
+    if outstanding:
+        summary["receivable"]=outstanding
     if round(summary["realized"]+summary["floating"]+cfg.capital,2)!=curve[-1][6]:
         raise AssertionError("P&L does not reconcile")
     if factor:

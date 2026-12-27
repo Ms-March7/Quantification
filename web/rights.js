@@ -50,7 +50,7 @@ export function eventDialog(code,events,selected='',issue='',replay=false){
     <small>${e.kind==='参'?'仅据历史参考价推算，分配方案未核实':[e.record?'登记 '+date(e.record):'',e.announced?'公告 '+date(e.announced):''].filter(Boolean).join('　·　')}</small>
     ${e.at?'<small>除权日无交易，标在 '+date(e.at)+' 的 K 线上</small>':''}
   </section>`).join('')
-  const stock=/^[036]\d{5}$/.test(code)
+  const stock=/^(?:[036]\d{5}|920\d{3})$/.test(code)
   const source=stock?ext('https://www.cninfo.com.cn/new/snapshot/companyDetailCn?code='+code,'查看公司披露'):''
   const note=replay?'复盘采用本地日线参考价比例折算。前复权锚定样本末日，后复权锚定样本首日。':'复权按相邻日收盘价和参考价等比计算。盘口、量额始终按实际行情显示。'
   drawer('分红送转',`<div class="drawer-body rights-list">

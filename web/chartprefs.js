@@ -39,7 +39,7 @@ export const chartLayouts=[
   ['收盘指数','close-index',longer],['个股复盘',false,['replay']]
 ].flatMap(([group,fund,scopes])=>scopes.map(scope=>({
   id:profileKey(scope,fund),scope,fund,group,
-  label:scope==='replay'?'个股复盘':(scope==='day'&&!fund?'沪深股票':group)+' · '+periods[scope]
+  label:scope==='replay'?'个股复盘':(scope==='day'&&!fund?'沪深北股票':group)+' · '+periods[scope]
 })))
 export function hasProfile(scope,fund=false){return !!Object.keys(read(profileKey(scope,fund))).length}
 export function loadProfile(scope,fund=false){return profile(scope,read(profileKey(scope,fund)),fund)}

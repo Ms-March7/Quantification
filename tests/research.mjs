@@ -2,7 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {S} from '../web/ui.js'
 import {customSample,choosePool,initial} from '../web/blend.js'
-import {exportRows,factorText,matchPreset,rankHistory,rankRows,weightParts,warnings} from '../web/blendview.js'
+import {marketParams,marketSource,switcher,pages,updateView} from '../web/breadth.js'
+import {personal as watches} from '../web/watchlist.js'
+import {controls,exportRows,factorText,matchPreset,rankHistory,rankRows,valuationNotes,weightParts,warnings} from '../web/blendview.js'
 import {burstHistory,flowLimit,flowStatus,isBurst,monitorStats,parseFlows} from '../web/fundflow.js'
 import {companies,fundRecords,chipReports,policy,reviewed} from '../web/disclosures.js'
 import {orderedRows} from '../web/national.js'
@@ -541,4 +543,82 @@ test('daily NAV CSV lists nonadjacent controls in the same order as the chart le
     assert.equal(out[0].length,out[1].length)
     assert.match(out[0][3],/估值/)
   }finally{S.info=previous}
+})
+
+
+test('exchange scopes do not cross-load assumptions and each keeps a moving end date',()=>{
+  const before=S.info
+  const defaults={...mixExample,pool:'hk',basis:'disclosed',board:'all',slots:10,liquidity:200}
+  const hk={presets:{steady:{...mixExample,name:'价值稳健'}},boards:{all:'全部港股',GEM:'创业板 GEM'},metrics:mixMetrics,defaults,benchmark:'恒生指数'}
+  const state={through:'2026-12-24',signals:['2025-11-28','2026-12-24'],ready:true,
+    total:2784,boards:{GEM:304},coverage:{traded:1800,reports:2200,tapes:2700},cap:12582912}
+  try{
+    S.info={...mixInfo,breadth:{hk}}
+    const wrong=marketParams(hk,{pool:'cn',basis:'strict',board:'SZ',weights:{turn20:5}},state)
+    assert.deepEqual(wrong,{...defaults,start:'2025-11-28',end:'2026-12-24'})
+    const prior={pool:'hk',basis:'revised',board:'GEM',weights:{turn20:10},start:'2024-01-01',end:'2025-12-31',latest:true,liquidity:120}
+    const selected=marketParams(hk,prior,state)
+    assert.equal(selected.basis,'disclosed')
+    assert.equal(selected.board,'GEM')
+    assert.equal(selected.liquidity,120)
+    assert.match(controls(wrong,[],state),/data-select="liquidity".+value="200" selected>≥ 200 万港元/)
+    assert.match(controls(selected,[],state),/value="120" selected>≥ 120 万港元/)
+    const unrestricted=marketParams(hk,{pool:'hk',liquidity:0},state)
+    assert.match(controls(unrestricted,[],state),/value="0" selected>不限/)
+    assert.equal(marketParams(hk,{pool:'hk',liquidity:-5},state).liquidity,200)
+    assert.deepEqual(selected.weights,mixExample.weights)
+    assert.equal(selected.end,state.through)
+    assert.equal(selected.start,state.signals[0])
+    assert.match(switcher(selected),/blend\/hk" aria-current="page"/)
+    assert.match(marketSource(selected,state),/幸存者/)
+    assert.match(marketSource(selected,state),/84 只缺日线/)
+    assert.match(updateView({...state,safe:false,partial:true}),/继续同步/)
+    assert.match(updateView({...state,running:true,progress:27}),/暂停/)
+    assert.doesNotMatch(updateView({...state,running:true}),/清理该市场/)
+    assert.match(updateView({...state,label:'<script>',running:true}),/&lt;script&gt;/)
+  }finally{S.info=before}
+})
+
+test('market ranks filter and sort before pagination, export all matches including HK announcements',()=>{
+  const before=S.info,old=watches.codes
+  try{
+    S.info={...mixInfo,breadth:{hk:{metrics:mixMetrics}}}
+    const p={...mixExample,pool:'hk',basis:'disclosed',board:'all',liquidity:5,slots:5}
+    const r={...p,region:'hk',fetched:'2026-12-26',periods:[],pool:'全港 · 全部港股'}
+    const rows=Array.from({length:105},(_,i)=>({code:String(i+1).padStart(5,'0'),rank:i+1,score:100-i,
+      raw:{pb:i+2},points:{pb:95},missing:{},unit:200,board:'主板',
+      sources:[{kind:'hk',period:'中报',end:'2026-06-30',notice:'2026-08-12',url:'https://www1.hkexnews.hk/example.pdf'}]}))
+    const snap={date:'2026-12-24',rows,excluded:[{...rows[1],code:'00981',raw:{},reason:'未匹配有效公告'}],
+      sort:{key:'pb',dir:-1},page:1,review:false,valid:true}
+    S.breadthNames={'00105':'样本丙'}
+    watches.codes=['00003','00105','603986']
+    assert.equal(rankRows(snap,'all','')[0].code,'00105')
+    assert.equal(rankRows(snap,'all','').at(-1).code,'00981')
+    assert.equal(rankRows(snap,'all','样本丙')[0].code,'00105')
+    assert.deepEqual(rankRows(snap,'mine','').map(x=>x.code),['00105','00003'])
+    const split={...snap,excluded:[...snap.excluded,{...rows[2],code:'00700',reason:'成交规模不足'}],omission:'成交规模不足'}
+    assert.equal(rankRows(split,'ranked','').length,105)
+    assert.deepEqual(rankRows(split,'missing','').map(x=>x.code),['00700'])
+    assert.deepEqual(rankRows(split,'missing','00981'),[])
+    assert.equal(exportRows(r,p,'rank',split,'missing','').length,2)
+    assert.equal(rankRows(split,'all','').length,107)
+    assert.equal(pages(50,0),'')
+    assert.match(pages(106,2),/101 – 106/)
+    const marks={'2':{'06696':'2026-03-30'},stress:{'06696':'2026-03-30'}}
+    const priced={...r,marks,unpaid:{'1':15500},names:{'06696':'多想云'}}
+    const notes=valuationNotes(priced)
+    assert.equal(notes.length,2)
+    assert.match(notes[0],/仅量价、加滑点.*多想云.*06696.*2026.03.30/)
+    assert.match(notes[1],/多因子组合.*港元待收款/)
+    assert.equal(valuationNotes(r).length,0)
+    const csv=exportRows(priced,p,'rank',snap,'all','')
+    assert.ok(csv[1].includes(notes.join(' ')))
+    assert.equal(csv.length,107)
+    assert.equal(csv[0].length,csv[1].length)
+    assert.equal(csv[1][2],'00105')
+    assert.ok(csv[1].includes('港元'))
+    assert.match(csv[1].join(' '),/2026-08-12/)
+    assert.match(csv[1].join(' '),/hkexnews.hk/)
+    assert.equal(rows[0].code,'00001')
+  }finally{watches.codes=old;delete S.breadthNames;S.info=before}
 })

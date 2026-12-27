@@ -176,7 +176,7 @@ export function showComparison(code='',picks=[],valuation=null){
     if(!active(ctx)||document.activeElement!==input)return
     const q=input.value.trim()
     const options=q?matchNames(q,true):[...new Set([...codes,...personal.codes,...(S.info.benchmarks||[]).map(i=>i.symbol)])].map(k=>({code:k,name:titleOf(k)}))
-    choices=options.filter(o=>!entries.has(o.code)&&(mode==='prices'||/^(?:[036][0-9]{5}|[0-9]{5})$/.test(o.code))).slice(0,9)
+    choices=options.filter(o=>!entries.has(o.code)&&(mode==='prices'||/^(?:[036][0-9]{5}|920[0-9]{3}|[0-9]{5})$/.test(o.code))).slice(0,9)
     focus=choices.length?0:-1
     css(list,choices.map((o,i)=>`<button type="button" role="option" tabindex="-1" aria-selected="${i===0}" id="compareItem${i}" data-op="choose" data-id="${esc(o.code)}"><b>${esc(o.name)}</b><small>${esc(o.code.toUpperCase())}</small>${icon('plus',15)}</button>`).join('')||'<p>没有匹配的证券</p>')
     list.hidden=false

@@ -117,6 +117,18 @@
 
 数据源提供当前可查版本，无法保证所有历史更正均有记录。例如[兆易创新 2023 年三季报](https://static.cninfo.com.cn/finalpage/2023-10-25/1218134087.PDF#page=1)于 2023-10-25 公告，原报表年初至期末归母利润为 433,675,509.91 元。2026-12-27 读取到该指标与原公告一致，但整条记录标记在 2024-10-26 更新。严格时点不会仅凭该条记录把这组数值用于 2023 年的排名。后续本地观测到的版本差异另记首次发现日。详见[多因子组合](../../docs/method.md#32多因子组合)。
 
+### 全市场收盘数据
+
+[市场目录和日线](../../research/breadth_source.py)、[财务截面](../../research/breadth_facts.py)和[公告匹配](../../research/breadth_filings.py)只在明确同步时联网。网络异常、响应跳转和日期不匹配都不会用零或当前报价填补。缓存仅供本机研究，未随源码分发。公开页面会更改字段、访问限制与历史值，使用时需遵守来源的许可及服务条款。
+
+- **沪深北**　核对[上交所](https://www.sse.com.cn/assortment/stock/list/)、[深交所](https://www.szse.cn/market/product/stock/list/index.html)股票名单与东方财富 `RPT_VALUEANALYSIS_DET`，按[北交所代码切换](https://www.bse.cn/service/code_mapping.html)后的 920 代码识别北交所。用未复权收盘价核对市值，日线来自搜狐。月末估值文件只决定历史成员及市值，历史排名不套用当前简称。财报使用上节合并报表口径。上市日期来自 `RPTA_APP_IPOAPPLY`。
+- **风险标记**　深市按深交所简称变更表的生效日。沪市从[上交所公告](https://www.sse.com.cn/disclosure/listedinfo/announcement/)分季度提取公告当时简称与警示变动，排除仅拟申请、提示或进展类标题。停牌公告按公告当日或之后首个交易日的下一交易日估算，单独复牌公告取首个交易日。标题未明确变动时只保留已观察到的简称状态。遇到缺页、特殊停复牌或缺失的早期警示可能有偏差。
+- **北交所警示**　核对[云创数据](https://www.bse.cn/disclosure/2025/2025-04-29/9177c3a7d0bf4c0c861ffb63ae2e7691.pdf#page=1)、[同辉信息](https://www.bse.cn/disclosure/2026/2026-04-22/937aeae746cd4db5b899a1fc76cb8857.pdf#page=1)、[田野股份](https://www.bse.cn/disclosure/2026/2026-04-28/0b9675b13f1048a49f2d5852f18dbc02.pdf#page=1)、[康乐卫士](https://www.bse.cn/disclosure/2026/2026-04-29/d1dcff91d07842ba8115aceb72501fad.pdf#page=1)的生效日期。已有人工记录只覆盖至 2026-12-25，新的事件需另核。
+- **退市整理期**　深市取简称变更日。另逐项记录 2026 年的[观典](https://www.chnfund.com/article/cab3f52c-d139-d638-a935-3a2128f6c401)、[华嵘等四家](https://finance.sina.com.cn/wm/2026-05-28/doc-inhznenk0039679.shtml)、[创兴](https://static.cninfo.com.cn/finalpage/2026-05-30/1225340296.PDF#page=1)、[沪科](https://www.stcn.com/article/detail/3934929.html)、[太和](https://static.cninfo.com.cn/finalpage/2026-06-10/1225360732.PDF#page=1)和[云创](https://www.bse.cn/disclosure/2026/2026-07-15/26c4ea08e3b549c5b531bb106870a9ec.pdf#page=1)。[事件表](../../research/breadth_risk.py)未用价格序列的终点推算生效日期。
+- **港元股票**　以[港交所证券名单](https://www.hkex.com.hk/Services/Trading/Securities/Securities-Lists?sc_lang=zh-HK)为准，覆盖主板、GEM 和投资公司。ETF、信托、衍生品、人民币双柜台、其他非港元证券和非上市交易证券不在此口径。依据[代码编配](https://www.hkex.com.hk/-/media/HKEX-Market/Products/Securities/Stock-Code-Allocation-Plan/scap.pdf)，02900–02999 和 08551–08600 的临时柜台及股权可查但不入选。核对东方财富 `RPT_HKF10_INFO_SECURITYINFO` 与披露易已除牌代码，保留有历史数据的退市候选，无法完整重建当时的全部上市名单。
+- **已核实的现金注销**　恒生银行（00011）[方案对价](https://www.hsbc.com/news-and-views/news/media-releases/2025/hsbc-and-hang-seng-bank-announce-despatch-of-scheme-document-on-proposed-privatisation)每股 155 港元。[生效与付款公告](https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0126/2026012600414.pdf)确定 2026-01-26 生效，代名人预计最迟 2026-02-04 获付款。仅匹配对应发行人和 2026-01-14 或之前买入的持仓。估算在公告后的下一交易日转为应收款，预计付款期限日收盘转入可用现金。实际券商入账可能不同，其他公司事件不套用这个假设。
+- **港股财报与价格**　东方财富 `RPT_HKF10_FN_MAININDICATOR` 按报告期及类别与[披露易](https://www1.hkexnews.hk/search/titlesearch.xhtml?lang=zh)业绩公告标题交叉匹配，保留原文链接。更正、盈利预警与董事会预告不能代替正式业绩。港股 PE（TTM）、PB 取百度股市通同日历史值。新浪港股日线与前复权系数用于价格和收益计算，[日线读取器](../../research/sina_daily.py)的字段格式参考 [AKShare](https://github.com/akfamily/akshare/blob/main/akshare/stock/cons.py)。只读取数据，不执行远程脚本。
+
 ### 复权与分红
 
 [东方财富分红送转](https://data.eastmoney.com/yjfp/)的 `RPT_SHAREBONUS_DET` 表按代码分组读取实施结果、除权日、登记日、实施公告日及每 10 股分派。按日线参考价核对缺口后，用[新浪分红与配股记录](https://vip.stock.finance.sina.com.cn/corp/go.php/vISSUE_ShareBonus/stockid/600519.phtml)补充缺失日期。264 只研究和观察股票共 1,629 个分派日期，统计截至 2026-12-25。只保存必要字段的压缩索引，未保存网页或公告。没有索引时可在行情页按需联网查询，未核实的变动保留「参」标记。

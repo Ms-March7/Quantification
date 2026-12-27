@@ -2,9 +2,9 @@ import {api} from './ui.js'
 import {mergeOrder} from './stars.js'
 
 export const defaults=['600519','000001','300750','000829',globalThis.GuanlanMobile?'688981':'510300']
-export const valid=k=>typeof k==='string'&&(/^[01356]\d{5}$/.test(k)||(!globalThis.GuanlanMobile&&/^\d{5}$/.test(k)))
+export const valid=k=>typeof k==='string'&&(/^[01356]\d{5}$/.test(k)||(!globalThis.GuanlanMobile&&/^(?:\d{5}|920\d{3})$/.test(k)))
 export const hk=k=>k?.length===5
-export const symbol=k=>(hk(k)?'hk':/^[56]/.test(k)?'sh':'sz')+k
+export const symbol=k=>(hk(k)?'hk':k.startsWith('920')?'bj':/^[56]/.test(k)?'sh':'sz')+k
 export function qualifiedCode(value){
   const q=value.normalize('NFKC').trim().toLowerCase()
     .replace(/^(\d{6})\.(sh|sz|bj)$/,'$2$1').replace(/^(\d{1,5})\.hk$/,'hk$1')
@@ -12,7 +12,7 @@ export function qualifiedCode(value){
 }
 export function queryCode(value){
   const q=qualifiedCode(value)
-  return /^(hk\d{5}|(?:sh|sz)\d{6})$/.test(q)?q.slice(2):q
+  return /^(hk\d{5}|(?:sh|sz)\d{6}|bj920\d{3})$/.test(q)?q.slice(2):q
 }
 export const hkGroup='港股观察'
 

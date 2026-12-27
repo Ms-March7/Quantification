@@ -217,7 +217,7 @@ export function searchMenu(rows,pending,failed,active=-1,folder=null){
     const id=esc(code)
     return `<div class="lookup-hit" data-place="${i}" data-active="${active===i}">
       <button type="button" data-a="${index?'openIndex':'openResult'}" data-v="${id}" title="${esc(name+' · '+title)}">
-        <span class="lookup-market ${index?'is-index':market==='HK'?'is-hk':''}">${index?'指数':fund?'ETF':market==='HK'?'港股':market==='SH'?'沪市':'深市'}</span>
+        <span class="lookup-market ${index?'is-index':market==='HK'?'is-hk':''}">${index?'指数':fund?'ETF':market==='HK'?'港股':market==='SH'?'沪市':market==='BJ'?'北交所':'深市'}</span>
         <span class="lookup-name">${esc(name)}</span><small>${index?code.slice(2):id}</small></button>
       ${index?starButton('indexStar',code,name,indexStars.has(code)):folder?button('saveResult',code,icon(folder.codes.includes(code)?'check':'plus',16),'iconbtn',folder.codes.includes(code)?'已在分组中':'加入「'+folder.name+'」'):starButton('saveResult',code,name,fav)}</div>`
   }).join('')+(note?'<div class="search-note">'+note+'</div>':'')

@@ -29,7 +29,7 @@ def simplified(s):
     return s
 
 
-def parse(raw):
+def parse(raw, *, units=False):
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
         shared=z.getinfo("xl/sharedStrings.xml")
         sheet=z.getinfo("xl/worksheets/sheet1.xml")
@@ -43,6 +43,8 @@ def parse(raw):
 
         names={}
         gem=[]
+        lots={}
+        funds=[]
         day=None
         columns={}
         with z.open(sheet) as stream:
@@ -58,11 +60,17 @@ def parse(raw):
                     code,name,group,board,currency=(columns[k] for k in
                         ("股份代號","股份名稱","分類","次分類","交易貨幣"))
                 elif columns and len(row)>max(code,name,group,board,currency) and value(row[group])=="股本":
-                    if value(row[currency])=="HKD" and value(row[board]) in ("股本證券(主板)","股本證券(創業板)"):
+                    if value(row[currency])=="HKD" and value(row[board]) in ("股本證券(主板)","股本證券(創業板)","投資公司"):
                         k=value(row[code])
                         n=unicodedata.normalize("NFKC",value(row[name])).strip()
                         if re.fullmatch("[0-9]{5}",k) and n and len(n)<=48 and n.isprintable():
                             names[k]=n
+                            if value(row[board])=="投資公司":
+                                funds.append(k)
+                            if units and "買賣單位" in columns and columns["買賣單位"]<len(row):
+                                qty=value(row[columns["買賣單位"]]).replace(",","").strip()
+                                if re.fullmatch("[0-9]{1,7}",qty) and 0<int(qty)<=1_000_000:
+                                    lots[k]=int(qty)
                             if value(row[board])=="股本證券(創業板)":
                                 gem.append(k)
                 row.clear()
@@ -70,7 +78,10 @@ def parse(raw):
         raise ValueError("无法识别港交所证券名单")
     converted=simplified("\n".join(names.values())).split("\n")
     items={k:[new,old] if new!=old else [old] for (k,old),new in zip(names.items(),converted)}
-    return dict(date=day,names=items,gem=gem)
+    result=dict(date=day,names=items,gem=gem)
+    if units:
+        result.update(lots=lots,funds=funds)
+    return result
 
 
 def release():

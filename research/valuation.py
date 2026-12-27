@@ -94,15 +94,29 @@ def _hk_prices(symbol, through, slot):
             and _date(r["time"]).weekday()<5 and math.isfinite(r["v"]) and r["v"]>0]
 
 
-def _hk(ticker, key, through, slot):
+def hk_ratio_url(code, key):
     # Five years is downsampled by the publisher. Three years preserves daily resolution.
-    code = ticker[:5]
     tag = HK[key]
     query = urlencode(dict(openapi=1, dspName="iphone", tn="tangram", client="app", query=tag,
                            code=code, word="", resource_id=51171, market="hk", tag=tag,
                            chart_select="近三年", industry_select="", skip_industry=1, finClientType="pc"))
-    doc = json.loads(quotes.fetch("https://finance.baidu.com/opendata?"+query, timeout=4,
+    return "https://finance.baidu.com/opendata?"+query
+
+
+def _hk(ticker, key, through, slot):
+    code = ticker[:5]
+    doc = json.loads(quotes.fetch(hk_ratio_url(code, key), timeout=4,
                                   compressed=True, referer="https://gushitong.baidu.com/"))
+    lookup = parse_hk_ratio(doc, code, key, through)
+    # Only match actual trading dates, never forward-fill across suspensions.
+    start, end = min(lookup), max(lookup)
+    prices = _hk_prices("hk"+code, through, slot)
+    rows = [[d,price,lookup.get(d)] for d,price in prices if start<=d<=end]
+    return _packet(ticker, "百度股市通", [key], rows)
+
+
+def parse_hk_ratio(doc, code, key, through):
+    tag = HK[key]
     if not isinstance(doc, dict) or doc.get("ResultCode")!=0 or not isinstance(doc.get("Result"), list):
         raise ValueError(INVALID)
     try:
@@ -129,12 +143,7 @@ def _hk(ticker, key, through, slot):
         lookup[point[0]] = _number(point[1])
     if not lookup:
         raise ValueError(INVALID)
-    # The feed repeats observations on closed days. Only match actual trading
-    # dates, with no filling across suspensions, holidays or missing observations.
-    start, end = min(lookup), max(lookup)
-    prices = _hk_prices("hk"+code, through, slot)
-    rows = [[d,price,lookup.get(d)] for d,price in prices if start<=d<=end]
-    return _packet(ticker, "百度股市通", [key], rows)
+    return lookup
 
 
 @lru_cache(maxsize=16)
@@ -255,7 +264,7 @@ def _align(rows, caps, reports):
 
 def disclosed(code):
     if not valid(code, "pb") or len(code)!=6:
-        raise ValueError("按公告日计算的市净率仅适用于沪深股票")
+        raise ValueError("按公告日计算的市净率仅适用于沪深北股票")
     source = history(code, "pb")
     now = quotes.now().astimezone(hongkong.ZONE)
     reports = _balances(source["ticker"], source["sector"], now.date().isoformat(), now.hour)

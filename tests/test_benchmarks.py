@@ -286,26 +286,26 @@ class NamesTest(unittest.TestCase):
 
     def test_chinese_directory_does_not_wait_for_optional_initials(self):
         directory.release()
-        sources={"sh":{"600000":["浦发银行"]},"sz":{"000001":["平安银行"]},"alias":{"600000":["浦发银行","pfyh"]}}
+        sources={"sh":{"600000":["浦发银行"]},"sz":{"000001":["平安银行"]},"bj":{"920001":["纬达光电"]},"alias":{"600000":["浦发银行","pfyh"]}}
         with patch.object(directory,"_download",side_effect=sources.get) as get:
             first=directory.directory()
-            self.assertEqual(get.call_count,2)
+            self.assertEqual(get.call_count,3)
             self.assertNotIn("alias",[c.args[0] for c in get.call_args_list])
-            self.assertEqual(first["names"],{"600000":["浦发银行"],"000001":["平安银行"]})
+            self.assertEqual(first["names"],{"600000":["浦发银行"],"000001":["平安银行"],"920001":["纬达光电"]})
             self.assertEqual(directory.initials(),sources["alias"])
             self.assertEqual(directory.initials(),sources["alias"])
             self.assertIs(first,directory.directory())
-            self.assertEqual(get.call_count,3)
+            self.assertEqual(get.call_count,4)
 
     def test_name_directory_has_independent_fallback_and_memory_expiry(self):
         directory.release()
-        records={"sh":{"600000":["浦发银行"]},"sz":{},"alias":{"600000":["浦发银行","pfyh"],"000001":["平安银行","payh"]}}
+        records={"sh":{"600000":["浦发银行"]},"sz":{},"bj":{"920001":["纬达光电"]},"alias":{"600000":["浦发银行","pfyh"],"000001":["平安银行","payh"]}}
         with patch.object(directory,"_download",side_effect=records.get) as get:
             result=directory.directory()
             self.assertEqual(result["names"]["000001"],["平安银行","payh"])
             self.assertEqual(result["stale"],["深市"])
             self.assertIs(directory.directory(),result)
-            self.assertEqual(get.call_count,3)
+            self.assertEqual(get.call_count,4)
 
     def test_backup_order_and_validation(self):
         values=dict(watch=["000001"],group="我的自选",period="day",theme="light",price={"basis":"raw","marks":True},

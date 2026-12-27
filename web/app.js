@@ -38,7 +38,7 @@ function headers(){
 export function more(){
   const item=(action,key,pic,title,desc)=>button(action,key,icon(pic,20)+'<span><b>'+title+'</b><small>'+desc+'</small></span>'+icon('right',16),'menu-line')
   drawer('更多',`<div class="drawer-body app-menu">
-    ${S.info.blend?item('page','strategies/blend','layers','多因子选股','估值、财务、量价与组合回测'):''}
+    ${S.info.blend?item('page','strategies/blend','layers','多因子选股',S.info.breadth?'全 A、全港与样本回测':'估值、财务、量价与组合回测'):''}
     ${S.info.volumeFactors?item('page','strategies/factors','bars','量价因子','月末分组、预测力和股票排名'):''}
     ${item('page','replay','bars','个股复盘','按日期查看历史信号和 K 线')}
     ${item('page','cases','book','案例核验','逐条比较公开记录和模型输出')}
@@ -94,9 +94,9 @@ async function paint(){
         return
       }
       if(S.page==='strategies'&&route==='blend'){
-        if(!S.info.available.strategies){main().innerHTML=S.setupNotice;return}
+        if(!S.info.available.strategies&&!S.info.breadth){main().innerHTML=S.setupNotice;return}
         const mod=await import('./blend.js')
-        if(epoch===S.epoch)await mod.renderBlend(code)
+        if(epoch===S.epoch)await mod.renderBlend(code,model)
         return
       }
       if(S.page==='strategies'&&route==='factors'){
@@ -447,7 +447,7 @@ async function boot(){
       ${button('storage','',icon('database',16)+'本地管理','btn primary')}</section>`:
       `<section class="panel fresh-setup"><div class="setup-heading">${icon('database',22)}
        <h2>准备历史日线</h2><small>全库还缺 ${info.missing} 条序列</small></div>
-      <p>看行情、浏览预选股和阅读策略都可以直接使用。计算历史指标或运行组合回测时，需要先在项目目录的终端运行下面的命令。</p>
+      <p>看行情、浏览预选股和阅读策略都可以直接使用。${info.breadth?'全 A、全港选股可在多因子页面独立同步。':''}使用固定样本回测和历史复盘前，请先在项目目录的终端运行下面的命令。</p>
       <div class="setup-command"><code>python -B -m research.market</code>${button('copySetup','','复制命令','link')}</div>
       <p>请在有权使用数据源时联网运行。已完成的证券会跳过，行情库上限 32 MiB。完成后重启服务，再打开本页。</p>
       <div class="setup-actions">${button('page','live','查看行情','btn primary')+button('reload','',icon('refresh',15)+'重新检查','btn')}</div></section>`

@@ -78,6 +78,33 @@ class LocalServiceTest(unittest.TestCase):
             self.req("/api/blend",params,status=409)
             self.req(route,{"sync":True},status=409,headers=origin)
 
+    def test_market_universes_are_isolated_and_only_local_posts_can_write(self):
+        route="/api/breadth"
+        self.assertIn("/breadth.js",ASSETS)
+        self.assertIn(b"function marketParams",self.req("/breadth.js"))
+        spec=self.req("/api/info")["breadth"]
+        self.assertEqual(set(spec),{"cn","hk"})
+        self.assertIn("BJ",spec["cn"]["boards"])
+        self.assertIn("GEM",spec["hk"]["boards"])
+        self.assertNotIn("turn20",spec["hk"]["metrics"])
+        origin={"Origin":f"http://127.0.0.1:{self.http.server_port}"}
+        for q in ("","?pool=cn&pool=hk","?pool=hk&path=local","?pool=xx"):
+            self.req(route+q,status=400)
+        with patch("app.breadth_sync.update.state",return_value={"ready":False}) as state:
+            self.assertFalse(self.req(route+"?pool=hk")["ready"])
+            state.assert_called_once_with("hk")
+        for action in ("sync","pause","clear"):
+            data={"pool":"hk","action":action}
+            with patch("app.breadth_sync.update.control",return_value={"ready":False}) as start:
+                self.req(route,data,status=403)
+                self.req(route,data,status=403,headers={"Origin":"https://example.net"})
+                start.assert_not_called()
+                self.assertFalse(self.req(route,data,headers=origin)["ready"])
+                start.assert_called_once_with(data)
+        with patch("app.breadth.run",return_value={"region":"hk"}) as run:
+            self.assertEqual(self.req("/api/blend",{"pool":"hk"}),{"region":"hk"})
+            run.assert_called_once_with({"pool":"hk"})
+
     def test_research_library_and_simulation_routes(self):
         for path in ("invest.css","sections.js","library.js","diagnostics.js","single.js"):
             self.assertIn("/"+path,ASSETS)
@@ -240,7 +267,7 @@ class LocalServiceTest(unittest.TestCase):
         self.assertEqual(self.req("/api/ready")["app"],APP)
 
     def test_upgrade_keeps_legacy_session_and_respects_a_pinned_port(self):
-        for previous in ("Guanlan/1","Guanlan/2","Guanlan/3"):
+        for previous in ("Guanlan/1","Guanlan/2","Guanlan/3","Guanlan/4"):
             with patch("sys.argv",["app.py","--view","factors","--open"]), \
                     patch("app.webbrowser.open") as launch,patch("app.LocalHTTP",side_effect=OSError) as bind, \
                     patch("app.running_version",side_effect=[previous,Handler.server_version]):

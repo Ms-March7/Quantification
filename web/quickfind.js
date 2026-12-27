@@ -14,6 +14,8 @@ const shortcuts=[
   ['ETF 申赎','national/flows','funds','申购 赎回 折溢价 iopv 份额 ETF申购'],
   ['ETF 轮动','test/rotation','chart','配置 资产 轮动'],
   ['多因子选股','strategies/blend','layers','财务因子 估值因子 量价选股 价值 质量 盈利 组合 回测 权重 PE PB ROE'],
+  ['全 A 选股','strategies/blend/cn','layers','全A 全A股 全市场选股 沪深北选股 A股多因子 A股回测'],
+  ['全港选股','strategies/blend/hk','layers','全港股 港股选股 港股多因子 港股回测 GEM'],
   ['量价因子','strategies/factors/relvol','bars','量价 选股 因子分析 放量 缩量 换手率 流动性 RankIC IC ICIR 分组收益 因子检验'],
   ['行业选股','pool/industry','filter','成分股 按行业筛选'],
   ['编辑栏目','sections','edit','菜单 添加栏目 排序'],
@@ -43,7 +45,7 @@ export function quickResults(query,models,quotes=[],tabs=[],allocations={}){
   }))
   if(!q)return routes.slice(0,4)
   const rows=quotes.map(r=>({
-    name:r.name,kind:r.index?'指数':r.fund?'ETF':r.market==='HK'?'港股':r.market==='SH'?'沪市':'深市',
+    name:r.name,kind:r.index?'指数':r.fund?'ETF':r.market==='HK'?'港股':r.market==='SH'?'沪市':r.market==='BJ'?'北交所':'深市',
     key:r.code,action:r.index?'openIndex':'openResult',detail:r.index?r.code.slice(2):r.code,
     rank:r.rank,pic:r.index?'chart':'pulse',fav:r.fav
   }))

@@ -4,7 +4,7 @@ import {earningsChange,financialData} from './quotedetail.js'
 import {distribution,fields,series,valuationData} from './valuation.js'
 
 const labels={notice:'PB · 按公告日',pb:'PB · 行情源',pe:'PE · 滚动',pe_static:'PE · 静态',ps:'PS · 滚动',pcf:'PCF · 市现率'}
-const equity=code=>/^(?:[036][0-9]{5}|[0-9]{5})$/.test(code)
+const equity=code=>/^(?:[036][0-9]{5}|920[0-9]{3}|[0-9]{5})$/.test(code)
 const hk=code=>code.length===5
 const metricFor=tab=>tab==='notice'?'pb':tab
 const basisFor=tab=>tab==='notice'?'notice':'source'
@@ -180,12 +180,12 @@ export function groupView(root,request={},active){
     const excluded=selection.filter(s=>!allowed(s))
     const cross=excluded.some(s=>hk(s.code)&&equity(s.code))
     const caption=financial?'仅对比起止日相同的报表，按累计值列示。归母同比遇亏损时标明盈亏变化。'+
-      (group.mixed?'沪深和港股的 ROE 口径不同，已省略该列。':'ROE 未年化。'):
-      tab==='notice'?'沪深按公告日核算，公告后的首个交易日起生效。':tab==='pb'?'按行情源回看，报表数据可能早于公告日出现。':
-      tab==='pcf'?'沪深采用滚动经营现金流，港股采用来源口径。':'采用来源历史值。'
+      (group.mixed?'沪深北和港股的 ROE 口径不同，已省略该列。':'ROE 未年化。'):
+      tab==='notice'?'沪深北按公告日核算，公告后的首个交易日起生效。':tab==='pb'?'按行情源回看，报表数据可能早于公告日出现。':
+      tab==='pcf'?'沪深北采用滚动经营现金流，港股采用来源口径。':'采用来源历史值。'
     const skipped=group.missing?.length?`<span>${group.missing.map(esc).join('、')} 缺少该期报表。</span>`:''
-    const hint=skipped+(excluded.length?`<span>未计入${excluded.map(s=>esc(s.name)).join('、')}。${cross?'此口径仅支持沪深股票。':financial?'指数和 ETF 不参与公司财报对比。':'指数和 ETF 不参与个股估值。'}</span>${cross?'<button type="button" class="link" data-cross>切到行情源 PB</button>':''}`:'')
-    const source=financial?'东方财富 · 财务报表':[ready.some(s=>!hk(s.code))?'沪深 · 东方财富':'',ready.some(s=>hk(s.code))?'港股 · 百度股市通与腾讯日线':''].filter(Boolean).join('　')
+    const hint=skipped+(excluded.length?`<span>未计入${excluded.map(s=>esc(s.name)).join('、')}。${cross?'此口径仅支持沪深北股票。':financial?'指数和 ETF 不参与公司财报对比。':'指数和 ETF 不参与个股估值。'}</span>${cross?'<button type="button" class="link" data-cross>切到行情源 PB</button>':''}`:'')
+    const source=financial?'东方财富 · 财务报表':[ready.some(s=>!hk(s.code))?'沪深北 · 东方财富':'',ready.some(s=>hk(s.code))?'港股 · 百度股市通与腾讯日线':''].filter(Boolean).join('　')
     const reports=failed.map(s=>`<button type="button" class="link" data-reload="${s.code}" title="${esc(errors.get(idFor(s)))}">${esc(s.name)} · 重试</button>`).join('')
     const message=!stocks.length?'请添加适用的股票':pending?'正在核对数据…':financial?'未取得可核对的财务报表':
       !ready.length?'未取得可核对的估值':'找不到共同交易日，请调整对比证券'

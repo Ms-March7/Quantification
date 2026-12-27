@@ -18,11 +18,11 @@ export function getLayout(store){
 }
 export function savedPage(hash){
   if(typeof hash!=='string'||hash.length>140)return ''
-  if(/^#strategies\/blend\/(?:[036]\d{5}|steady|earn|cash|growth)$/.test(hash))return hash
+  if(/^#strategies\/blend\/(?:[036]\d{5}|steady|earn|cash|growth|cn(?:\/(?:[036]\d{5}|920\d{3}))?|hk(?:\/\d{5})?)$/.test(hash))return hash
   if(/^#strategies\/factors(?:\/(?:relvol|quietvol|pvlink|volbias|vwapedge|turn20|impact))?$/.test(hash))return hash
   if(/^#national(?:\/(?:positions|reports|flows|(?:watch\/)?[15]\d{5}))?$/.test(hash))return hash
   if(/^#test\/rotation(?:\/[15]\d{5}(?:-[15]\d{5}){0,15})?(?:\/(?:dual|relative|scaled|inverse|equal))?$/.test(hash))return hash
-  if(/^#(?:etf(?:\/[15]\d{5}(?:\/peers)?)?|pool\/industry(?:\/(?:sh|sz|cs|cn)[0-9H]\d{5}(?:\/[036]\d{5})?)?|(?:strategies|test)\/one\/(?:\d{5}|[01356]\d{5})(?:\/[a-z0-9_]+(?:\/validation)?)?)$/.test(hash))return hash
+  if(/^#(?:etf(?:\/[15]\d{5}(?:\/peers)?)?|pool\/industry(?:\/(?:sh|sz|cs|cn)[0-9H]\d{5}(?:\/[036]\d{5})?)?|(?:strategies|test)\/one\/(?:\d{5}|[01356]\d{5}|920\d{3})(?:\/[a-z0-9_]+(?:\/validation)?)?)$/.test(hash))return hash
   if(/^#(?:pool(?:\/stars)?|strategies(?:\/[a-z0-9_]+)?|test|cases|live)$/.test(hash)||/^#replay\/\d{6}(?:\/\d{4}-\d{2}-\d{2})?$/.test(hash))return hash
   if(/^#live\/(list\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+){0,2}|(?:quote\/\d{5,6}|index\/[a-zA-Z0-9_-]+|\d{5,6})\/(?:line|day|week|month|m(?:1|5|15|30|60))(?:\/[a-zA-Z0-9_-]+){0,2})$/.test(hash)&&!hash.includes('/study-')&&!hash.endsWith('/match'))return hash
   return ''

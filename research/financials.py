@@ -167,12 +167,12 @@ def _load(ticker, today, hour):
 
 
 def valid(code):
-    return isinstance(code,str) and re.fullmatch(r"(?:[036][0-9]{5}|[0-9]{5})",code) is not None
+    return isinstance(code,str) and re.fullmatch(r"(?:[036][0-9]{5}|920[0-9]{3}|[0-9]{5})",code) is not None
 
 
 def financials(code):
     if not valid(code):
-        raise ValueError("财务报表仅支持沪深股票和港股")
+        raise ValueError("财务报表仅支持沪深北股票和港股")
     ticker = code+"."+quotes.normalize(code)[:2].upper()
     now = quotes.now()
     return _load(ticker, now.date().isoformat(), now.hour)

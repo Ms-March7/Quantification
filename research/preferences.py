@@ -26,7 +26,7 @@ def require(value):
 
 def validate_codes(codes):
     if not (isinstance(codes,list) and codes and all(isinstance(k,str) and
-            re.fullmatch(r"(?:[01356][0-9]{5}|[0-9]{5})",k) for k in codes)
+            re.fullmatch(r"(?:[01356][0-9]{5}|920[0-9]{3}|[0-9]{5})",k) for k in codes)
             and len(set(codes))==len(codes)):
         raise ValueError("自选代码无效或重复，已保留原名单")
     return codes
@@ -178,7 +178,20 @@ def validate_sections(rows):
 
 def validate(values):
     keys={"watch","group","period","theme","price","plans","charts"}
-    require(isinstance(values,dict) and keys<=set(values)<=keys|{"grid","indices","stars","poll","folders","layout","sections","blend"})
+    require(isinstance(values,dict) and keys<=set(values)<=keys|{"grid","indices","stars","poll","folders","layout","sections","blend","breadth"})
+    if "breadth" in values:
+        from . import breadth
+        saved=values["breadth"]
+        require(isinstance(saved,dict) and set(saved)<=set(breadth.MARKETS))
+        for region,mix in saved.items():
+            spec=breadth.info(region)
+            fields=set(spec["defaults"]) | {"start","end","latest","full","preferred"}
+            require(isinstance(mix,dict) and set(mix)==fields and mix["pool"]==region
+                    and type(mix["latest"]) is bool and type(mix["full"]) is bool
+                    and type(mix["preferred"]) is int and 1<=mix["preferred"]<=30)
+            require(all(isinstance(mix[k],str) and dt.date.fromisoformat(mix[k]).isoformat()==mix[k]
+                        for k in ("start","end")) and mix["start"]<mix["end"])
+            breadth.validate_params(mix,spec)
     if "blend" in values:
         from .blend import SCOPE_KEYS, SCOPES, validate_weights
         mix=values["blend"]

@@ -134,7 +134,8 @@ class SingleStudyTests(unittest.TestCase):
 
     def test_validate_payload_before_loading_prices(self):
         valid = dict(code=self.code, model="cross")
-        for bad in (None, [], {}, {"code":"sh000001"}, {"code":"920001"}, {"code":"１２３４５６"},
+        self.assertEqual(sim.subject({**valid,"code":"920001"})[0],"920001")
+        for bad in (None, [], {}, {"code":"sh000001"}, {"code":"930001"}, {"code":"１２３４５６"},
                     {"model":"momentum"}, {"model":"unknown"}, {"period":"other"}, {"hold": True},
                     {"capital": 9999}, {"commission":-1}, {"minimum":31}, {"slip":86},
                     {"period":"validation","hold":90}, {"code":"00700","minimum":9},

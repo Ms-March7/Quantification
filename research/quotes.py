@@ -1,4 +1,4 @@
-"""只读、显式请求的沪深五档与港股快照。无登录、下单或常驻轮询。"""
+"""只读、显式请求的沪深北五档与港股快照。无登录、下单或常驻轮询。"""
 from __future__ import annotations
 
 import threading
@@ -119,7 +119,7 @@ def detail(fields,code):
 def parse_quotes(raw, codes):
     result = {}
     for line in raw.decode("gb18030").splitlines():
-        match = re.fullmatch(r'v_((?:sh|sz)[0-9]{6}|hk[0-9]{5})="([^"]*)";?', line.strip())
+        match = re.fullmatch(r'v_((?:sh|sz)[0-9]{6}|bj920[0-9]{3}|hk[0-9]{5})="([^"]*)";?', line.strip())
         if not match or match[1] not in codes:
             continue
         code = match[1]
@@ -198,6 +198,8 @@ def exchange_book(code):
     sid = code[2:]
     if code.startswith("hk"):
         raise ValueError("港股公共行情无五档对照")
+    if code.startswith("bj"):
+        raise ValueError("北交所暂未接入五档对照")
     if code.startswith("sh"):
         url = ("https://yunhq.sse.com.cn:32042/v1/sh1/snap/" + sid +
                "?select=code,name,last,open,high,low,bid,ask")
@@ -241,17 +243,19 @@ def release():
 
 def normalize(s):
     if not isinstance(s,str):
-        raise ValueError("请输入沪深六位或港股五位代码")
+        raise ValueError("请输入沪深北六位或港股五位代码")
     s=s.lower().strip()
     if re.fullmatch(r"(?:hk[0-9]{5}|[0-9]{5}(?:\.hk)?)",s):
         return "hk"+s.removeprefix("hk").removesuffix(".hk")
+    if re.fullmatch(r"(?:bj)?920[0-9]{3}",s):
+        return "bj"+s.removeprefix("bj")
     if re.fullmatch(r"[56][0-9]{5}",s):
         return "sh"+s
     if re.fullmatch(r"[013][0-9]{5}",s):
         return "sz"+s
     if re.fullmatch(r"(?:sh[56]|sz[013])[0-9]{5}",s):
         return s
-    raise ValueError("请输入沪深六位或港股五位代码")
+    raise ValueError("请输入沪深北六位或港股五位代码")
 
 
 def index_quotes(raw,received,allowed=INDICES+HK_INDICES):
@@ -292,7 +296,7 @@ def group_quotes(raw, symbols):
     """Isolate a missing or malformed security. Never represent a stale value as current."""
     by_code={}
     for line in raw.splitlines():
-        m=re.match(rb'v_((?:sh|sz)[0-9]{6}|hk[0-9]{5})=',line.strip())
+        m=re.match(rb'v_((?:sh|sz)[0-9]{6}|bj920[0-9]{3}|hk[0-9]{5})=',line.strip())
         if m:
             key=m[1].decode("ascii")
             if key in symbols:
@@ -440,7 +444,7 @@ def format_snapshot(packet):
             lines.append(f"交易所对照   最新价一致 {c['same_last']}   同价档 {c['matched_prices']}/{c['comparable']}")
         if "check_error" in b:
             lines.append("交易所对照暂不可用")
-    lines.append("\n来源 qt.gtimg.cn  沪深五档数量为页面显示手数，港股仅提供快照  仅作研究")
+    lines.append("\n来源 qt.gtimg.cn  沪深北五档数量为页面显示手数，港股仅提供快照  仅作研究")
     return "\n".join(lines)
 
 

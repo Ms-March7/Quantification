@@ -153,7 +153,7 @@ export async function editSections(current,go,seed=null){
     const quick={memory:'cn980138',optics:'cs931723',pcb:'cn980115',equipment:'cs931743',
       compute:'cs930713',foundry:'csH30184','000001':'sh000001','000016':'sh000016'}
     const start=lists[quick[row.id]]?quick[row.id]:row.id==='my'||symbols().length&&symbols().every(k=>info.library.funds[k])?'etf':'watch'
-    const sources=hkOnly?{hk:'港股名录',focus:'常看港股和自选'}:{...(row.id!=='my'?{watch:'我的自选'}:{}),etf:'ETF 库',cn:'沪深股票',hk:'港股名录',...Object.fromEntries(
+    const sources=hkOnly?{hk:'港股名录',focus:'常看港股和自选'}:{...(row.id!=='my'?{watch:'我的自选'}:{}),etf:'ETF 库',cn:'沪深北股票',hk:'港股名录',...Object.fromEntries(
       [...indexMap].filter(([k])=>lists[k]).map(([k,x])=>[k,x.name+' · '+lists[k].size+' 只']))}
     const source=idx?'指数清单':
       `<select id="memberSource" aria-label="批量选股范围">${opts(sources,hkOnly?'hk':start)}</select>`

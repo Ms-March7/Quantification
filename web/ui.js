@@ -65,7 +65,7 @@ export function breadth(up,flat,down){
     <span class="breadth-meter" aria-hidden="true">${segments}</span></span>`
 }
 export const date=d=>d?String(d).replaceAll('-','.'):'—'
-export const name=k=>S.info.symbols[k]||k
+export const name=k=>S.breadthNames?.[k]||S.info.symbols[k]||k
 export const css=(el,h)=>{if(el)el.innerHTML=h}
 export const button=(a,v,text,cls='ghost',title='')=>`<button data-a="${a}" data-v="${esc(v)}" class="${cls}" ${title?'aria-label="'+esc(title)+'" title="'+esc(title)+'"':''}>${text}</button>`
 export const ext=(url,label)=>`<a class="link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}${icon('external',13)}</a>`

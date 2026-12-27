@@ -45,12 +45,16 @@ def _project_files():
 
 
 def usage():
-    breakdown = dict(market=0, actions=0, fundamentals=0, reports=0, settings=0, watchlist=0, localOther=0, evidence=0, other=0)
+    breakdown = dict(market=0, actions=0, fundamentals=0, reports=0, settings=0, watchlist=0,
+                     breadth_cn=0, breadth_hk=0, localOther=0, evidence=0, other=0)
     report_count = 0
     for folder, name, size in _project_files():
         f = folder/name
         if f == DB or (folder == LOCAL and name in {DB.name+x for x in ("-wal","-journal","-shm")}):
             section = "market"
+        elif (folder == LOCAL and name.partition(".")[0] in ("breadth_cn","breadth_hk") and
+              name.partition(".")[2].split("-")[0] in ("sqlite3","partial")):
+            section = name.partition(".")[0]
         elif f == FUNDAMENTALS:
             section = "fundamentals"
         elif f == ACTIONS:
@@ -160,6 +164,8 @@ def verify():
             result.update(fundamentals="ok" if complete else "partial",companies=len(doc["stocks"]))
         except (OSError,TypeError,ValueError,EOFError,OverflowError,RecursionError):
             result["fundamentals"]="invalid"
+    from . import breadth_store
+    result["breadth"] = breadth_store.verify()
     return result
 
 
@@ -171,12 +177,14 @@ if __name__=="__main__":
     print(f"项目 {data['bytes']/MIB:.2f} MiB · local {data['localBytes']/MIB:.2f} MiB · 可用 {data['free']/MIB/1024:.1f} GiB")
     for k,size in data["breakdown"].items():
         print(f"{k:<12} {size/MIB:.3f} MiB")
-    print("行情库上限 32 MiB，保留 2 GiB 可用空间。五档和界面回测不落盘。")
+    print("日线库上限 32 MiB，全 A / 全港另限 24 / 12 MiB，保留 2 GiB 可用空间。五档和界面回测不落盘。")
     if args.check:
         answer = verify()
         print(f"日线 {answer['daily']} · {answer['series']} 条序列 · {answer['bars']:,} 根 K 线 · 缺 {answer['missing']} 条序列")
         print(f"分红 {answer['actions']} · {answer['distributions']:,} 条记录")
         if answer["fundamentals"]!="missing":
             print(f"因子财报 {answer['fundamentals']} · {answer['companies']} 只样本")
-        if answer["daily"]!="ok" or "invalid" in (answer["actions"],answer["fundamentals"]):
+        for market,state in answer["breadth"].items():
+            print(f"{'全 A' if market=='cn' else '全港'} · {state}")
+        if answer["daily"]!="ok" or "invalid" in (answer["actions"],answer["fundamentals"],*answer["breadth"].values()):
             raise SystemExit(1)

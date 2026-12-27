@@ -35,7 +35,7 @@ def date_of(text):
 
 def supplements(code,gaps):
     """Fill missing dates only. Never overwrite a distribution from the main source."""
-    if not gaps or not re.fullmatch(r"[036]\d{5}",code):
+    if not gaps or not re.fullmatch(r"[036]\d{5}|920\d{3}",code):
         return []
     url=f"https://vip.stock.finance.sina.com.cn/corp/go.php/vISSUE_ShareBonus/stockid/{code}.phtml"
     s=fetch(url).decode("gb18030","replace")
@@ -151,7 +151,7 @@ def same_day(events):
 
 
 def query(codes,end,start=START):
-    if (not codes or not all(re.fullmatch(r"[036]\d{5}",c) for c in codes)
+    if (not codes or not all(re.fullmatch(r"[036]\d{5}|920\d{3}",c) for c in codes)
             or not date_of(start) or not date_of(end) or not START<=start<=end):
         raise ValueError("无效的分红查询条件")
     symbols=",".join(f'"{c}"' for c in codes)

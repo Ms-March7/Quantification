@@ -208,7 +208,7 @@ function editor(type,selected,hk){
   const fund=type==='funds'
   const groups=Object.fromEntries(extraOptions(type).map(k=>[k,fieldLabel(k,type,hk)]))
   return `<section class="qd-block qd-edit"><h3>股价旁的四项指标</h3>
-    <p>${fund?'ETF 单独保存。行情份额和份额市值可能滞后，日终数据以交易所披露为准。':'适用于沪深与港股。港股没有五档数据，部分指标会留空。'}选择重复指标会交换位置。</p>
+    <p>${fund?'ETF 单独保存。行情份额和份额市值可能滞后，日终数据以交易所披露为准。':'适用于沪深北与港股。港股没有五档数据，部分指标会留空。'}选择重复指标会交换位置。</p>
     <div class="qd-choices">${selected.map((k,i)=>`<label>位置 ${i+1}<select name="headline${i}">${opts(groups,k)}</select></label>`).join('')}</div>
     <div class="qd-tools"><button type="button" class="link" data-reset>恢复默认</button>
       <button type="button" class="btn primary" data-apply>应用到${fund?' ETF':'股票'}</button></div></section>`
@@ -218,7 +218,9 @@ export function showDetails(initial,type,selected,apply,status,history,peers){
   const code=initial.code.slice(2),fund=type==='funds',hk=initial.currency==='HKD'
   const enabled=!fund&&S.info?.valuationHistory
   const canRank=enabled&&!hk&&Object.values(S.info.blend?.pools||{}).some(pool=>pool.codes.includes(code))
-  const rankLink=canRank?`<a class="link" href="#strategies/blend/${code}" title="查看本地样本中的多因子排名">${icon('layers',14)}多因子排名</a>`:''
+  const full=enabled&&S.info.breadth&&(hk?'hk':'cn')
+  const target=full?full+'/'+code:canRank?code:''
+  const rankLink=target?`<a class="link" href="#strategies/blend/${esc(target)}" title="查看${full?(hk?'全港':'全 A'):'样本'}多因子排名">${icon('layers',14)}多因子排名</a>`:''
   let book=initial,part='main',reports,period=0,request=0,valuation,showCheck=false
   drawer(esc(initial.name)+' <small>'+esc(initial.code.toUpperCase())+'</small>'+rankLink,
     `<div id="quoteDetails" class="drawer-body" data-code="${code}">

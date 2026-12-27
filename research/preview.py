@@ -47,7 +47,7 @@ def history(code,day):
 def evaluate(book, *, at=None, preload=None):
     at=at or now()
     code=normalize(book["code"])[2:]
-    if len(code)!=6 or not code.startswith(("0","3","6")):
+    if len(code)!=6 or not code.startswith(("0","3","6","920")):
         raise ValueError("基金与港股仅展示价格和技术图表")
     overlay=book.get("overlay")
     if overlay is not None:

@@ -1,9 +1,12 @@
-"""Searchable Shanghai and Shenzhen equity names. No searches are sent off the machine."""
+"""Searchable Shanghai, Shenzhen and Beijing equity names. No searches are sent off the machine."""
 from __future__ import annotations
 
 import io
 import json
 import re
+import sqlite3
+import zlib
+from contextlib import closing
 import threading
 import time
 import unicodedata
@@ -46,9 +49,8 @@ def sh_names(blob):
     return out
 
 
-def sz_names(blob):
-    """Read just the listed A-share code, short name and legal name from the SZSE report."""
-    out={}
+def sz_sheet(blob, fields):
+    """Read selected columns only, for listings and dated name changes."""
     with zipfile.ZipFile(io.BytesIO(blob)) as z:
         file=z.getinfo("xl/worksheets/sheet1.xml")
         if file.file_size>16_000_000:
@@ -73,14 +75,18 @@ def sz_names(blob):
                     cells[key]=shared[int(value)] if cell.get("t")=="s" else value
                 if not columns:
                     header={v:k for k,v in cells.items()}
-                    code_key,short_key,full_key=(header[k] for k in ("A股代码","A股简称","公司全称"))
-                    columns=(code_key,short_key,full_key)
+                    columns=tuple(header[k] for k in fields)
                 else:
-                    code=cells.get(code_key,"")
-                    names=_words(cells.get(short_key),cells.get(full_key))
-                    if re.fullmatch("[03][0-9]{5}",code) and names:
-                        out[code]=names
+                    yield tuple(cells.get(k,"") for k in columns)
                 row.clear()
+
+
+def sz_names(blob):
+    out={}
+    for code,short,full in sz_sheet(blob,("A股代码","A股简称","公司全称")):
+        names=_words(short,full)
+        if re.fullmatch("[03][0-9]{5}",code) and names:
+            out[code]=names
     return out
 
 
@@ -89,16 +95,36 @@ def cninfo_names(blob):
     for r in json.loads(blob)["stockList"]:
         code=r.get("code","")
         words=_words(r.get("zwjc"),r.get("pinyin"))
-        if (r.get("category")=="A股" and re.fullmatch("[036][0-9]{5}",code)
+        if (r.get("category")=="A股" and re.fullmatch("[036][0-9]{5}|920[0-9]{3}",code)
                 and words and "退" not in words[0]):
             out[code]=words
     return out
+
+
+def _beijing():
+    # Reuse today's verified close roster when present. No market sync is started by search.
+    from . import breadth_store as cache
+    try:
+        if cache.location("cn").is_file():
+            with closing(cache.connect("cn")) as db:
+                if (cache.read(db,"status") or {}).get("date")==now().date().isoformat():
+                    rows=cache.read(db,"members") or {}
+                    stocks={k:[v[0]] for k,v in rows.items() if k.startswith("920") and v[1]=="BJ"}
+                    if len(stocks)>=200:
+                        return stocks
+    except (OSError,sqlite3.Error,ValueError,LookupError,TypeError,zlib.error):
+        pass
+    names=cninfo_names(fetch(CNINFO,timeout=5,compressed=True))
+    return {k:v for k,v in names.items() if k.startswith("920")}
 
 
 def _download(market):
     try:
         if market=="sh":
             data=sh_names(fetch(SSE,timeout=6,compressed=True,referer="https://www.sse.com.cn/assortment/stock/list/share/"))
+        elif market=="bj":
+            rows=_beijing()
+            return rows if len(rows)>=200 else {}
         elif market=="sz":
             data=sz_names(fetch(SZSE,timeout=6,compressed=True))
         else:
@@ -136,21 +162,21 @@ def directory():
         if time.monotonic()<_expires:
             if _cache:
                 return _cache
-            raise ValueError("沪深名称表暂不可用")
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            sh,sz=pool.map(_download,("sh","sz"))
+            raise ValueError("沪深北名称表暂不可用")
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            sh,sz,bj=pool.map(_download,("sh","sz","bj"))
         stale=[]
-        for market,part in (("沪市",sh),("深市",sz)):
+        for market,part,prefix in (("沪市",sh,"6"),("深市",sz,("0","3")),("北交所",bj,"920")):
             if part:
                 continue
             stale.append(market)
             previous=(_cache or {}).get("names",{})
-            part.update({k:v for k,v in previous.items() if k.startswith("6") == (market=="沪市")})
+            part.update({k:v for k,v in previous.items() if k.startswith(prefix)})
             if not part:
-                part.update({k:v for k,v in initials().items() if k.startswith("6") == (market=="沪市")})
-        names=sh|sz
+                part.update({k:v for k,v in initials().items() if k.startswith(prefix)})
+        names=sh|sz|bj
         _expires=time.monotonic()+(180 if stale else 6*3600)
         if not names:
-            raise ValueError("沪深名称表暂不可用")
+            raise ValueError("沪深北名称表暂不可用")
         _cache=dict(names=names,stale=stale,date=now().date().isoformat())
         return _cache

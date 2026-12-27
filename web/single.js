@@ -48,7 +48,7 @@ export function singleWarnings(result){
 function picker(code,choose){
   drawer('切换证券',`<div class="drawer-body one-lookup">
     <label class="search">${icon('search',16)}<input type="search" id="oneLookup" autocomplete="off" placeholder="股票、ETF 名称或代码" aria-label="搜索证券"></label>
-    <div id="oneOptions"></div></div>`,'沪深股票、港股和 ETF')
+    <div id="oneOptions"></div></div>`,'沪深北股票、港股和 ETF')
   const q=$('#oneLookup'),box=$('#oneOptions')
   function show(){
     const text=q.value.trim()
@@ -190,7 +190,7 @@ function renderRules(container,code,startModel,report,error,signal){
        ${!row&&report?'<div class="one-evidence" id="shortPreview"></div>':evidence(row,report)}
        ${rulesBlock(id)}
        <div class="one-end">${button('matchRow',code,'优选条件与滚动结果'+icon('right',14),'link')}
-        ${/^[036]/.test(code)&&!hk(code)?button('page','live/quote/'+code+'/day/study-'+id,icon('bars',15)+'在日 K 上看信号','link'):''}</div>`
+        ${/^(?:[036]|920)/.test(code)&&!hk(code)?button('page','live/quote/'+code+'/day/study-'+id,icon('bars',15)+'在日 K 上看信号','link'):''}</div>`
     if(row?.selected)proofPlot($('#proofPlot'),report,row.test)
     else if(!row&&report)availableHistory(id,$('#shortPreview'))
   }
@@ -307,7 +307,7 @@ function simulator(container,code,model,period,alive,signal){
     const outcome=r.signal==='G'?'入场条件触发':r.signal==='S'?'退出条件触发':'无新信号'
     const assumptions=market==='hk'?'港元名义仓位，允许碎股，未逐只拟合每手股数与汇率。':market==='etf'?
       '场内按 100 份整手买入，按交易价格结算。未模拟申赎、溢折价套利与基金特有的成交限制。':
-      '按沪深股票规则模拟费用和涨跌停限制，未还原排队成交。'
+      '按沪深北股票规则模拟费用和涨跌停限制，未还原排队成交。'
     const report=proof?.reasons?.length?[...new Set([r.warning,...proof.reasons].filter(Boolean))]:notes
     slot.innerHTML=`<section class="panel one-overview">
       <div class="one-title"><div class="one-dates">${tag(badge,'soft')}<b>${date(r.start)} – ${date(r.end)}</b>
@@ -394,7 +394,7 @@ export async function renderSingle(code,model,period,go){
   const req=new AbortController()
   S.disposePage=()=>req.abort()
   S.assetCode=code;S.assetModel=model
-  const fund=S.info.library?.funds[code],kind=hk(code)?'港股':fund||/^[15]/.test(code)?'ETF':'沪深股票'
+  const fund=S.info.library?.funds[code],kind=hk(code)?'港股':fund||/^[15]/.test(code)?'ETF':'沪深北股票'
   const heading=()=>esc(label(code))+(code===label(code)?'':'<small>'+code+'</small>')+icon('down',16)
   const title=(testing?'回测':'策略库')+action('choose','',heading(),'one-switch','aria-label="切换证券"')
   const rotation=['159516','588170','159995'].includes(code)?'test/rotation':'test/rotation/'+code

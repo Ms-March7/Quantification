@@ -11,7 +11,8 @@ import {chartLayouts} from './chartprefs.js'
 const scopes=chartLayouts.map(layout=>layout.id)
 const rootKey=k=>'gl.view.'+k
 const blendKey='gl.blend.v1'
-const controls=[blendKey,sectionKey,'gl.watch',folderKey,'gl.group','gl.period','gl.theme',layoutKey,pollKey,'gl.price',KEY,gridKey,choicesKey,...Object.values(starKeys),...scopes.map(rootKey)]
+const markets=['cn','hk'],regionKey=k=>blendKey+'.'+k
+const controls=[blendKey,...markets.map(regionKey),sectionKey,'gl.watch',folderKey,'gl.group','gl.period','gl.theme',layoutKey,pollKey,'gl.price',KEY,gridKey,choicesKey,...Object.values(starKeys),...scopes.map(rootKey)]
 
 // Read only the named keys that belong to the research desk, never the whole browser profile.
 export function preferences(store){
@@ -26,13 +27,14 @@ export function preferences(store){
   }
   const grid=read(gridKey,null),indices=read(choicesKey,null)
   const stars=Object.fromEntries(Object.entries(starKeys).map(([k,key])=>[k,read(key,[])]))
+  const breadth=Object.fromEntries(markets.map(k=>[k,read(regionKey(k),null)]).filter(([,p])=>p))
   const layout=read(layoutKey,null),sections=read(sectionKey,null),blend=read(blendKey,null)
   let group=store.getItem('gl.group')||'我的自选'
   if(/^u[a-z0-9]{5,32}$/.test(group)&&!sections?.some(r=>r.id===group)){
     const first=sections?.find(r=>r.show&&sectionGroup(r.id))
     group=first?sectionGroup(first.id):'我的自选'
   }
-  return {stars,...(blend?{blend}:{}),...(sections?{sections}:{}),...(layout?{layout}:{}),folders:read(folderKey,[]),poll:readPoll(store),...(indices?{indices}:{}),...(grid?{grid}:{}),watch:read('gl.watch',[...defaults]),group,
+  return {stars,...(Object.keys(breadth).length?{breadth}:{}),...(blend?{blend}:{}),...(sections?{sections}:{}),...(layout?{layout}:{}),folders:read(folderKey,[]),poll:readPoll(store),...(indices?{indices}:{}),...(grid?{grid}:{}),watch:read('gl.watch',[...defaults]),group,
     period:store.getItem('gl.period')||'line',theme:store.getItem('gl.theme')||'light',
     price:read('gl.price',{basis:'raw',marks:true}),plans:read(KEY,[]),charts}
 }
@@ -46,6 +48,10 @@ export function restore(store,next){
   const kept=new Set(next.watch)
   after.set(folderKey,JSON.stringify(previous.map(g=>({...g,codes:g.codes.filter(k=>kept.has(k))}))))
   after.set(blendKey,next.blend?JSON.stringify(next.blend):before.get(blendKey))
+  for(const k of markets){
+    const key=regionKey(k)
+    after.set(key,next.breadth?.[k]?JSON.stringify(next.breadth[k]):before.get(key))
+  }
   after.set(sectionKey,next.sections?JSON.stringify(next.sections):before.get(sectionKey))
   after.set(layoutKey,next.layout?JSON.stringify(next.layout):before.get(layoutKey))
   after.set(pollKey,next.poll?JSON.stringify(next.poll):before.get(pollKey))
@@ -146,11 +152,14 @@ function storageView(data,values){
         ${line('日线行情','market.sqlite3',num(S.info.bars,0)+' 根')}
         ${line('分红记录','actions.json.gz',b.actions?size(b.actions):'按需查询')}
         ${b.fundamentals?line('因子财报与市值','fundamentals.json.gz',size(b.fundamentals)):''}
+        ${b.breadth_cn?line('全 A 选股','breadth_cn.sqlite3',size(b.breadth_cn)):''}
+        ${b.breadth_hk?line('全港选股','breadth_hk.sqlite3',size(b.breadth_hk)):''}
         ${line('回测表格','reports/',data.reports?data.reports+' 份 · '+size(b.reports):'未生成')}
         ${line('自选名单','watchlist.json',b.watchlist?size(b.watchlist):'编辑后保存')}
         ${line('设置备份','settings.json',backed?size(b.settings):'未备份')}
         ${b.localOther?line('其他本地文件','',size(b.localOther)):''}
       </div>
+      ${b.breadth_cn||b.breadth_hk?'<p>全市场用量含更新中的临时文件。可在多因子选股的「数据与口径」按市场清理。</p>':''}
       <div class="storage-total"><span>项目共 ${mib(data.bytes)}</span>
         <span class="${data.free<=data.reserve?'warntext':''}">所在盘可用 ${free}</span></div>
     </section>
@@ -167,7 +176,7 @@ function storageView(data,values){
     </section>
     <section class="storage-tools">
       <h3>维护</h3>
-      ${op('check',icon('shield',19)+'<span><b>校验数据</b><small>核对日线、分派日期和因子财报缓存</small></span>'+icon('right',16),'menu-line')}
+      ${op('check',icon('shield',19)+'<span><b>校验数据</b><small>核对日线、分红、财报和全市场缓存</small></span>'+icon('right',16),'menu-line')}
       ${op('release',icon('refresh',18)+'<span><b>释放内存缓存</b><small>清空服务端计算缓存，保留文件与设置</small></span>'+icon('right',16),'menu-line')}
       <div id="storageStatus" aria-live="polite"></div>
       <p>分时、五档和页面回测仅驻留内存。磁盘余量接近 2 GiB 时暂停写入。浏览器下载的文件由你自行保存。</p>
@@ -228,6 +237,7 @@ export async function storageAction(action,button){
       await post('open')
     }else if(action==='release'){
       await post('release')
+      delete S.breadthResults
       status('已释放服务端缓存。下次打开图表或回测时会重新计算。')
     }else if(action==='check'){
       status('正在本机逐条核对，请稍候…')
@@ -238,8 +248,11 @@ export async function storageAction(action,button){
         missing:'未建分红索引，可按需查询',partial:'分红索引未覆盖完整样本',invalid:'分红索引校验失败'}
       const accounts={ok:`因子财报 ${num(r.companies,0)} 只，与日线截止日一致`,
         partial:'因子财报待更新，请在多因子选股页同步',invalid:'因子财报缓存校验失败，请先保留原文件'}
-      status(daily[r.daily]+'。'+rights[r.actions]+'。'+(accounts[r.fundamentals]?accounts[r.fundamentals]+'。':''),
-        r.daily!=='ok'||['invalid','partial'].includes(r.actions)||['invalid','partial'].includes(r.fundamentals))
+      const wide=Object.entries(r.breadth||{}).map(([k,v])=>(k==='hk'?'全港':'全 A')+
+        ({ok:'缓存正常',partial:'同步未完成',invalid:'缓存未通过校验'})[v]+'。').join('')
+      status(daily[r.daily]+'。'+rights[r.actions]+'。'+(accounts[r.fundamentals]?accounts[r.fundamentals]+'。':'')+wide,
+        r.daily!=='ok'||['invalid','partial'].includes(r.actions)||['invalid','partial'].includes(r.fundamentals)||
+        Object.values(r.breadth||{}).includes('invalid'))
     }else if(action==='save'||action==='restore'){
       const revision=S.info.storage.revision
       let current

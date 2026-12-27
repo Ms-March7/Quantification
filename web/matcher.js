@@ -44,7 +44,7 @@ export function pickSecurity(){
   css(ctx.host,`<div class="match-picker">
     <label class="match-find">${icon('search',18)}<input id="matchQuery" type="search" aria-label="查找股票或 ETF" autocomplete="off" placeholder="输入名称、代码或拼音首字母"></label>
     <p id="matchScope"></p><div id="matchChoices"></div>
-    <small>仅比较所选证券的择时策略，支持沪深股票、ETF 和港股。</small></div>`)
+    <small>仅比较所选证券的择时策略，支持沪深北股票、ETF 和港股。</small></div>`)
   const field=$('#matchQuery'),choices=$('#matchChoices')
   let active=-1
   function render(){

@@ -59,7 +59,7 @@ export async function valuationData(code,key,basis='source',signal){
 export function peersFor(book,books){
   const hk=book.code.startsWith('hk'),selected=new Map()
   for(const b of [book,...books]){
-    if(!b||b.offline||b.refreshFailed||!positive(b.last)||!(hk?/^hk[0-9]{5}$/:/^(sh6|sz[03])[0-9]{5}$/).test(b.code))continue
+    if(!b||b.offline||b.refreshFailed||!positive(b.last)||!(hk?/^hk[0-9]{5}$/:/^(?:(?:sh6|sz[03])[0-9]{5}|bj920[0-9]{3})$/).test(b.code))continue
     const code=b.code.slice(2)
     if(!selected.has(code))selected.set(code,{code,name:b.name||code})
     if(selected.size===6)break
@@ -73,7 +73,7 @@ export function listComparison(book,books,key){
   const entries=new Map()
   for(const b of books){
     if(!b||b.offline||b.refreshFailed||!positive(b.last)||!positive(b[key])||b.quote_at?.slice(0,10)!==day)continue
-    if(!(hk?/^hk[0-9]{5}$/:/^(sh6|sz[03])[0-9]{5}$/).test(b.code))continue
+    if(!(hk?/^hk[0-9]{5}$/:/^(?:(?:sh6|sz[03])[0-9]{5}|bj920[0-9]{3})$/).test(b.code))continue
     entries.set(b.code,b[key])
   }
   if(entries.size<3||entries.get(book.code)!==book[key])return null
@@ -191,7 +191,7 @@ function comparison(book,books,key,last,source){
   const dateText=stamp?stamp.slice(0,16).replace('T',' '):''
   const list=listComparison(book,books,key)
   const peers=list?`<div class="vq-list">
-    <span>当前列表中位数（${hk?'港股':'沪深'}）<b>${multiple(list.median)}</b></span>
+    <span>当前列表中位数（${hk?'港股':'沪深北'}）<b>${multiple(list.median)}</b></span>
     <span>由低到高 <b>${list.rank} / ${list.n}</b></span></div>`:''
   const mismatch=Number.isFinite(value)&&Number.isFinite(last.value)&&multiple(value)!==multiple(last.value)
   const aligned=stamp?.slice(0,10)===last.day&&book.last===last.price
@@ -211,7 +211,7 @@ function result(data,key,points,hk,notice){
   const rankNote=rank==null?reason:n+' 个可比日'
   const url=hk?'https://gushitong.baidu.com/stock/hk-'+data.code:'https://data.eastmoney.com/gzfx/detail/'+data.code+'.html'
   const basis=hk?'港股估值采用百度股市通原值，只保留能匹配腾讯不复权日线且有成交的日期。市现率沿用来源口径。':
-    '沪深市净率采用最近一期净资产。滚动市盈率、市销率和经营现金流市现率采用过去十二个月数据，静态市盈率采用年度数据。'
+    '沪深北市净率采用最近一期净资产。滚动市盈率、市销率和经营现金流市现率采用过去十二个月数据，静态市盈率采用年度数据。'
   const controls=key==='pb'&&!hk&&S.info?.disclosedPB?`<div class="vq-basis" role="group" aria-label="市净率口径">
     <button type="button" data-basis="notice" aria-pressed="${notice}">按公告日</button>
     <button type="button" data-basis="source" aria-pressed="${!notice}">行情源</button></div>`:''

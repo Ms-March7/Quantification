@@ -132,7 +132,7 @@ def parse(raw, key, *, closed=None):
 
 
 def download(code, end, start="2021-01-01", *, limit=2_000_000, closed=None):
-    if not re.fullmatch(r"[01356]\d{5}|hs300", code):
+    if not re.fullmatch(r"[01356]\d{5}|920\d{3}|hs300", code):
         raise ValueError("unsupported market")
     key = "zs_000300" if code == "hs300" else "cn_" + code
     start=dt.date.fromisoformat(start).strftime("%Y%m%d")

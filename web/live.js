@@ -176,7 +176,7 @@ function groupNav(){
     <label title="在当前分组显示港股，名称搜索始终包含港股">
       <input id="showHK" type="checkbox" ${checked?'checked':''}>显示港股${count&&!inMarket()?'<small>'+count+'</small>':''}
     </label>${checked&&count&&count<L.total?
-      `<button data-a="market" data-v="${only?'all':'hk'}" aria-pressed="${only}" title="${only?'恢复沪深与港股':'只看当前分组中的港股'}">只看港股</button>`:''}
+      `<button data-a="market" data-v="${only?'all':'hk'}" aria-pressed="${only}" title="${only?'恢复 A 股与港股':'只看当前分组中的港股'}">只看港股</button>`:''}
     </div>`
   const ix=!!I.items.length
   if(!globalThis.GuanlanMobile){
@@ -246,7 +246,7 @@ export async function memberDirectory(market){
   if(hongkong)await loadHKNames(true)
   else await finder.load(L)
   const source=hongkong?L.hkNames:L.cnNames
-  if(!source)throw Error((hongkong?'港股':'沪深')+'名录暂不可用，请尝试其他范围或用代码添加。')
+  if(!source)throw Error((hongkong?'港股':'沪深北')+'名录暂不可用，请尝试其他范围或用代码添加。')
   const items=Object.keys(source).filter(k=>valid(k)&&hk(k)===hongkong).sort()
     .map(code=>({code,name:source[code][0]||code}))
   return {items,partial:hongkong?HK.stale:L.cnPartial}
@@ -507,7 +507,7 @@ function mobileList(){
 }
 function searchInput(){
   if(I.items.length)return `<form id="addStock" class="search company-find">${icon('search',16)}
-    <input id="watchInput" type="search" aria-label="输入公司名称、拼音首字母或证券代码" placeholder="${wide()?'名称、代码或拼音':'名称或代码'}" title="也可输入沪深股票拼音首字母" maxlength="48" autocomplete="off" aria-controls="suggest" aria-expanded="false">
+    <input id="watchInput" type="search" aria-label="输入公司名称、拼音首字母或证券代码" placeholder="${wide()?'名称、代码或拼音':'名称或代码'}" title="也可输入沪深北股票拼音首字母" maxlength="48" autocomplete="off" aria-controls="suggest" aria-expanded="false">
     <button type="button" data-a="addSearch" aria-label="加入自选" title="加入自选">${icon('plus',17)}</button>
     <div id="suggest" aria-label="匹配结果" hidden></div></form>`
   return `<form id="addStock" class="search">${icon('search',16)}<input id="watchInput" type="search" aria-label="输入沪深六位代码、港股五位代码或名称" placeholder="代码或名称" maxlength="24" autocomplete="off">
@@ -670,7 +670,7 @@ function liveStudy(){
 const showSignals=()=>!!L.trial||L.cfg.signals
 // 临时试看只改变当前渲染，不写入 gl.view.day，也不改组合研究参数。
 export function tryStudy(code,model){
-  if(!/^[036]\d{5}$/.test(code)||!Object.hasOwn(S.info.trends,model))return
+  if(!/^(?:[036]\d{5}|920\d{3})$/.test(code)||!Object.hasOwn(S.info.trends,model))return
   $('#drawer').close()
   if(S.page!=='live'||!L.detail||L.selected!==code){
     location.hash='#live/quote/'+code+'/day/study-'+model
@@ -1342,7 +1342,7 @@ export async function addTicker(k){
     }
     k=candidates[0]?.[0]
   }
-  if(!valid(k)){notify(includeHK()?'请输入名称、沪深六位或港股五位代码':'输入沪深代码或名称，勾选“显示港股”可搜港股名称');return}
+  if(!valid(k)){notify(includeHK()?'请输入名称、沪深北六位或港股五位代码':'输入沪深北代码或名称，勾选“显示港股”可搜港股名称');return}
   $('#suggest').hidden=true
   input.value=''
   if(L.watch.includes(k)){select(k);return}
@@ -1529,7 +1529,7 @@ export function liveAction(action,v){
     }
     case 'compareListValues':{
       if(!S.info.disclosedPB||!wide())return
-      const picks=watchOrder().filter(k=>valid(k)&&(hk(k)||/^[036]/.test(k))).slice(0,6)
+      const picks=watchOrder().filter(k=>valid(k)&&(hk(k)||/^(?:[036]|920)/.test(k))).slice(0,6)
         .map(code=>({code,name:L.books.get(code)?.name||securityName(code)||code}))
       const epoch=S.epoch,order=viewGrid().order
       const key=['pe','pe_static'].includes(order)?order:'pb'
@@ -1752,7 +1752,7 @@ export function renderLive(){
     redrawStudy()
     if(e.currentTarget.open||needsTrace())preview(liveBook())
   })
-  const temporary=lookup&&id==='day'&&/^[036]\d{5}$/.test(p)&&child?.startsWith('study-')&&!S.info.mobile?child.slice(6):''
+  const temporary=lookup&&id==='day'&&/^(?:[036]\d{5}|920\d{3})$/.test(p)&&child?.startsWith('study-')&&!S.info.mobile?child.slice(6):''
   if(!listing())configure(Object.hasOwn(S.info.trends,temporary)?{model:temporary,period:'day',skip:0}:null)
   S.stopViewer=bindViewer($('.middle'),{
     state:()=>({scope:L.period,cfg:listing()?null:L.cfg,view:liveView(),fund:fund(),hk:selectedHK()}),move,apply,
