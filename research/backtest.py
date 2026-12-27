@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
-from .indicators import market
+from .indicators import panel_for
 from . import factors
 from .rules import FACTORS
 from .rules import (DELIST, MERGER, Settings, block_reason, costs, eligible, qualifies,
@@ -78,7 +78,7 @@ def run(cfg=Settings(), panel=None):
     if factor:
         reviews = (factors.rankings(cfg.model,cfg.scope) if panel is None
                    else factors.build(panel,cfg.model,cfg.scope))
-    panel = panel or market()
+    panel = panel or panel_for(cfg.model)
     days = [d for d in panel.days if cfg.start<=d<=cfg.end]
     if len(days)<2:
         raise ValueError("区间内至少需要两个交易日")

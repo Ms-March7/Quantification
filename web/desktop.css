@@ -1,5 +1,6 @@
 .quote-age{font-size:11px;color:var(--warn);background:var(--warnbg);padding:2px 4px;margin-left:5px;border-radius:4px;white-space:nowrap}
 .desktop .q-table .q-quote_at{white-space:nowrap}
+.desktop .q-note .q-dates{font-weight:560;color:var(--mid);font-variant-numeric:tabular-nums;white-space:nowrap}
 .desktop .watchrow .stockname small:has(.quote-age){overflow:visible;font-size:10.5px}
 .desktop .watchrow .quote-age{margin-left:3px;padding:0 2px}
 /* Shared desktop palette and navigation. Native editions keep their own chrome. */
@@ -129,7 +130,8 @@
 .q-table.q-compact .stockname b,.q-table.q-compact .q-price{font-size:14px}
 .q-table.q-compact .q-change span{padding-block:2px;font-size:13px}
 .q-table.q-compact .day-range{margin-top:3px}
-.q-options.q-layout{grid-template-columns:repeat(2,1fr)}
+.q-options.q-layout{grid-template-columns:repeat(3,1fr)}
+@media(max-width:450px){.q-options.q-layout{grid-template-columns:repeat(2,1fr)}}
 @media(min-width:721px){
   .desktop .panel{border-radius:12px}
   .desktop .segment{padding:3px;border-radius:8px;background:var(--sunken)}

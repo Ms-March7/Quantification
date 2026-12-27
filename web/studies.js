@@ -1,5 +1,5 @@
 // Daily prices stay in this dialog. No second market database or saved backtest payloads.
-import {S,$,$$,api,css,drawer,esc,icon,loading,empty,opts,pct,tone,date} from './ui.js'
+import {S,$,$$,outcomeLabels,api,css,drawer,esc,icon,loading,empty,opts,pct,num,tone,date} from './ui.js'
 import {plot,watchPlot,line,txt,dot,grid,dash,ticks,path,poly,pos} from './plots.js'
 import {studyContext,loadStarNames,loadMatchNames,matchNames,starName} from './live.js'
 import {personal,valid} from './watchlist.js'
@@ -198,14 +198,21 @@ export function batchSources(context,watch){
     sources.unshift({id:'view',name:context.title+' · 当前列表',codes})
   return sources
 }
-function batchRow(d){
-  const chosen=d.rows?.find(r=>r.passed)
-  const status=labels[d.state],names=d.picked?.map(k=>S.info.models[k]||k)||[]
+export function batchChoices(d,filter='all'){
+  if(d.state!=='ok')return []
+  return (d.rows||[]).filter(r=>r.passed&&(filter==='all'||filter==='passed'||
+    r.outcome===filter||r.outcome==='both'))
+}
+
+function batchRow(d,choices){
+  const chosen=choices[0]
+  const status=outcomeLabels[chosen?.outcome]||labels[d.state],names=choices.map(r=>S.info.models[r.model]||r.model)
+  const hint=chosen?'相对持有，收益差 '+num((chosen.total-d.hold)*100)+' 个百分点，最大回撤差 '+num((chosen.drawdown-d.holdDrawdown)*100)+' 个百分点':''
   const reason=d.state==='short'?`可评估 ${d.available} / ${d.minEvaluation} 日`:d.reason||d.warning||''
   const model=names.length?esc(names[0])+(names.length>1?' <small>等 '+names.length+' 套</small>':''):esc(reason)
   const note=d.split?date(d.split)+' — '+date(d.end):d.end?'截至 '+date(d.end):'—'
   return `<td>${action('detail',esc(titleOf(d.code)),'link',d.code)}<small>${esc(d.code)}</small></td>
-    <td><span class="batch-status ${d.state}">${status}</span></td>
+    <td><span class="batch-status ${d.state} ${chosen?.outcome||''}" title="${esc(hint)}">${status}</span></td>
     <td class="batch-choice" title="${esc(names.join('、')||reason)}">${model}</td>
     <td>${chosen?change(chosen.total):'—'}</td><td>${chosen?pct(-chosen.drawdown):'—'}</td><td>${change(d.hold)}</td>
     <td>${note}<small>${d.models?d.models+' 套 · 评估 '+d.available+' 日':''}</small></td>
@@ -239,22 +246,32 @@ export function showBatch(resume=false){
     </div>
     <div class="batch-progress"><i></i></div>
     <div id="batchStats" aria-live="polite"></div>
-    <div class="batch-body"><table><thead><tr><th>证券</th><th>结果</th><th>首个通过策略 / 原因</th><th>验证收益</th><th>最大回撤</th><th>同期持有</th><th>验证区间</th><th></th></tr></thead><tbody></tbody></table>
+    <div class="batch-body"><table><thead><tr><th>证券</th><th><select aria-label="按验证结果筛选" id="batchFilter">
+      <option value="all">全部结果</option><option value="passed">只看通过</option>
+      <option value="return">收益领先</option><option value="risk">回撤改善</option>
+      </select></th><th>首个通过策略 / 原因</th><th>验证收益</th><th>最大回撤</th><th>同期持有</th><th>验证区间</th><th></th></tr></thead><tbody></tbody></table>
       <div id="batchEmpty"></div><div id="batchPreview" hidden></div></div>
-    <div class="study-note">前约 70% 初筛，后约 30% 验证。按初筛顺序列出首个通过策略的验证表现，各股起止日可能不同。点击行查看全部策略及费用假设。<br>自动模式优先用扩展库，历史不足时回退到原版。缺少日线时会联网读取，结果只保留在本页，不构成投资建议。</div>`)
+    <details class="study-note batch-method"><summary>验证口径 <span>前约 70% 初筛，后约 30% 验证 · 各股区间可能不同</span></summary>
+      <p>按初筛顺序显示首套符合筛选条件的策略。收益领先指超过同期持有。回撤改善指相对减少至少 20% 且减少至少 2 个百分点。两项改善计入两类。</p>
+      <p>自动模式优先使用扩展库，历史不足时回退到原版。缺少日线时联网读取。结果只留在本页，不构成投资建议。</p>
+    </details>`)
   const root=ctx.root,body=$('tbody',root),box=$('.batch-body',root)
   const group=$('#batchGroup',root),period=$('#batchPeriod',root),catalog=$('#batchCatalog',root)
   const sources=resume&&lastBatch?lastBatch.sources:batchSources(studyContext(),personal)
-  const plan=resume&&lastBatch?lastBatch:{sources,id:sources[0].id,options:{period:'default',catalog:'auto'},codes:sources[0].codes,done:new Map(),only:false}
+  const plan=resume&&lastBatch?lastBatch:{sources,id:sources[0].id,options:{period:'default',catalog:'auto'},codes:sources[0].codes,done:new Map(),filter:'all'}
   lastBatch=plan
   css(group,opts(Object.fromEntries(sources.map(s=>[s.id,s.name+' · '+s.codes.length+' 只'])),plan.id))
   css(period,opts(periods,plan.options.period));css(catalog,opts(catalogs,plan.options.catalog))
+  const filter=$('#batchFilter',root)
+  filter.value=plan.filter
   function insert(d){
     const tr=body.insertRow()
     tr.dataset.code=d.code
     tr.dataset.state=d.state
-    tr.hidden=plan.only&&d.state!=='ok'
-    tr.innerHTML=batchRow(d)
+    const choices=batchChoices(d,plan.filter)
+    tr.hidden=plan.filter!=='all'&&!choices.length
+    tr.dataset.model=choices[0]?.model||''
+    tr.innerHTML=batchRow(d,choices)
   }
   const source=()=>sources.find(s=>s.id===plan.id).codes
   const preview=$('#batchPreview',root)
@@ -276,6 +293,7 @@ export function showBatch(resume=false){
     if(result)insert(result)
     const done=plan.done.size,n=plan.codes.length,running=ctx.tasks.has('batch')
     const results=[...plan.done.values()],passed=results.filter(d=>d.state==='ok').length
+    const leading=results.filter(d=>batchChoices(d,'return').length).length
     const errors=results.filter(d=>d.state==='error').length
     const hint=code?'正在验证 '+esc(titleOf(code)):done===n&&n?'已完成':running?'计算中':done?'已暂停':'待开始'
     $('.batch-progress i',root).style.width=(n?done/n*100:0)+'%'
@@ -287,8 +305,8 @@ export function showBatch(resume=false){
     css($('#batchStats',root),picking?
       `<strong>已选 ${n} / ${source().length} 只</strong><span>勾选本轮要验证的证券，不修改自选</span>`+
         (source().length?action('select',all?'清空选择':'全选','link'):''):
-      `<strong>${hint}　${done} / ${n}</strong><span>通过 ${passed} 只${errors?' · '+errors+' 只读取失败':''}</span>`+
-      (running?'':action('pick','重新选股','link'))+action('filter',plan.only?'显示全部':'只看通过','link')+
+      `<strong>${hint}　${done} / ${n}</strong><span>通过 ${passed} 只 · 收益领先 ${leading} 只${errors?' · '+errors+' 只读取失败':''}</span>`+
+      (running?'':action('pick','重新选股','link')) +
       (errors&&!running?action('retry','重试失败项','link'):''))
     const control=running?'暂停':!done?'开始优选':done<n?'继续优选':'重新优选'
     const controls=$('#batchControls',root)
@@ -298,7 +316,7 @@ export function showBatch(resume=false){
     }
     $('button',controls).disabled=!n
     for(const el of [group,period,catalog])el.disabled=running
-    const msg=!source().length?'这个分组还没有股票':running&&!done?'正在读取日线…':plan.only&&!passed?'当前结果中还没有通过的证券':''
+    const msg=!source().length?'这个分组还没有股票':running&&!done?'正在读取日线…':plan.filter!=='all'&&!results.some(d=>batchChoices(d,plan.filter).length)?'暂无符合条件的证券':''
     css($('#batchEmpty',root),msg?empty(msg):'')
   }
   function pause(){
@@ -321,6 +339,10 @@ export function showBatch(resume=false){
     }
   }
   root.onchange=e=>{
+    if(e.target===filter){
+      plan.filter=filter.value
+      rebuild();box.scrollTop=0;update();return
+    }
     if(ctx.tasks.has('batch'))return
     if(preview.contains(e.target)){
       plan.codes=$$('input:checked',preview).map(el=>el.value)
@@ -330,7 +352,7 @@ export function showBatch(resume=false){
       plan.id=group.value;plan.codes=source();renderPreview()
     }
     plan.options={catalog:catalog.value,period:period.value}
-    plan.done.clear();plan.only=false
+    plan.done.clear();plan.filter=filter.value='all'
     rebuild();update()
   }
   root.onclick=async e=>{
@@ -341,20 +363,15 @@ export function showBatch(resume=false){
       renderPreview();update();return
     }
     if(op==='pick'){
-      plan.done.clear();plan.only=false;box.scrollTop=0
+      plan.done.clear();plan.filter=filter.value='all';box.scrollTop=0
       rebuild();renderPreview();update();return
     }
-    if(op==='filter'){
-      plan.only=!plan.only
-      for(const tr of body.rows)tr.hidden=plan.only&&tr.dataset.state!=='ok'
-      update();return
-    }
-    const code=e.target.closest('tr[data-code]')?.dataset.code
+    const row=e.target.closest('tr[data-code]'),code=row?.dataset.code
     if(!code)return
     plan.scroll=box.scrollTop
     pause()
     const matcher=await import('./matcher.js')
-    if(active(ctx))matcher.showMatcher({code,name:titleOf(code)},plan.options,{fromBatch:true,tab:'curve'})
+    if(active(ctx))matcher.showMatcher({code,name:titleOf(code)},plan.options,{fromBatch:true,tab:'curve',key:row.dataset.model})
   }
   rebuild();update()
   box.scrollTop=plan.scroll||0

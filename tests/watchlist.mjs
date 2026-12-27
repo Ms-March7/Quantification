@@ -11,7 +11,7 @@ import {pollDelay,preferredPeriod,liveAction} from '../web/live.js'
 import {members} from '../web/watchlist.js'
 import {folderPlan} from '../web/folders.js'
 import {aligned,batchSources,evaluateBatch} from '../web/studies.js'
-import {freshness} from '../web/watchgrid.js'
+import {freshness,gridFooter} from '../web/watchgrid.js'
 import {profile} from '../web/chartprefs.js'
 import {selectedIndices,moveIndex,choicesKey,readChoices,saveChoices,lookUp,makeCompanies,searchMenu} from '../web/markettools.js'
 import {bindOrder,indexStars,mergeOrder,moveItem,StarList,starButton,starKeys,strategyStars} from '../web/stars.js'
@@ -820,4 +820,276 @@ test('Batch selection respects scope, no stock-count cap, and pause/resume keeps
 test('Quick search exposes all desktop research tools',()=>{
   for(const [word,key] of [['分组','folders'],['走势对比','compareQuotes'],['批量优选','batchMatch'],['看板布局','layout']])
     assert.ok(quickResults(word,{}).some(r=>r.key===key))
+})
+
+import {quoteAge,quoteIssue,acceptQuote,recordPacket,usableTick,snapshotDays} from '../web/quoteclock.js'
+
+test('Quote age advances during a hung poll, starting at the server delivery time',()=>{
+  const b={code:'sh600000',trading:true,age_s:2,last:10,quote_at:'2026-12-25T10:12:30+08:00',flags:[]}
+  recordPacket({books:[b],received:'2026-12-25T10:12:32+08:00',served_at:'2026-12-25T10:12:34+08:00'},100)
+  assert.equal(quoteAge(b,100),4)
+  assert.equal(quoteIssue(b,11100),'')
+  assert.equal(usableTick(b,11100),true)
+  assert.equal(quoteIssue(b,11101),'滞后 16 秒')
+  assert.equal(usableTick(b,11101),false)
+  assert.match(freshness(b,60100),/滞后 1 分/)
+  recordPacket({books:[b]},60100)
+  assert.equal(quoteAge(b,61100),65)
+  assert.equal(quoteIssue({...b,trading:false,age_s:6000}),'')
+  for(const extra of [{offline:true},{index:true},{trading:false},{refreshFailed:true},{age_s:-3},{flags:['节假日未核']},{last:0},{delayed:true}]){
+    assert.equal(usableTick({...b,...extra}),false)
+  }
+})
+
+test('Regressed times retain the complete newer book until quotes recover',()=>{
+  const b={code:'sh600000',trading:true,age_s:2,last:10,prev:9,volume:125,quote_at:'2026-12-25T10:12:30+08:00',flags:[]}
+  recordPacket({books:[b]},0)
+  const old={...b,quote_at:'2026-12-25T10:12:24+08:00',last:8,volume:20}
+  const held=acceptQuote(old,b,1000)
+  assert.deepEqual([held.last,held.volume,held.quote_at],[10,125,b.quote_at])
+  assert.equal(quoteIssue(held,2000),'待核')
+  assert.equal(usableTick(held,2000),false)
+  const repeated=acceptQuote({...b},held,18000)
+  assert.equal(quoteAge(repeated,18000),20)
+  assert.equal(usableTick(repeated,18000),false)
+  const next=acceptQuote({...b,quote_at:'2026-12-25T10:12:57+08:00'},held,26000)
+  assert.equal(usableTick(next,26000),true)
+  assert.deepEqual(b.flags,[])
+})
+
+import {minuteSlot,minuteSeries,seedMinutes,sparkHTML,addTick,MinuteView} from '../web/sparkline.js'
+test('Mini charts retain the session date, skip lunch and only connect observed minutes',()=>{
+  assert.equal(minuteSlot('11:30',false)+1,minuteSlot('13:00',false))
+  assert.equal(minuteSlot('12:00',true)+1,minuteSlot('13:00',true))
+  assert.equal(minuteSlot('12:00',false),-1)
+  assert.equal(minuteSlot('16:00',false),-1)
+  assert.equal(minuteSlot('16:00',true),331)
+  const s=minuteSeries('2026-12-25',false)
+  const tape={date:s.day,period:'line',rows:[{time:'09:30',c:5},{time:'09:31',c:6},{time:'09:32',c:NaN}]}
+  assert.equal(seedMinutes(s,{...tape,date:'2026-12-24'}),false)
+  assert.equal(sparkHTML(s,5),'')
+  assert.equal(seedMinutes(s,tape),true)
+  assert.equal(s.points.size,2)
+  const b={last:4,prev:5,age_s:1,trading:true,quote_at:s.day+'T09:31:46+08:00'}
+  addTick(s,b);seedMinutes(s,tape)
+  assert.equal(s.points.get(1).price,4)
+  addTick(s,{...b,last:20,age_s:40})
+  assert.equal(s.points.get(1).price,4)
+  assert.match(sparkHTML(s,5),/mini-line down/)
+  assert.doesNotMatch(sparkHTML(s,0),/NaN|Infinity|mini-ref/)
+  addTick(s,{...b,quote_at:s.day+'T09:57:00+08:00'})
+  assert.match(sparkHTML(s,5),/部分时段缺报/)
+  assert.doesNotMatch(sparkHTML(s,5),/mini-area/)
+})
+test('Mini column stays behind price and percentage and never alters sort keys',()=>{
+  const g=gridOptions()
+  assert.equal(g.showSpark,true)
+  const h=gridHead(g,false,true)
+  assert.ok(h.indexOf('分时走势')>h.indexOf('涨跌幅'))
+  assert.doesNotMatch(gridHead(g,false,false),/分时走势/)
+  assert.equal(gridOptions({showSpark:false}).showSpark,false)
+  assert.doesNotMatch(fields(g).join(),/spark/)
+  const view=new MinuteView()
+  for(let n=0;n<170;n++)view.entry(String(600000+n),'2026-12-25')
+  assert.equal(view.cache.size,96)
+  const r=view.entry('600169','2026-12-26')
+  assert.equal(r.points.size,0)
+  assert.equal(view.cache.size,96)
+})
+
+import {AlertDesk,alertKey,ruleKey,readRules,validRule,averagesFor,inspectTick} from '../web/alerts.js'
+
+const ruleOf=(kind='above',value=10)=>({code:'600000',name:'样本',kind,value,enabled:true})
+const freshBook=(last=10,second=0,extra={})=>({
+  code:'sh600000',name:'样本',last,prev:10,flags:[],trading:true,age_s:1,
+  quote_at:'2026-12-25T10:05:'+String(second).padStart(2,'0')+'+08:00',...extra})
+const priceHistory={code:'600000',nextSession:'2026-12-25',rows:[20,20,20,20].map((p,i)=>['2026-12-'+(21+i),p])}
+
+function deskSetup(read=()=>{throw Error('unexpected request')}){
+  const store=new Map(),hits=[]
+  const storage={setItem:(k,v)=>store.set(k,v),getItem:k=>store.get(k)??null}
+  const context={enabled:()=>true,watch:()=>['600000'],book:()=>null,delay:()=>5,
+    schedule:()=>50000,hit:rows=>hits.push(...rows)}
+  const desk=new AlertDesk(read)
+  desk.setup(context,storage)
+  return {desk,context,storage,hits,store}
+}
+test('Price and percentage thresholds are inclusive in both directions and require a valid fresh quote',()=>{
+  for(const [kind,n,last] of [['above',9,9],['below',11,11],['gain',3,10.3],['loss',3,9.7]]){
+    const rule=ruleOf(kind,n)
+    assert.ok(inspectTick(rule,freshBook(last)).hit)
+    for(const extra of [{age_s:20},{index:true},{offline:true},{trading:false},{refreshFailed:true},
+      {delayed:true},{flags:['来源时间倒退']},{code:'hk00700'},{quote_at:'?'}]){
+      assert.equal(inspectTick(rule,freshBook(last,1,extra)),null)
+    }
+    const s=inspectTick(rule,freshBook(last,3)).sample
+    assert.equal(inspectTick(rule,freshBook(last,3),s),null)
+    assert.equal(inspectTick(rule,freshBook(last,2),s),null)
+  }
+  assert.equal(inspectTick(ruleOf('gain',1),freshBook(12,2,{prev:0})),null)
+  assert.equal(inspectTick(ruleOf('loss',3),freshBook(9.71)).hit,false)
+  assert.ok(inspectTick({...ruleOf('below',400),code:'00700'},
+    freshBook(385,3,{code:'hk00700',flags:['港股行情可能延迟']})).hit)
+})
+test('MA cross uses N-1 adjusted closes plus one fresh price, never an isolated tick or a missing session',()=>{
+  const day='2026-12-25',base=averagesFor('600000',day,priceHistory)
+  assert.deepEqual(base.sums,{5:4})
+  for(const extra of [{nextSession:'2026-12-26'},{code:'00700'},{warning:'日线缺失'},
+    {rows:[[day,11]]},{rows:[[day,0]]},{rows:priceHistory.rows.slice().reverse()}]){
+    assert.equal(averagesFor('600000',day,{...priceHistory,...extra}),null)
+  }
+  for(const [kind,a,b] of [['crossUp',9,11],['crossDown',11,9]]){
+    const rule=ruleOf(kind,5)
+    const first=inspectTick(rule,freshBook(a,1),null,base)
+    assert.equal(first.hit,false)
+    assert.equal(first.level,(40+a)/5)
+    const next=inspectTick(rule,freshBook(b,4),first.sample,base)
+    assert.equal(next.hit,true)
+    assert.equal(inspectTick(rule,freshBook(b,6),next.sample,base).hit,false)
+    assert.equal(inspectTick(rule,freshBook(b,8),{...first.sample,t:first.sample.t-120000},base).hit,false)
+    assert.equal(inspectTick(ruleOf(kind,20),freshBook(b,6),next.sample,base),null)
+  }
+})
+test('Only the latest version of an armed rule fires once, and it remains off after reopening',()=>{
+  const {desk,hits,context,storage,store}=deskSetup()
+  const r=ruleOf(),key=ruleKey(r)
+  assert.equal(store.size,0)
+  desk.add(r)
+  assert.throws(()=>desk.add(r),/已开启/)
+  assert.equal(store.size,1)
+  const another=new AlertDesk()
+  another.setup(context,storage)
+  desk.observe([freshBook(9,0)])
+  desk.observe([freshBook(11,1,{age_s:65})])
+  assert.equal(hits.length,0)
+  desk.observe([freshBook(10,2)])
+  desk.observe([freshBook(12,3)])
+  another.observe([freshBook(12,3)])
+  assert.equal(hits.length,1)
+  assert.equal(desk.armed(r.code),false)
+  assert.equal(readRules(store.get(alertKey))[0].hit.price,10)
+  const fresh=new AlertDesk()
+  fresh.setup(context,storage)
+  assert.equal(fresh.armed(r.code),false)
+  fresh.change(key,'on')
+  fresh.observe([freshBook(11,2)])
+  assert.equal(hits.length,1)
+  fresh.observe([freshBook(11,3)])
+  assert.equal(hits.length,2)
+  fresh.change(key,'on');fresh.change(key,'off')
+  fresh.observe([freshBook(11,5)])
+  assert.equal(hits.length,2)
+  fresh.change(key,'delete')
+  assert.deepEqual(fresh.rules,[])
+  for(const r of [ruleOf('bad'),ruleOf('gain',0),ruleOf('loss',120),ruleOf('crossUp',9),{...ruleOf(),code:'<>0000'}]){
+    assert.equal(validRule(r),false)
+  }
+  assert.deepEqual(readRules('oops'),[])
+})
+test('Missing or paused intervals reset a pending crossing, daily history stays in memory',async()=>{
+  const calls=[]
+  const {desk,context,hits}=deskSetup(async path=>{calls.push(path);return priceHistory})
+  desk.add(ruleOf('crossUp',5))
+  desk.observe([freshBook(9,1)])
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(desk.ticks.size,1)
+  desk.missing(['600000'])
+  desk.observe([freshBook(11,2)])
+  assert.equal(hits.length,0)
+  desk.observe([freshBook(9,3)])
+  context.enabled=()=>false
+  desk.sync()
+  desk.observe([freshBook(11,4)])
+  context.enabled=()=>true
+  desk.sync()
+  desk.observe([freshBook(11,5)])
+  assert.equal(hits.length,0)
+  desk.observe([freshBook(9,6)])
+  desk.observe([freshBook(11,7)])
+  assert.equal(hits.length,1)
+  assert.deepEqual(calls,['closes?code=600000'])
+  assert.equal(desk.bases.size,0)
+})
+test('Only armed off-list codes are polled, and leaving the board cancels late replies',async()=>{
+  const calls=[]
+  let finish,signal
+  const {desk,hits,context}=deskSetup((path,_,s)=>{
+    signal=s;calls.push(path)
+    return new Promise(resolve=>finish=resolve)
+  })
+  desk.add(ruleOf())
+  assert.equal(calls.length,0)
+  context.watch=()=>['600001']
+  desk.sync();desk.sync()
+  assert.deepEqual(calls,['quotes?codes=600000'])
+  context.enabled=()=>false
+  desk.sync()
+  assert.equal(signal.aborted,true)
+  finish({books:[freshBook(11)],issues:{},trading:true})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(hits.length,0)
+  assert.equal(desk.timer,undefined)
+})
+test('A missing browser store leaves an explicit session-only reminder',()=>{
+  const desk=new AlertDesk()
+  desk.setup({enabled:()=>false,book:()=>null},{getItem(){throw Error('unavailable')},setItem(){throw Error('disabled')}})
+  desk.add(ruleOf())
+  assert.equal(desk.temporary,true)
+  assert.equal(desk.rules.length,1)
+})
+
+test('Bad future timestamps do not poison the next valid quote',()=>{
+  const future=freshBook(52,58,{age_s:-40,flags:['来源时钟超前']})
+  const good=freshBook(11,22)
+  assert.equal(usableTick(future),false)
+  assert.equal(acceptQuote(good,future),good)
+  assert.equal(usableTick(good),true)
+})
+
+test('A mixed holiday watchlist shows both source dates in the footer and clears them during a shared session',()=>{
+  const cn=freshBook(10,1)
+  const hk={...cn,code:'hk00700',quote_at:'2026-12-24T11:59:59+08:00'}
+  const p={received:'2026-12-27T11:20:00+08:00',books:[hk,cn],trading:false}
+  const days=snapshotDays(p)
+  assert.deepEqual(days,{latest:'2026-12-25',label:'沪深 2026-12-25 · 港股 2026-12-24',brief:'沪深 12/25 · 港股 12/24'})
+  assert.ok(gridFooter({},true,0,days.brief).includes(days.brief))
+  assert.equal(snapshotDays({...p,trading:true}).brief,days.brief)
+  assert.equal(snapshotDays({...p,books:[hk]}).brief,'行情 12/24')
+  assert.equal(snapshotDays({...p,books:[cn],trading:true}).brief,'')
+  assert.equal(snapshotDays({...p,books:[cn],received:'2027-01-01T00:10:00+08:00'}).brief,'行情 2026-12-25')
+  assert.equal(snapshotDays(null).brief,'')
+  assert.equal(snapshotDays({books:[{quote_at:null}]}).brief,'')
+})
+
+test('The quote visible when arming an MA can lead into the very next cross even if history is still loading',async()=>{
+  let resolve,book=freshBook(9,1)
+  const {desk,context,hits}=deskSetup(()=>new Promise(done=>{resolve=done}))
+  context.book=()=>book
+  const rule=ruleOf('crossUp',5)
+  desk.add(rule)
+  assert.equal(desk.ticks.size,1)
+  assert.equal(desk.state(desk.rules[0]),'核对日线')
+  book=freshBook(11,4)
+  desk.observe([book])
+  assert.equal(hits.length,0)
+  resolve(priceHistory)
+  await new Promise(r=>setImmediate(r))
+  assert.equal(hits.length,1)
+  assert.equal(hits[0].hit.price,11)
+  assert.equal(hits[0].hit.level,10.2)
+  book=freshBook(9,5,{age_s:31})
+  desk.change(ruleKey(rule),'on')
+  assert.equal(desk.ticks.size,0)
+  book=freshBook(11,8)
+  desk.observe([book])
+  resolve(priceHistory)
+  await new Promise(r=>setImmediate(r))
+  assert.equal(hits.length,1)
+})
+test('An invalid future quote at setup cannot block a later real threshold',()=>{
+  const {desk,context,hits}=deskSetup()
+  context.book=()=>freshBook(9,50,{age_s:-31,flags:['来源时钟超前']})
+  desk.add(ruleOf())
+  desk.observe([freshBook(11,4)])
+  assert.equal(hits.length,1)
 })

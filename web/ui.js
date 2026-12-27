@@ -1,3 +1,4 @@
+export const outcomeLabels={both:'两项改善',return:'收益领先',risk:'回撤改善',tie:'收益持平'}
 export const S={page:'test',info:null,data:null,params:null,compare:null,evidence:null,tab:'trades',
   code:'000829',date:'2021-07-30',trade:null,stock:null,active:0,adjust:'raw',marks:true,caseTab:'gs',caseFilter:'',
   query:'',filter:'',sort:'exit',ascending:false,tablePage:0,scan:null,scanDate:'',scenario:'filters',
@@ -83,6 +84,8 @@ export const icons={
   more:'M4 12h.1M12 12h.1M20 12h.1',
   star:'M12 3l2.7 5.9 6.3.8-4.7 4.5 1.2 6.3-5.5-3.1-5.6 3.1 1.1-6.3-4.6-4.5 6.4-.8z',
   bookmark:'M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z',
+  bell:'M6 10a6 6 0 0 1 12 0c0 5 2 6 2 7H4c0-1 2-2 2-7Zm4 10a2.5 2.5 0 0 0 4 0M12 2v2',
+  trash:'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
   target:'M21 12a9 9 0 1 1-9-9m5 9a5 5 0 1 1-5-5m0 5 9-9m-1 1h-4m4 0v4',
   layers:'M12 3L2 8l10 5 10-5-10-5zM2 12l10 5 10-5M2 16l10 5 10-5',
   chart:'M3 3v18h18M6 15l4-5 4 3 6-8m-5 0h5v5',

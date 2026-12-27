@@ -1,3 +1,4 @@
+import {quoteIssue} from './quoteclock.js'
 // The market prefix is part of an index ID. Stock and ETF keys remain numeric.
 import {$,api,button,cash,css,date,empty,esc,ext,icon,notify,num,opts,signed,tag,tone} from './ui.js'
 import {lots} from './livechart.js'
@@ -8,7 +9,7 @@ const orders={amount:'成交额 ↓',up:'涨幅优先',down:'跌幅优先',price
 const pct=b=>b?.prev>0&&b.last>0?(b.last/b.prev-1)*100:null
 const pctText=move=>move==null?'—':signed(move)+'%'
 const norm=s=>s.normalize('NFKC').trim().replace(/[\s·\-]/g,'').toLowerCase()
-const titleAt=b=>b?.quote_at?' · '+b.quote_at.slice(0,19).replace('T',' ')+(b.delayed?' · 时间待核':''):''
+const titleAt=b=>b?.quote_at?' · '+b.quote_at.slice(0,19).replace('T',' ')+(quoteIssue(b)||b.delayed?' · 时间待核':''):''
 const priceText=b=>b?.last>0?num(b.last):'—'
 const symbolText=item=>item.symbol.slice(2)
 const more=item=>{
@@ -94,7 +95,7 @@ export function marketStrip(el,rows,quotes,selected,closes,revealId){
     const hint=i.name+' '+symbolText(i)+titleAt(b)+(unavailable?' · 收盘数据暂缺':'')+' · 查看走势和对应 ETF'
     const dated=i.mode==='daily'||b?.quote_at&&b.quote_at.slice(0,10)!==newest
     return `<button class="ix-tile" data-a="openIndex" data-v="${i.symbol}" aria-current="${selected===i.symbol}" title="${esc(hint)}">
-      <span><span>${esc(i.name)}</span>${dated?'<em class="daily-label">'+(b?.quote_at?.slice(5,10)||(unavailable?'暂缺':'收盘'))+'</em>':b?.delayed?'<em>待核</em>':''}</span>
+      <span><span>${esc(i.name)}</span>${dated?'<em class="daily-label">'+(b?.quote_at?.slice(5,10)||(unavailable?'暂缺':'收盘'))+'</em>':quoteIssue(b)||b?.delayed?'<em>待核</em>':''}</span>
       <b class="${tone(move)}">${priceText(b)}</b><small class="${tone(move)}">${pctText(move)}</small></button>`
   }).join(''))
   if(focus)reveal(el,el.querySelector('[data-v="'+focus+'"]'))
@@ -128,7 +129,7 @@ function indexRow(hit,books,active,selected,missing,ranked,saved){
   if(fund)return `<div class="idx-entry"><button class="idx-hit" data-a="openIndex" data-v="${value}" aria-current="${selected===fund.code}">
     <span><b>${esc(fund.name)}</b><small>${fund.code}　跟踪 ${esc(item.name)}</small></span></button>${starButton('watchStar',fund.code,fund.name,saved)}</div>`
   const b=books.get(item.symbol),move=pct(b),closing=item.mode==='daily'
-  const note=closing?b?' · '+b.quote_at.slice(5,10):missing?' · 暂缺':item.closeOnly?' · 收盘':' · 日 K':b?.delayed?' · 待核':''
+  const note=closing?b?' · '+b.quote_at.slice(5,10):missing?' · 暂缺':item.closeOnly?' · 收盘':' · 日 K':quoteIssue(b)||b?.delayed?' · 待核':''
   const drag=ranked?' draggable="true" data-rank="'+value+'"':''
   return `<div class="idx-entry"${drag}><button class="idx-row" data-a="openIndex" data-v="${value}" aria-current="${active===item.symbol}"
     title="${esc(item.name+' '+symbolText(item)+titleAt(b)+(closing?' · 收盘数据':''))}">

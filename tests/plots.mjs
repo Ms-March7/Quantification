@@ -269,3 +269,15 @@ test('flat and negative net-value plots remain drawable at narrow widths',()=>{
   assert.doesNotMatch(host.innerHTML,/NaN|Infinity|undefined/)
   stop()
 })
+
+test('Untrusted snapshots never overwrite the last valid point or flatten the price axis',()=>{
+  for(const change of [{trading:true,age_s:28},{refreshFailed:true},{trading:true,age_s:1,flags:['非当日']}]){
+    assert.equal(buildTape(data,{...book,...change}).length,data.rows.length)
+  }
+  assert.equal(buildTape({...data,code:'sh600000'},book).length,data.rows.length)
+  const bad=buildTape(data,{...book,amount:15500000})
+  assert.equal(bad.length,data.rows.length)
+  assert.equal(bad.at(-1).avg,data.rows.at(-1).avg)
+  assert.equal(bad.at(-1).disputed,true)
+  assert.equal(data.rows.at(-1).disputed,undefined)
+})

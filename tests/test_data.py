@@ -12,6 +12,35 @@ from research.themes import watchlists,overview,INDICES
 from tools.check_data import audit
 
 
+class CoreRulesTest(unittest.TestCase):
+    def test_fast_path_preserves_core_events_and_adjustments(self):
+        from unittest.mock import patch
+        from research.indicators import Bar, derive
+        prices=[10+math.sin(i/7)*1.6 for i in range(200)]
+        rows=[(str(1000+i),p-.1,p,p+.3,p-.2,8 if i==86 else prices[i-1],100+i,2000,1)
+              for i,p in enumerate(prices)]
+        full=derive(rows)
+        with patch("research.indicators.Technical",side_effect=AssertionError("unused rules")):
+            fast=derive(iter(rows),technical=False)
+        self.assertEqual(list(full),list(fast))
+        end=Bar._fields.index("macd")
+        for d in full:
+            self.assertEqual(fast[d][:end],full[d][:end])
+        self.assertTrue(any(b.macd for b in full.values()))
+        self.assertTrue(all(not b.macd for b in fast.values()))
+
+    def test_extended_models_must_load_the_full_panel(self):
+        from unittest.mock import patch
+        from research.indicators import panel_for
+        with patch("research.indicators.core_market") as core, patch("research.indicators.market") as full:
+            full.cache_info.return_value.currsize=0
+            self.assertIs(panel_for("confirm"),core.return_value)
+            self.assertIs(panel_for("macd"),full.return_value)
+            full.cache_info.return_value.currsize=1
+            self.assertIs(panel_for("band"),full.return_value)
+            core.assert_called_once_with()
+
+
 @unittest.skipUnless(DB.is_file(),"requires the local daily panel")
 class SourceTest(unittest.TestCase):
     def test_all_series_and_dated_members(self):

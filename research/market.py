@@ -92,11 +92,15 @@ def history_end(conn=None):
     return max(ASOF,end)
 
 
-def get(conn, code):
+def series_blob(conn, code):
     row = conn.execute("SELECT raw_gz FROM daily WHERE code=?", (code,)).fetchone()
     if row is None:
         raise KeyError(code)
-    return decode(row[0])
+    return row[0]
+
+
+def get(conn, code):
+    return decode(series_blob(conn, code))
 
 
 def parse(raw, key, *, closed=None):

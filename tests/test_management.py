@@ -183,9 +183,9 @@ class ManagementTest(unittest.TestCase):
         for market in ("cn","all","hk"):
             prefs=dict(body,grid=dict(body["grid"],market=market),group="港股观察")
             self.assertEqual(preferences.validate(prefs),prefs)
-            layout=dict(prefs,grid=dict(prefs["grid"],compact=True,showRange=False))
+            layout=dict(prefs,grid=dict(prefs["grid"],compact=True,showRange=False,showSpark=True))
             self.assertEqual(preferences.validate(layout),layout)
-        for key,value in (("compact","yes"),("showRange",1),("unknown",False),("mode","../"),("custom",["pe","pe"]),("asc",1),("order","bad"),("metric","unknown"),("market","other")):
+        for key,value in (("compact","yes"),("showRange",1),("showSpark","bad"),("unknown",False),("mode","../"),("custom",["pe","pe"]),("asc",1),("order","bad"),("metric","unknown"),("market","other")):
             with self.assertRaises(ValueError):
                 preferences.validate(dict(body,grid=dict(body["grid"],**{key:value})))
 

@@ -39,6 +39,7 @@ export function more(){
   drawer('更多',`<div class="drawer-body app-menu">
     ${item('page','replay','bars','个股复盘','按日期查看历史信号和 K 线')}
     ${item('page','cases','book','案例核验','逐条比较公开记录和模型输出')}
+    ${S.info.mobile?'':item('alerts','','bell','行情提醒','价格、涨跌幅与均线穿越')}
     ${S.info.mobile?'':item('folders','','folder','自选分组','新建分组、选择成员或调整自选顺序')}
     ${item('planList','','bookmark','我的策略','查看本地方案或导入参数')}
     ${S.info.mobile?'':item('preferences','','gear','设置','外观、刷新、行情列、K 线与副图')}
@@ -63,9 +64,9 @@ export async function ensureEvidence(){
   }
 }
 function comparison(){
-  if(S.compare||S.compareReq)return
+  if(S.compare||S.compareReq)return S.compareReq
   const target=S.params
-  S.compareReq=api('compare',target).then(result=>{
+  return S.compareReq=api('compare',target).then(result=>{
     if(S.params!==target)return
     S.compare=result
     if(S.page==='test'&&['event','compare'].includes(S.tab))renderTab()
@@ -110,7 +111,7 @@ async function paint(){
       }
       if(epoch!==S.epoch)return
       renderTest()
-      if(!S.info.mobile||['event','compare'].includes(S.tab))comparison()
+      if(['event','compare'].includes(S.tab))comparison()
       return
     }
     main().innerHTML=loading('载入日线和证据…')
@@ -124,12 +125,12 @@ async function paint(){
 function navigate(event){
   $('#quickFind')?.close()
   const [tab,code,day]=location.hash.slice(1).split('/')
-  const tools={settings:'preferences',storage:'storage',compare:'compareQuotes',batch:'batchMatch',folders:'folders'}
+  const tools={settings:'preferences',storage:'storage',compare:'compareQuotes',batch:'batchMatch',folders:'folders',alerts:'alerts'}
   if(Object.hasOwn(tools,tab)&&!S.info.mobile){
     const previous=event?.oldURL&&new URL(event.oldURL).hash
     history.replaceState(null,'',previous||'#live')
     if(!S.epoch)navigate()
-    handle(tools[tab],['settings','compare'].includes(tab)?code:'').catch(e=>notify(e.message))
+    handle(tools[tab],['settings','compare','alerts'].includes(tab)?code:'').catch(e=>notify(e.message))
     return
   }
   const page=Object.hasOwn(pages,tab)?tab:'live'
@@ -151,10 +152,13 @@ function openStock(k,d,trade=null){
   go('replay/'+k+'/'+d)
 }
 async function rerun(config,forceTest=false){
+  const epoch=S.epoch, ticket=Symbol()
+  S.runTicket=ticket
   const apply=$('#runTest')||$('[data-a="labRun"]')
   if(apply){apply.disabled=true;apply.textContent='计算中…'}
   try{
     const data=await api('run',config)
+    if(S.epoch!==epoch||S.runTicket!==ticket)return
     S.data=data;S.params=data.settings;S.trade=null
     if(!isFactor(S.params.model))S.lastStudy=S.params
     S.scenario=isFactor(S.params.model)?'models':'filters'
@@ -167,6 +171,7 @@ async function rerun(config,forceTest=false){
     else go('test')
     notify('回测已更新')
   }catch(e){
+    if(S.epoch!==epoch||S.runTicket!==ticket)return
     if(apply){apply.disabled=false;apply.textContent=apply.id==='runTest'?'运行回测':'进入回测'}
     if($('#formError'))$('#formError').textContent=e.message
     else notify(e.message)
@@ -190,6 +195,7 @@ export function quickFind(initial=''){
 }
 async function handle(a,v,b){
   if(a==='quickFind')return quickFind()
+  if(a==='alerts'&&!S.info.mobile)return (await import('./alertpanel.js')).showAlerts(v)
   if(['compareQuotes','batchMatch','resumeBatch'].includes(a)&&!S.info.mobile){
     const studies=await import('./studies.js')
     if(a==='compareQuotes')return studies.showComparison(v)
@@ -239,6 +245,13 @@ async function handle(a,v,b){
   if(a==='theme')return setTheme(theme.contains('dark')?'light':'dark')
   if(a==='close'){$('#drawer').close();return}
   if(['about','export','settings','csv','defaults','dates','stop','stopYes','quick'].includes(a)){
+    if(a==='csv'&&v==='variants'&&!S.compare&&!S.info.mobile){
+      const config=S.params,note=b.querySelector('small'),desc=note.textContent
+      b.disabled=true;note.textContent='首次计算约需几十秒，完成后自动下载…'
+      try{await comparison()}finally{b.disabled=false;note.textContent=desc}
+      if(!b.closest('dialog[open]')||!b.isConnected||S.params!==config)return
+      if(!S.compare)return notify('对照实验尚未完成，请重试')
+    }
     return (await import('./settings.js')).settingsAction(a,v,rerun)
   }
   if(a==='stock'){const [code,day]=v.split(':');openStock(code,day);return}

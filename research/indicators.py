@@ -1,12 +1,15 @@
 """日线候选模型。所有滚动量只访问当日或过去的可交易日，不读后复权文件。"""
 from __future__ import annotations
 
+import os
+import sys
 from dataclasses import dataclass
 from functools import lru_cache
 from math import fsum
 from typing import NamedTuple
 from .classic import ADDITIONAL, Technical
-from .market import connect, get, history_end, universe
+from .codec import decode
+from .market import connect, get, history_end, series_blob, universe
 
 FIRST = "2022-09-01"
 MODELS = {"confirm": "复合均线确认", "composite": "复合均线交叉", "band": "均线通道", "breakout": "五日突破", "cross": "双均线交叉", "fast": "收盘穿线", **ADDITIONAL}
@@ -136,7 +139,7 @@ def confirms(o,c,h,l,ref,prior_high,prior_low):
     return rising,falling
 
 
-def derive(rows):
+def derive(rows, *, technical=True):
     """Return an ordered day -> bar map. Adjust historical levels only at the ex date."""
     result = {}
     scaled = []
@@ -146,7 +149,7 @@ def derive(rows):
     previous = None
     ma_delta = None
     factor = 1.0
-    technical = Technical()
+    indicators = Technical() if technical else None
     for d,o,c,h,l,p,hands,amt,turn in rows:
         if previous and d <= previous.date:
             raise ValueError("non-increasing dates")
@@ -186,7 +189,7 @@ def derive(rows):
         score = activity(o,c,h,l,p)
         flow = pressure(o,c,h,l,p,amt*100/hands if hands else c)
         clv = round(100*(2*c-h-l)/(h-l),8) if h>l else 0.0
-        events = technical.step(scaled,highs,lows,h*factor,l*factor,hands)
+        events = indicators.step(scaled,highs,lows,h*factor,l*factor,hands) if indicators else ()
         bar = Bar(d,o,c,h,l,p,hands,amt,turn,adjust,factor,m5,m10,band_event,break_event,cross,fast,
                   composite,confirm,basis,weighted,score,flow,clv,relative,*events)
         result[d] = previous = bar
@@ -198,6 +201,12 @@ def derive(rows):
 
 @lru_cache(maxsize=240)
 def series(code):
+    if market.cache_info().currsize:
+        panel = market()
+        if code == "hs300":
+            return panel.bench
+        if code in panel.stocks:
+            return panel.stocks[code]
     db = connect()
     try:
         end=history_end(db)
@@ -207,24 +216,72 @@ def series(code):
 
 
 @lru_cache(maxsize=1)
+def core_market():
+    """The six core rules and cross-sectional strategies do not need the other 32 indicators."""
+    return _load_market(technical=False)
+
+
+@lru_cache(maxsize=1)
 def market():
-    """Load the dated panel once and pre-index G events. Additional case stocks are not eligible."""
+    """Full panel for strategy comparisons, extended rules and research tools."""
+    # Do not retain two copies of the 150-stock universe after a full comparison.
+    core_market.cache_clear()
+    series.cache_clear()
+    return _load_market(technical=True)
+
+
+def panel_for(model=None):
+    if model in ADDITIONAL or market.cache_info().currsize:
+        return market()
+    return core_market()
+
+
+def _derive_blob(job):
+    blob, end, technical = job
+    return derive((r for r in decode(blob) if r[0] <= end), technical=technical)
+
+
+def _calculate(inputs, end, technical):
+    jobs = [(blob, end, technical) for blob in inputs.values()]
+    # Only the full 38-rule comparison amortizes process startup. Workers receive
+    # compressed daily data, never a live database connection or a user's settings.
+    workers = min(4, (os.cpu_count() or 1)//2)
+    script = getattr(sys.modules.get("__main__"), "__file__", "")
+    if technical and workers > 1 and not getattr(sys, "frozen", False) and script and os.path.isfile(script):
+        from concurrent.futures import ProcessPoolExecutor
+        from multiprocessing import get_context
+        try:
+            with ProcessPoolExecutor(workers, mp_context=get_context("spawn")) as pool:
+                return dict(zip(inputs, pool.map(_derive_blob, jobs)))
+        except (OSError, RuntimeError):
+            pass  # Environments without worker processes can run the same formulas locally.
+    return dict(zip(inputs, map(_derive_blob, jobs)))
+
+
+def _load_market(*, technical):
     universe_rows = universe()
-    bench = series("hs300")
-    end=history_end()
+    db = connect()
+    try:
+        db.execute("BEGIN")
+        end = history_end(db)
+        blobs = {code:series_blob(db,code) for code in ("hs300", *universe_rows)}
+    finally:
+        db.close()
+    stocks = _calculate(blobs,end,technical)
+    bench = stocks.pop("hs300")
+    models = tuple(m for m in MODELS if technical or m not in ADDITIONAL)
     days = [d for d in bench if FIRST<=d<=end]
     if not days or days[0]!=FIRST or days[-1]!=end or len(universe_rows)!=150:
         raise ValueError("日期或股票池不完整，请检查本地数据")
-    stocks = {code:series(code) for code in universe_rows}
-    signals = {m:{d:[] for d in days} for m in MODELS}
+    signals = {m:{d:[] for d in days} for m in models}
     for code, rows in stocks.items():
         for date, bar in rows.items():
             if date<FIRST or date>end:
                 continue
             if date not in signals["band"]:
                 raise ValueError(f"交易日历不一致 {code} {date}")
-            for m in MODELS:
-                if bar.signal(m)=="G":
+            for m in models:
+                if getattr(bar,m)=="G":
                     signals[m][date].append((code,bar))
     return Market(days,bench,stocks,signals,{k:v["name"] for k,v in universe_rows.items()})
 

@@ -6,7 +6,7 @@ from functools import lru_cache
 from statistics import fmean,median
 
 from .backtest import run, setups
-from .indicators import market, MODELS
+from .indicators import market, panel_for, MODELS
 from .rules import MERGER,DELIST,FILTERS,Settings,eligible,block_reason,costs
 from .performance import path_stats
 from . import factors
@@ -16,7 +16,7 @@ from .rules import FACTORS
 @lru_cache(maxsize=8)
 def equal_hold(scope,start,end):
     """Equal allocation at first close. Fractional, gross, no rebalance. Unavailable slots stay cash."""
-    m=market()
+    m=panel_for()
     days=[d for d in m.days if start<=d<=end]
     both=[k for k in m.stocks if scope=="all" or (scope=="510100")==k.startswith("6")]
     curve=[0.]*len(days)
@@ -50,7 +50,7 @@ def equal_hold(scope,start,end):
 
 def events(cfg):
     """Overlapping signal study. Independent one-slot notionals, no capacity selection, no S exit."""
-    panel=market()
+    panel=panel_for(cfg.model)
     days=[d for d in panel.days if cfg.start<=d<=cfg.end]
     waiting={}
     horizons=(1,5,10,20)
@@ -107,7 +107,7 @@ def plan(cfg):
         yield from technical_plan(cfg)
     for name,start,end in (("前段",cfg.start,min(cfg.end,"2024-12-31")),
                            ("后段",max(cfg.start,"2025-01-01"),cfg.end)):
-        if start<end and sum(start<=d<=end for d in market().days)>1:
+        if start<end and sum(start<=d<=end for d in panel_for(cfg.model).days)>1:
             yield "split",name,replace(cfg,start=start,end=end)
 
 
@@ -122,7 +122,7 @@ def analyze(cfg):
 
 def layers(cfg):
     """Sequential counts, without applying cash and capacity limits."""
-    panel=market()
+    panel=panel_for(cfg.model)
     counts={"g":0,"ga":0,"gf":0,"all":0}
     for key in counts:
         params=replace(cfg,filters=key)
@@ -136,7 +136,7 @@ def layers(cfg):
 def candidates(cfg,day):
     if cfg.model in FACTORS:
         return factors.candidates(cfg,day)
-    p=market()
+    p=panel_for(cfg.model)
     if day<cfg.start or day>cfg.end:
         raise ValueError("所选日期超出回测区间")
     days=[d for d in p.days if cfg.start<=d<=day]
@@ -165,7 +165,7 @@ def compact(cfg):
 
 def model_paths(cfg):
     """Same calendar, filter choices and costs. Only the trend rule changes."""
-    m=market()
+    m=panel_for(cfg.model) if cfg.model in FACTORS else market()
     days=[d for d in m.days if cfg.start<=d<=cfg.end]
     if len(days)<2:
         raise ValueError("区间内至少需要两个交易日")
@@ -179,6 +179,8 @@ def model_paths(cfg):
 
 
 def compare(cfg):
+    if cfg.model not in FACTORS:
+        market()  # Every technical rule is requested below.
     rows=[]
     for family,name,params in plan(cfg):
         stats,_=compact(params)

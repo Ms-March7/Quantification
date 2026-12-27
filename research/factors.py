@@ -4,7 +4,7 @@ from __future__ import annotations
 from functools import lru_cache
 from math import fsum,sqrt
 
-from .indicators import market
+from .indicators import panel_for
 from .rules import FACTORS,eligible
 
 
@@ -71,13 +71,13 @@ def build(panel,model,scope):
 @lru_cache(maxsize=12)
 def rankings(model,scope):
     """Immutable by convention. The cost model and allowed slots do not change rankings."""
-    return build(market(),model,scope)
+    return build(panel_for(model),model,scope)
 
 
 def candidates(cfg,day):
     if not isinstance(day,str) or not cfg.start<=day<=cfg.end:
         raise ValueError("所选日期超出回测区间")
-    p=market()
+    p=panel_for(cfg.model)
     table=rankings(cfg.model,cfg.scope)
     dates=[d for d in table if cfg.start<=d<=day]
     if not dates:

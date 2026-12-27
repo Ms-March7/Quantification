@@ -99,7 +99,7 @@ function about(){
 function exportMenu(){
   const choices=[['trades','已平仓明细','包括建仓、退出、费用、收益和信号日期'],['open','期末持仓','末日按收盘价估值，保留成本与股数'],
     ['curve','逐日净值','策略、沪深 300、同池等权、现金和仓位'],['log','执行日志','撤销、顺延与股数调整'],['variants','对照实验','各组参数、分段收益与风险'],['params','当前参数','日期、信号、费用和组合约束']]
-  drawer('导出本次回测',`<div class="drawer-body">${choices.map(([k,title,desc])=>`<button class="choice" data-a="csv" data-v="${k}" ${k==='variants'&&!S.compare?'disabled':''}><div><b>${title}</b><small>${desc}</small></div>${icon('download')}</button>`).join('')}</div>`,S.info.mobile?'CSV · UTF-8 · 选择保存位置':'CSV · UTF-8 · 下载到浏览器设置的位置')
+  drawer('导出本次回测',`<div class="drawer-body">${choices.map(([k,title,desc])=>`<button class="choice" data-a="csv" data-v="${k}" ${k==='variants'&&S.info.mobile&&!S.compare?'disabled':''}><div><b>${title}</b><small>${desc}</small></div>${icon('download')}</button>`).join('')}</div>`,S.info.mobile?'CSV · UTF-8 · 选择保存位置':'CSV · UTF-8 · 下载到浏览器设置的位置')
 }
 function download(v){
   const d=S.data

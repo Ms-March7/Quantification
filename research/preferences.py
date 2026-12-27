@@ -123,8 +123,8 @@ GRID_FIELDS={"price","change","move","amount","volume","turnover","ratio","ampli
 
 def validate_grid(grid):
     keys={"mode","custom","metric","order","asc"}
-    require(isinstance(grid,dict) and keys<=set(grid)<=keys|{"market","compact","showRange"})
-    require(all(type(grid[k]) is bool for k in ("compact","showRange") if k in grid))
+    require(isinstance(grid,dict) and keys<=set(grid)<=keys|{"market","compact","showRange","showSpark"})
+    require(all(type(grid[k]) is bool for k in ("compact","showRange","showSpark") if k in grid))
     require(grid.get("market","cn") in ("cn","all","hk"))
     require(grid["mode"] in ("overview","activity","value","custom") and type(grid["asc"]) is bool)
     require(isinstance(grid["order"],str) and grid["order"] in GRID_FIELDS|{"name","code",""})

@@ -157,6 +157,28 @@ class LocalServiceTest(unittest.TestCase):
             self.req("/api/info?v="+"0"*501,status=400)
             self.assertEqual(snap.call_count,1)
 
+    def test_delivery_time_does_not_mutate_the_shared_quote_cache(self):
+        import datetime as dt
+        cached={"received":"2026-12-25T10:00:00+08:00","books":[],"indices":[]}
+        now=dt.datetime.fromisoformat("2026-12-25T10:00:02.456+08:00")
+        with patch("app.quote_time",return_value=now),patch("app.snapshot",return_value=cached), \
+                patch("app.benchmarks.board",return_value=cached):
+            for path in ("/api/quotes?codes=600000","/api/index-snapshot?code=sh000300"):
+                response=self.req(path)
+                self.assertEqual(response["received"],cached["received"])
+                self.assertEqual(response["served_at"],now.isoformat(timespec="milliseconds"))
+                self.assertNotIn("served_at",cached)
+
+    def test_watch_reads_can_finish_while_a_backtest_owns_the_panel(self):
+        from app import work
+        from concurrent.futures import ThreadPoolExecutor
+        origin={"Origin":f"http://127.0.0.1:{self.http.server_port}"}
+        sample={"codes":["600000"],"revision":"example"}
+        with patch("app.preferences.read_watch",return_value=sample), ThreadPoolExecutor(1) as pool:
+            with work:
+                future=pool.submit(self.req,"/api/storage",{"action":"watchRead"},headers=origin)
+                self.assertEqual(future.result(timeout=3),sample)
+
     def test_static_inventory(self):
         for url in ASSETS:
             self.assertGreater(len(self.req(url)),100)

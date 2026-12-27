@@ -19,7 +19,7 @@ from research.experiments import analyze,candidates,compare,model_paths
 from research.indicators import FIRST,MODELS,FLOWS
 from research.market import BASE,ASOF,DB,connect,history_end,membership,universe
 from research.updates import HistoryUpdate
-from research.quotes import snapshot,hk_rank
+from research.quotes import snapshot,hk_rank,now as quote_time
 from research.distributions import calendar
 from research.tape import tape
 from research.themes import overview,watchlists,hk_stocks
@@ -33,7 +33,7 @@ WEB=BASE/"web"
 ASSETS={"/":("index.html","text/html"),"/style.css":("style.css","text/css"),
         "/app.js":("app.js","text/javascript"),"/charts.js":("charts.js","text/javascript"),
         "/mark.svg":("mark.svg","image/svg+xml")}
-for script in ("ui","dashboard","cases","live","settings","livechart","pool","strategies","presets","rights","plots","technicals","panels","chartprefs","viewport","storage","watchlist","watchgrid","hkmarket","indexboard","markettools","stars","starred","matcher","quickfind","preferences","folders","studies","layout"):
+for script in ("ui","dashboard","cases","live","settings","livechart","pool","strategies","presets","rights","plots","technicals","panels","chartprefs","viewport","storage","watchlist","watchgrid","hkmarket","indexboard","markettools","stars","starred","matcher","quickfind","preferences","folders","studies","layout","quoteclock","sparkline","alerts","alertpanel"):
     ASSETS[f"/{script}.js"]=(script+".js","text/javascript")
 ASSETS["/strategies.css"]=("strategies.css","text/css")
 ASSETS["/workspace.css"]=("workspace.css","text/css")
@@ -44,7 +44,8 @@ ASSETS["/desktop.css"]=("desktop.css","text/css")
 ASSETS["/preferences.css"]=("preferences.css","text/css")
 ASSETS["/desktools.css"]=("desktools.css","text/css")
 APP="guanlan-local-1"
-work=threading.RLock()
+work=threading.RLock()  # Historical calculations and publication of a new daily snapshot.
+settings_lock=threading.RLock()  # Watchlists and preferences never wait for portfolio calculations.
 
 
 def info():
@@ -94,7 +95,7 @@ def release_memory():
     from research.experiments import compact,equal_hold
     with work:
         for func in (portfolio,experiments,compact,equal_hold,factors.rankings,overview,evidence,
-                     indicators.market,indicators.series,preview.history,distributions.online,
+                     indicators.market,indicators.core_market,indicators.series,preview.history,distributions.online,
                      distributions._load,codec.trading_date):
             func.cache_clear()
         charts.release()
@@ -127,7 +128,7 @@ def manage(obj):
         return history_updates.cancel()
     if obj=={"action":"historyStatus"}:
         return history_updates.status()
-    with work:
+    with settings_lock:
         if obj=={"action":"watchRead"}:
             return preferences.read_watch()
         if set(obj)=={"action","codes","revision"} and obj["action"]=="watchSave":
@@ -232,7 +233,7 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError:
                     return self.reply({"error":"港股名称暂不可用，请用五位代码查找"},502)
             if path=="/api/storage":
-                with work:
+                with settings_lock:
                     data=usage()
                     data["history"]=history_updates.status()
                     try:
@@ -263,7 +264,7 @@ class Handler(BaseHTTPRequestHandler):
                 benchmarks.lookup(code)
                 try:
                     if path=="/api/index-snapshot":
-                        return self.reply(benchmarks.board(code))
+                        return self.reply(dict(benchmarks.board(code),served_at=quote_time().isoformat(timespec="milliseconds")))
                     if path=="/api/index-close":
                         return self.reply(benchmarks.closing(code))
                     if q.get("basis",["raw"])[0]!="raw":
@@ -316,7 +317,7 @@ class Handler(BaseHTTPRequestHandler):
                 except (OSError,ValueError,TypeError,LookupError) as e:
                     reason=str(e)[:80] if isinstance(e,ValueError) else "行情源暂时不可用，请稍后再试"
                     return self.reply({"error":reason},502)
-                return self.reply(book)
+                return self.reply(dict(book,served_at=quote_time().isoformat(timespec="milliseconds")))
         elif path in ("/api/run","/api/compare","/api/scan","/api/stop","/api/storage","/api/indicator","/api/models","/api/validate"):
             n=int(self.headers.get("Content-Length","0"))
             limit=preferences.LIMIT if path=="/api/storage" else 4096

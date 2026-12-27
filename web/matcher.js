@@ -1,5 +1,5 @@
 // 单只证券的研究视图。复用行情名录、星标、图表，条件和回测结果只在本次弹窗中保留。
-import {S,$,$$,families,api,button,css,date,drawer,empty,esc,ext,icon,loading,num,pct,tone} from './ui.js'
+import {S,$,$$,outcomeLabels,families,api,button,css,date,drawer,empty,esc,ext,icon,loading,num,pct,tone} from './ui.js'
 import {matchSecurity,matchNames,loadMatchNames,tryStudy} from './live.js'
 import {symbol,valid} from './watchlist.js'
 import {starButton,strategyStars} from './stars.js'
@@ -182,12 +182,14 @@ export function conclusion(data){
   const number=data.picked.filter(k=>countPassed(data,k)>=2).length
   const hint=data.rolling?.length?number?'其中 '+number+' 套也通过了至少两轮分期检验。':'分期检验中，没有一套能通过至少两轮。':
     data.fallback?'预热日不足，已采用原版 26 套。':'已扣除模拟交易费用，按初筛顺序展示。'
-  return [data.picked.length+' 套策略通过末段验证',hint]
+  const winners=data.rows?.filter(r=>r.passed&&['both','return'].includes(r.outcome)).length
+  const headline=data.picked.length+' 套策略通过末段验证'
+  return [headline+(winners==null?'':' · '+winners+' 套收益领先'),hint]
 }
 function status(data,row){
   if(!row.selected)return ['未入围','']
   if(data.warning)return ['待复核','review']
-  if(row.passed)return ['通过','pass']
+  if(row.passed)return [outcomeLabels[row.outcome]||'通过',row.outcome==='risk'?'risk':'pass']
   if(row.test.drawdown>data.maxDrawdown)return ['高回撤','review']
   if(row.test.total>0&&row.test.withoutBest<=0)return ['收益集中','review']
   return ['未通过','']
@@ -246,13 +248,15 @@ function choiceList(ctx){
   }).join(''))
   $('#matchList [aria-pressed=true]')?.scrollIntoView({block:'nearest'})
 }
-function explanation(d,row){
+export function explanation(d,row){
   if(d.warning)return '日线可能不完整，暂停优选。'
   if(!row.selected)return row.dev.reasons.join('，')+'。末段仅作对照。'
   if(!row.passed)return row.reasons.join('，')+'。'
   const t=row.test,excess=t.total-d.hold.total,saved=d.hold.drawdown-t.drawdown
-  const compare=excess>=0?'收益比持有高 '+num(100*excess,1)+' 个百分点':'收益低于持有，回撤减少 '+num(100*saved,1)+' 个百分点'
-  return compare+'。'+(t.closed<6?'平仓样本仍少，谨慎参考。':'')
+  const diff=(name,value,more,less)=>name+(value===0?'持平':(value>0?more:less)+
+    (Math.abs(value)<.0005?'不到 0.05':num(100*Math.abs(value),1))+' 个百分点')
+  return '比同期持有，'+diff('收益',excess,'高 ','低 ')+'，'+diff('最大回撤',saved,'少 ','多 ')+
+    '。'+(t.closed<6?'平仓样本较少。':'')
 }
 const metric=(title,value)=>`<div><small>${title}</small>${value}</div>`
 function detail(ctx){
@@ -261,7 +265,7 @@ function detail(ctx){
   const d=ctx.data,r=d.rows.find(row=>row.model===ctx.key),s=r.test
   const [label,kind]=status(d,r)
   const check=rollingSummary(d,ctx.key)
-  const foldLabel='分期检验'+(check.total?' <small>'+check.passed+'/'+check.total+'</small>':'')
+  const foldLabel='分期与年度'+(check.total?' <small>'+check.passed+'/'+check.total+'</small>':'')
   const title=`<div class="match-detail-head"><div><h3>${nameOf(ctx.key)}</h3>
     ${starButton('strategyStar',ctx.key,S.info.models[ctx.key],strategyStars.has(ctx.key))}
     <span class="match-status ${kind}">${label}</span></div>
@@ -315,21 +319,34 @@ export function rollingSummary(d,key){
   const selected=(d.rolling||[]).filter(w=>w.candidates.includes(key)).length
   return {selected,passed:countPassed(d,key),total:n}
 }
+function yearTable(d,key){
+  const rows=d.rows.find(r=>r.model===key)?.test.years
+  if(!rows?.length||rows.length!==d.hold.years?.length)return ''
+  return `<details class="match-years"><summary>验证期年度对照 <small>${rows.length} 个自然年 · 按实际日期</small></summary>
+    <table><thead><tr><th>实际区间</th><th>策略收益</th><th>持有收益</th><th>策略回撤</th><th>持有回撤</th></tr></thead>
+      <tbody>${rows.map((r,i)=>`<tr><td>${dateRange(r.start,r.end)}</td><td>${gain(r.total)}</td><td>${gain(d.hold.years[i].total)}</td>
+        <td>${loss(r.drawdown)}</td><td>${loss(d.hold.years[i].drawdown)}</td></tr>`).join('')}</tbody></table>
+    <p>按主验证期实际覆盖的交易日拆分，年末持仓延续到下一年。每段从上一年末净值或验证期初始资金起算，回撤在段内计算。</p>
+  </details>`
+}
+
 function rolling(ctx){
   const d=ctx.data,key=ctx.key
   const {selected,passed,total}=rollingSummary(d,key)
-  if(!total)return empty('分期检验至少需 '+d.minRolling+' 个评估日，当前有 '+d.available+' 个。可尝试更长区间。')
+  const years=yearTable(d,key)
+  if(!total)return `<div class="match-scroll match-rolling">${years.replace('<details ','<details open ')}
+    <p>分期检验至少需 ${d.minRolling} 个评估日，当前有 ${d.available} 个。可尝试更长区间。</p></div>`
   const focus=ctx.window??total-1
   const lines=d.rolling.map((w,i)=>{
     const s=w.stats[key],inList=w.candidates.includes(key),ok=w.picked.includes(key)
-    const label=!inList?'未入围':d.warning&&i===total-1?'待复核':ok?'通过':'未通过'
+    const label=!inList?'未入围':d.warning&&i===total-1?'待复核':ok?outcomeLabels[s.outcome]||'通过':'未通过'
     return `<tr class="${focus===i?'focused':''}">
       <td><button data-a="matchWindow" data-v="${i}" aria-pressed="${i===focus}" title="查看这一轮的初筛与结果">${dateRange(w.split,w.end)}${icon('down',12)}</button></td>
       <td>${gain(s.total)}</td><td>${gain(w.hold.total)}</td><td>${loss(s.drawdown)}</td>
-      <td><span class="match-status ${ok?'pass':''}">${label}</span></td></tr>`
+      <td><span class="match-status ${ok?s.outcome==='risk'?'risk':'pass':''}">${label}</span></td></tr>`
   }).join('')
   const w=d.rolling[focus],s=w.stats[key]
-  return `<div class="match-scroll match-rolling">
+  return `<div class="match-scroll match-rolling">${years}
     <p>每轮重新初筛，随后验证 ${w.days} 日。<strong>${nameOf(key)} 入围 ${selected} 轮，通过 ${passed} 轮。</strong></p>
     <table><thead><tr><th>验证区间</th><th>策略收益</th><th>持有收益</th><th>策略回撤</th><th>结果</th></tr></thead>
     <tbody>${lines}</tbody></table>
@@ -389,7 +406,7 @@ function method(ctx){
       <p>${d.models} 套规则各跑三段。至少两段盈利、共平仓 8 笔，加费后和扣掉最大单笔已实现盈利后都要赚钱。取三段「净收益率减最大回撤幅度」的中位数排序，同类只留一套，最多 ${d.limit} 套。四套因子策略需要在股票池中排名，不参与个股优选。</p></section>
     <section><h4>02　锁定名单，再看最后约 30%</h4>
       <p>${date(d.split)} 至 ${date(d.end)} 单独验证，不再补选或改变初筛排名。至少平仓 3 笔、其中 2 笔盈利，加费后和扣掉最大一笔盈利后均需赚钱。后者也考虑期末浮盈。最大回撤不超过 ${pct(d.maxDrawdown,0,false)}。</p>
-      <p>收益须不低于同期持有，或最大回撤比持有相对减少至少 20% 且至少少 2 个百分点。高回撤标签优先显示，详情列出全部未通过原因。</p></section>
+      <p>收益须不低于同期持有，或最大回撤比持有相对减少至少 20% 且至少少 2 个百分点。「收益领先」表示收益严格高于持有，「回撤改善」表示满足上述回撤门槛但收益未领先。「两项改善」同时满足两条，「收益持平」指收益相同且未达到回撤门槛。</p></section>
     <section><h4>03　按下一次开盘模拟</h4>
       <p>各段独立空仓起步，初始 100 万。只用 G/S，收盘出信号，下一根可交易日线开盘执行，最多持有 20 个交易日，持仓中不加仓。期末按收盘估值，浮动盈亏计入收益，未平仓不计笔数。同期持有从首个可成交开盘买入。</p>
       <p>${fees[d.market]} 加费测试在每次成交时额外按净值扣 ${pct(d.costShock,2,false)}，沿用相同的买卖日期。验证期因交易限制等未执行 ${d.rows.find(r=>r.model===ctx.key).test.blocked} 次。</p></section>

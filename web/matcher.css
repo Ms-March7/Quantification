@@ -255,3 +255,11 @@
 .match-exits[open] summary{margin-bottom:6px}
 #match .match-exits p{font-size:12px;line-height:1.7;margin:5px 0 0}
 #match .match-exits td,#match .match-exits th{padding:5px 4px}
+
+.match-status.risk{background:var(--accent);color:var(--blue)}
+.match-years{border-bottom:1px solid var(--line);padding-block:3px}
+.match-years summary{padding:9px 0;cursor:pointer;color:var(--blue);font-size:13px;font-weight:550}
+.match-years summary small{color:var(--muted);font-size:12px;font-weight:400;margin-left:6px}
+.match-years[open] summary{color:var(--text)}
+.match-years[open] table{background:var(--sunken);border-radius:8px;overflow:hidden}
+.match-rolling .match-years[open] p{color:var(--muted)}

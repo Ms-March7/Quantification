@@ -1,6 +1,7 @@
 import {starButton} from './stars.js'
 import {$,$$,button,drawer,esc,icon,num,opts,remember,signed,tone} from './ui.js'
 import {digits} from './livechart.js'
+import {quoteIssue} from './quoteclock.js'
 import {hk,symbol} from './watchlist.js'
 
 export const gridKey='gl.quoteGrid.v1'
@@ -41,7 +42,7 @@ const ratios=['pe','pe_dynamic','pe_static']
 export function gridOptions(raw={}){
   const custom=Array.isArray(raw?.custom)?[...new Set(raw.custom.filter(k=>typeof k==='string'&&Object.hasOwn(labels,k)&&k!=='price'))]:presets.overview.slice(1)
   return {mode:Object.hasOwn(modes,raw?.mode)?raw.mode:'overview',custom,
-    compact:raw?.compact===true,showRange:raw?.showRange!==false,
+    compact:raw?.compact===true,showRange:raw?.showRange!==false,showSpark:raw?.showSpark!==false,
     market:['cn','all','hk'].includes(raw?.market)?raw.market:'cn',
     metric:Object.hasOwn(labels,raw?.metric)&&raw.metric!=='price'?raw.metric:'change',
     order:['name','code',...Object.keys(labels)].includes(raw?.order)?raw.order:'',asc:raw?.asc===true}
@@ -134,24 +135,30 @@ function headerButton(grid,k,label){
   return button('watchSort',k,label+`<span class="q-dir">${dir||(!left?'↕':'')}</span>`,
     selected?'sorted':'', (tips[k]||label)+' · 点击切换排序')
 }
-export function gridHead(grid,edit){
+function gridColumns(grid,spark){
+  const keys=fields(grid)
+  if(spark)keys.splice(keys.includes('change')?keys.indexOf('change')+1:1,0,'spark')
+  return keys
+}
+export function gridHead(grid,edit,spark=false){
   const sort=k=>grid.order===k?(grid.asc?'ascending':'descending'):'none'
   return `<tr><th scope="col" aria-sort="${sort(grid.order==='code'?'code':'name')}"><div>${headerButton(grid,'name','名称')}<i></i>${headerButton(grid,'code','代码')}</div></th>
-    ${fields(grid).map(k=>`<th scope="col" aria-sort="${sort(k)}">${headerButton(grid,k,labels[k])}</th>`).join('')}
+    ${gridColumns(grid,spark).map(k=>k==='spark'?'<th scope="col" class="q-spark" title="按本日已收到的分时点缩放，虚线为昨收参考价。在列设置中可关闭">分时走势</th>':`<th scope="col" aria-sort="${sort(k)}">${headerButton(grid,k,labels[k])}</th>`).join('')}
     ${edit?'<th class="q-action">移除</th>':''}</tr>`
 }
-export function freshness(book){
-  if(!book?.trading||book.offline)return ''
-  const flags=book.flags||[]
-  const late=flags.some(s=>/滞后|非当日/.test(s))||book.age_s>15
-  const uncertain=flags.some(s=>/超前|倒退|时间待核/.test(s))
-  if(!late&&!uncertain&&!book.refreshFailed)return ''
-  const age=Math.round(book.age_s)
-  const label=book.refreshFailed?'上次快照':uncertain?'待核':age>=3600?'旧报':age>=60?'滞后 '+Math.floor(age/60)+' 分':age>0?'滞后 '+age+' 秒':'滞后'
-  return `<span class="quote-age" title="来源时间 ${esc(book.quote_at.replace('T',' ').slice(0,19))}">${label}</span>`
+export function freshness(book,now){
+  const label=quoteIssue(book,now)
+  if(!label)return ''
+  return `<span class="quote-age" title="来源时间 ${esc((book.quote_at||'').replace('T',' ').slice(0,19))}">${label}</span>`
 }
-export function gridRows(codes,books,grid,{edit,own,issues,names,saved,selected,date}){
-  const keys=fields(grid)
+
+export function ageSlot(code,book){
+  const notice=freshness(book)
+  return book?.trading&&!book.offline&&!globalThis.GuanlanMobile?
+    `<span data-quoted="${esc(code)}">${notice}</span>`:notice
+}
+export function gridRows(codes,books,grid,{edit,own,issues,names,saved,selected,date,spark=false}){
+  const keys=gridColumns(grid,spark)
   return codes.map(code=>{
     const b=books.get(code)
     const market=symbol(code).slice(0,2).toUpperCase()
@@ -161,10 +168,10 @@ export function gridRows(codes,books,grid,{edit,own,issues,names,saved,selected,
     const label=esc(b?.name||names(code))
     const isSaved=!own&&saved(code)
     const star=own?'':starButton('watchStar',code,b?.name||names(code),isSaved)
-    const name=`<span class="stockname"><b>${label}</b><small>${market} ${code}${suffix}${missing?'':freshness(b)}</small></span>`
+    const name=`<span class="stockname"><b>${label}</b><small>${market} ${code}${suffix}${missing?'':ageSlot(code,b)}</small></span>`
     return `<tr data-a="selectTicker" data-v="${code}" class="${selected===code?'q-last':''}"><td><div>${star}
        <button type="button" aria-label="查看${label} ${code} 的行情" data-a="selectTicker" data-v="${code}">${name}</button>
-       </div></td>${keys.map(k=>fieldCell(b,k,grid)).join('')}${edit?'<td class="q-action">'+button('remove',code,icon('minus',16),'q-remove','移除 '+code)+'</td>':''}</tr>`
+       </div></td>${keys.map(k=>k==='spark'?`<td class="q-spark" data-spark="${code}">—</td>`:fieldCell(b,k,grid)).join('')}${edit?'<td class="q-action">'+button('remove',code,icon('minus',16),'q-remove','移除 '+code)+'</td>':''}</tr>`
   }).join('')
 }
 // Reuse rows by code so refreshes preserve focus and only repaint cells whose content changed.
@@ -183,7 +190,10 @@ export function patchGrid(body,codes,books,grid,options,empty){
       else if(row.cells.length!==next.cells.length)row.innerHTML=next.innerHTML
       else{
         const cells=Array.from(next.cells)
-        cells.forEach((cell,i)=>{if(!cell.isEqualNode(row.cells[i]))row.cells[i].replaceWith(cell)})
+        cells.forEach((cell,i)=>{
+          if(cell.dataset.spark&&cell.dataset.spark===row.cells[i].dataset.spark)return
+          if(!cell.isEqualNode(row.cells[i]))row.cells[i].replaceWith(cell)
+        })
       }
       row.className=next.className
       row._quote=html
@@ -211,10 +221,10 @@ export function gridBar(group,count,grid,search,edit,own,heading=''){
       ${button('refresh','',icon('refresh',16),'iconbtn watch-reload','刷新行情')}</div>
     </div>`
 }
-export function gridFooter(grid,hasHK,issues){
+export function gridFooter(grid,hasHK,issues,stamp=''){
   const reset=grid.order?button('watchSort','','恢复默认顺序','link'):''
-  return `<span>${issues?'<span class="warntext">'+issues+' 只缺报</span>　':''}${reset}${reset?'　':''}点行看图表与盘口，右键分组或对比${grid.showRange?'　·　价格下方圆点表示最新价在日内高低区间的位置':''}</span>
-    <span>${hasHK?'港股按港元显示，可能延迟，排序未换汇　·　':''}成交量按股或份显示　·　缺失值排在最后</span>`
+  return `<span>${issues?'<span class="warntext">'+issues+' 只缺报</span>　':''}${reset}${reset?'　':''}点行看图，右键设提醒或对比${grid.showRange?'　·　圆点表示日内价格位置':''}</span>
+    <span>${stamp?'<strong class="q-dates">'+esc(stamp)+'</strong>　·　':''}${hasHK?'港股按港元显示，可能延迟，排序未换汇　·　':''}成交量按股或份显示${stamp?'':'　·　缺失值排在最后'}</span>`
 }
 export function compactHeading(grid){
   const k=grid.metric
@@ -227,8 +237,9 @@ export function configureGrid(grid,apply){
   drawer('行情列设置',`<div class="drawer-body quote-editor">
     <section><h3>列表显示</h3><div class="q-options q-layout">
       <label><input id="qCompact" type="checkbox" ${grid.compact?'checked':''}>紧凑行距</label>
-      <label><input id="qRange" type="checkbox" ${grid.showRange?'checked':''}>日内价格位置</label></div>
-      <p>最新价下方从左到右为日内最低至最高，圆点表示当前价格。无有效区间时自动隐藏。</p></section>
+      <label><input id="qRange" type="checkbox" ${grid.showRange?'checked':''}>日内价格位置</label>
+      <label><input id="qSpark" type="checkbox" ${grid.showSpark?'checked':''}>自选分时图</label></div>
+      <p>价格下方的圆点表示日内位置。自选分时图按需加载，虚线为昨收参考价。</p></section>
     <section><h3>显示顺序</h3><p>名称和最新价固定在左侧。拖动或用左右箭头调整其余列。</p><div id="qSequence"></div></section>
     ${Object.entries(sets).map(([g,keys])=>`<section><h3>${g}</h3><div class="q-options">${keys.map(k=>
       `<label title="${esc(tips[k]||labels[k])}"><input type="checkbox" value="${k}" ${draft.includes(k)?'checked':''}>${labels[k]}</label>`).join('')}</div></section>`).join('')}
@@ -265,7 +276,7 @@ export function configureGrid(grid,apply){
   seq.ondrop=e=>{e.preventDefault();move(held,draft.indexOf(e.target.closest('button')?.dataset.key));held=null}
   $('#qReset').onclick=()=>{draft=presets.overview.slice(1);render()}
   $('#qApply').onclick=()=>{
-    const layout={compact:$('#qCompact').checked,showRange:$('#qRange').checked}
+    const layout={compact:$('#qCompact').checked,showRange:$('#qRange').checked,showSpark:$('#qSpark').checked}
     $('#drawer').close()
     apply(draft,layout)
   }

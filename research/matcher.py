@@ -72,6 +72,10 @@ def trial(code, bars, model, *, gaps=(), details=False, max_hold=CFG.hold):
     entry_day = signal_day = exit_day = ""
     age = fills = blocked = invested = 0
     trades, path, returns = [], [], []
+    years = []
+    year_base = year_peak = initial
+    year_drop = 0.
+    year_start = 1
     hold = model is None
     for i in range(1, len(bars)):
         previous, b = bars[i-1], bars[i]
@@ -114,6 +118,16 @@ def trial(code, bars, model, *, gaps=(), details=False, max_hold=CFG.hold):
         drawdown = max(drawdown, 1 - value / peak)
         if details:
             path.append(round(value / initial, 6))
+            # Use the previous year-end NAV as the next opening balance. Positions
+            # carry over, and no hypothetical year-end trade or extra fee is added.
+            year_peak = max(year_peak, value)
+            year_drop = max(year_drop, 1 - value / year_peak)
+            if i == len(bars)-1 or bars[i+1].date[:4] != b.date[:4]:
+                years.append(dict(start=bars[year_start].date, end=b.date, days=i-year_start+1,
+                                  total=value/year_base-1, drawdown=year_drop))
+                year_base = year_peak = value
+                year_drop = 0.
+                year_start = i+1
     total = value / initial - 1
     best = max(0., max(returns, default=0.))
     # 验证段还把期末浮盈计入最大贡献，避免一笔尚未兑现的收益支撑整段表现。
@@ -127,7 +141,7 @@ def trial(code, bars, model, *, gaps=(), details=False, max_hold=CFG.hold):
         if qty and not hold:
             trades.append(dict(signal=signal_day, buy=entry_day, exitSignal=exit_day or None,
                                sell=None, reason="期末持仓", net=value / entry - 1, days=age))
-        result.update(trades=trades, nav=path)
+        result.update(trades=trades, nav=path, years=years)
     return result
 
 
@@ -172,6 +186,19 @@ def shortlist(code, segments, gaps, models=MODELS):
     return rows
 
 
+def improves_drawdown(stat, hold):
+    return (stat["drawdown"] <= .8 * hold["drawdown"] and
+            stat["drawdown"] <= hold["drawdown"] - .02)
+
+
+def outcome(stat, hold):
+    """Explain an already validated row. Never rank or select by holdout performance."""
+    lower = improves_drawdown(stat, hold)
+    if stat["total"] > hold["total"]:
+        return "both" if lower else "return"
+    return "risk" if lower else "tie"
+
+
 def validate(stat, hold):
     reasons = []
     if stat["closed"] < 3:
@@ -184,9 +211,7 @@ def validate(stat, hold):
         reasons.append("验证期收益集中，去掉最大单笔盈利后不再赚钱")
     if stat["drawdown"] > MAX_DRAWDOWN:
         reasons.append("验证期最大回撤超过 30%")
-    lower_risk = (stat["drawdown"] <= .8 * hold["drawdown"] and
-                  stat["drawdown"] <= hold["drawdown"] - .02)
-    if stat["total"] < hold["total"] and not lower_risk:
+    if stat["total"] < hold["total"] and not improves_drawdown(stat, hold):
         reasons.append("未跑赢持有，回撤改善不足")
     return reasons
 
@@ -253,7 +278,7 @@ def rolling_check(code, bars, start, gaps, models, warning):
             else:
                 reasons = row["dev"]["reasons"]
             stats[model] = dict(total=s["total"], drawdown=s["drawdown"], closed=s["closed"],
-                                reasons=reasons)
+                                reasons=reasons, outcome=outcome(s, hold) if model in picked else None)
         windows.append(dict(start=bars[left].date, trainEnd=bars[cut-1].date,
                             split=test[1].date, end=test[-1].date, days=width,
                             candidates=candidates, picked=picked, stats=stats,
@@ -326,19 +351,21 @@ def evaluate(code, raw, *, source="", warning="", through=None, sessions=(),
             continue
         stat = trial(code, test, row["model"], details=not brief, gaps=gaps)
         reasons = validate(stat, hold) if row["selected"] else []
+        passed = row["selected"] and not reasons and not warning
+        edge = outcome(stat, hold) if passed else None
         if brief:
-            summary.append(dict(model=row["model"],reasons=reasons,passed=not reasons and not warning,
+            summary.append(dict(model=row["model"],reasons=reasons,passed=passed,outcome=edge,
                                 total=stat["total"],drawdown=stat["drawdown"],closed=stat["closed"]))
             continue
         # 对长线规则单独复核只靠 S 退出的路径。初筛、验证和排名仍使用原来的 20 日上限。
         signal_only = trial(code, test, row["model"], gaps=gaps, max_hold=0)
-        row.update(test=stat, reasons=reasons, passed=row["selected"] and not reasons and not warning,
+        row.update(test=stat, reasons=reasons, passed=passed, outcome=edge,
                    signalOnly={k: signal_only[k] for k in ("total", "drawdown", "closed", "open")})
     if brief:
         picked = [s["model"] for s in summary if s["passed"]]
         reason = warning or ("" if picked else summary[0]["reasons"][0] if summary else "未通过初筛")
         return dict(result, rows=summary, candidates=candidates, picked=picked, reason=reason,
-                    hold=hold["total"], start=bars[start].date, split=bars[cut].date,
+                    hold=hold["total"], holdDrawdown=hold["drawdown"], start=bars[start].date, split=bars[cut].date,
                     state="stale" if warning else "ok" if picked else "none")
     picked = [row["model"] for row in rows if row["passed"]]
     # 图表只使用验证段。前复权锚点只影响展示，不参与交易和筛选。
@@ -408,6 +435,20 @@ def match(code, *, catalog="auto", period="default", start="", end="", brief=Fal
                   catalog, period, start, end or latest, brief)
 
 
+def next_session(day, hk):
+    """A moving-average alert requires the most recent completed local session."""
+    clock = quotes.hongkong if hk else quotes
+    date = dt.date.fromisoformat(day)
+    for _ in range(31):
+        date += dt.timedelta(days=1)
+        if date.year not in clock.HOLIDAYS:
+            return None
+        at = dt.datetime.combine(date, dt.time(10), tzinfo=quotes.CN)
+        if clock.session(at).startswith("常规"):
+            return date.isoformat()
+    return None
+
+
 def closes(code):
     """Comparable end-of-day closes. Index points stay raw, stocks use continuous ratios."""
     from . import benchmarks
@@ -441,7 +482,10 @@ def closes(code):
             data.append([day,round(close*factor,8)])
     if len(data)<2 or any(not isfinite(c) or c<=0 for _,c in data):
         raise ValueError("收盘数据不足")
-    return dict(code=code,rows=data,source=source,warning=warning)
+    result = dict(code=code,rows=data,source=source,warning=warning)
+    if code.isdigit():
+        result["nextSession"] = next_session(data[-1][0], len(code)==5)
+    return result
 
 
 def release():

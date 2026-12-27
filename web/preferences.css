@@ -10,7 +10,7 @@
 #drawer .prefs-back{padding-right:12px;border-right:1px solid var(--line)}
 #drawer .prefs-back+div{flex:1}
 
-#workspaceSettings{display:flex;flex-direction:column;height:min(531px,calc(96dvh - 65px))}
+#workspaceSettings{display:flex;flex-direction:column;height:min(552px,calc(96dvh - 65px))}
 .setting-body{flex:1;min-height:0;display:grid;grid-template-columns:170px minmax(0,1fr);grid-template-rows:100%}
 .setting-tabs{display:flex;flex-direction:column;gap:5px;background:var(--sunken);border-right:1px solid var(--grid);padding:20px 12px;overflow:auto}
 .setting-tabs button{min-height:43px;justify-content:flex-start;color:var(--mid);border-radius:8px;gap:11px;padding:0 13px;font-weight:500}
@@ -19,7 +19,8 @@
 .setting-tabs button[aria-selected=true]{background:color-mix(in srgb,var(--blue) 11%,var(--paper));color:var(--blue);font-weight:650}
 .setting-tabs button[aria-selected=true] .icon{stroke-width:2}
 #preferencePage{padding:0 30px 12px;overflow:auto;overscroll-behavior:contain;outline-offset:-3px;scrollbar-width:thin}
-#preferencePage h3{font-size:15px;color:var(--text);margin:20px 0 6px}
+#preferencePage h3{font-size:15px;color:var(--text);margin:17px 0 6px}
+#workspaceSettings[data-section=quotes] .setting-row{min-height:48px;padding-block:6px}
 #preferencePage h3:first-child{margin-top:23px}
 #preferencePage small{display:block;line-height:1.5;margin-top:3px;color:var(--muted);overflow-wrap:anywhere}
 .setting-row,.setting-scope,.setting-usage>div,.setting-foot,.setting-help,.setting-count,.theme-title{display:flex;align-items:center;justify-content:space-between;gap:16px}

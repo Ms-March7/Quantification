@@ -22,6 +22,10 @@ def linked(path: Path) -> bool:
         info = path.lstat()
     except FileNotFoundError:
         return False
+    return linked_entry(info)
+
+
+def linked_entry(info) -> bool:
     return stat.S_ISLNK(info.st_mode) or bool(
         getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 

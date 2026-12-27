@@ -37,6 +37,7 @@ function appearancePage(p){
   return `<h3>界面主题</h3><div class="theme-list" role="radiogroup" aria-label="界面主题">${samples}</div>
     <h3>行情偏好</h3>
     ${row('盘中刷新',radios('delay',p.auto?p.delay:'pause',{...speeds,pause:'暂停'},'盘中刷新间隔'))}
+    ${row('行情提醒',button('alerts','',icon('bell',15)+'管理提醒','setting-edit'),'价格、涨跌幅、均线穿越 · 仅在本页提示')}
     ${row('个股图表周期',picker('period',p.period,periods,'个股图表周期'),'在看板切换周期后，沿用最新选择')}
     <p class="setting-help">${icon('info',15)}<span>仅在行情页可见且处于连续交易时定时刷新。暂停后，仍可手动更新行情。</span></p>`
 }
@@ -44,7 +45,8 @@ function quotesPage({grid,indices}){
   const keys=fields(grid),preview=keys.slice(0,4).map(k=>labels[k]).join('、')
   return `<h3>列表显示</h3>
     ${row('行距',radios('compact',grid.compact?'tight':'normal',{normal:'标准',tight:'紧凑'},'行情行距'))}
-    ${row('日内价格位置',toggle('showRange',grid.showRange,'日内价格位置'),'在最新价下方标出价格在当日高低点之间的位置')}
+    ${row('日内价格位置',toggle('showRange',grid.showRange,'日内价格位置'),'用圆点标出最新价在日内高低点之间的位置')}
+    ${row('自选分时图',toggle('showSpark',grid.showSpark,'自选分时图'),'按需加载可见行，分时图仅在内存中保留')}
     ${row('显示港股',toggle('market',grid.market!=='cn','显示港股'),'在自选与行业分组中显示港股')}
     <h3>数据列与指数</h3>
     ${row('行情模板',radios('mode',grid.mode,gridModes(grid),'行情模板'))}
@@ -209,7 +211,7 @@ export function showPreferences(initial,setTheme){
       const active=currentChart()
       if(active&&allowedBasis(active.scope,active.fund))active.apply(active.cfg)
     }else{
-      const next=name==='compact'?value==='tight':name==='showRange'?el.checked:
+      const next=name==='compact'?value==='tight':['showRange','showSpark'].includes(name)?el.checked:
         name==='market'?(el.checked?'all':'cn'):value
       setWatchPreference(name,next)
       if(name==='period')layoutId=currentChart()?.id||next

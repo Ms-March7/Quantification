@@ -35,11 +35,14 @@ class ProtocolTests(unittest.TestCase):
             for key in ("code","state","picked","candidates","first","end","split","start","catalog","available","models"):
                 self.assertEqual(summary[key],full[key],key)
             self.assertEqual(summary["hold"],full["hold"]["total"])
+            self.assertEqual(summary["holdDrawdown"],full["hold"]["drawdown"])
             self.assertNotIn("candles",summary)
             self.assertEqual([r["model"] for r in summary["rows"]],full["candidates"])
             for short in summary["rows"]:
                 match=next(r for r in full["rows"] if r["model"]==short["model"])
                 self.assertEqual(short["passed"],match["passed"])
+                self.assertEqual(short["outcome"],match["outcome"])
+                self.assertEqual(bool(short["outcome"]),short["passed"])
                 self.assertEqual(short["reasons"],match["reasons"])
                 for key in ("total","drawdown","closed"):
                     self.assertEqual(short[key],match["test"][key])
@@ -54,11 +57,18 @@ class ProtocolTests(unittest.TestCase):
              patch.object(matcher,"_history",return_value=(raw,"mock","",())):
             a=matcher.closes("600000")
             self.assertEqual(a["rows"],[["2026-12-22",10.],["2026-12-23",10.],["2026-12-24",11.]])
+            self.assertEqual(a["nextSession"],"2026-12-25")
             b=matcher.closes("00700")
+            self.assertEqual(b["nextSession"],"2026-12-28")
             self.assertEqual(a["rows"],b["rows"])
             for code in ("","abc","６０００００","sh600000"):
                 with self.assertRaises(ValueError):
                     matcher.closes(code)
+
+    def test_alert_calendar_skips_weekends_and_refuses_unknown_holidays(self):
+        self.assertEqual(matcher.next_session("2026-12-25",False),"2026-12-28")
+        self.assertEqual(matcher.next_session("2026-12-31",False),"2027-01-04")
+        self.assertIsNone(matcher.next_session("2099-01-01",True))
 
     def test_index_comparison_uses_points_and_hk_cutoff(self):
         chart=dict(rows=[dict(time=f"2026-12-{d}",c=d*100) for d in (22,23,24,25)],source="mock")
@@ -203,6 +213,28 @@ class ProtocolTests(unittest.TestCase):
                        dict(catalog="invalid"),dict(period="custom"),dict(period="10y")]:
             with self.assertRaises(matcher.SelectionError):
                 matcher.check_options(**kwargs)
+
+    def test_pass_reasons_keep_strict_return_and_relative_and_absolute_drawdown_gates(self):
+        hold=dict(total=.25, drawdown=.20)
+        for total,risk,label in [(.3,.15,"both"),(.3,.17,"return"),(.24,.15,"risk"),(.25,.17,"tie")]:
+            self.assertEqual(matcher.outcome(dict(total=total,drawdown=risk),hold),label)
+        self.assertFalse(matcher.improves_drawdown(dict(drawdown=.03),dict(drawdown=.04)))
+        self.assertTrue(matcher.improves_drawdown(dict(drawdown=.08),dict(drawdown=.10)))
+
+    def test_years_partition_actual_days_and_compound_without_year_end_trades(self):
+        d=evaluate("600000",series(2000))
+        for s in [d["hold"]]+[row["test"] for row in d["rows"]]:
+            years=s["years"]
+            self.assertGreaterEqual(len(years),2)
+            self.assertEqual(sum(y["days"] for y in years),len(d["days"]))
+            self.assertAlmostEqual(prod(1+y["total"] for y in years),1+s["total"],places=12)
+            offset=0
+            for y in years:
+                self.assertEqual(y["start"],d["days"][offset])
+                self.assertEqual(y["start"][:4],y["end"][:4])
+                offset+=y["days"]
+                self.assertEqual(y["end"],d["days"][offset-1])
+                self.assertLessEqual(y["drawdown"],s["drawdown"]+1e-12)
 
     def test_holdout_requires_risk_and_evidence(self):
         good = dict(total=.15,drawdown=.14,closed=3,wins=2,stress=.11,withoutBest=.02)

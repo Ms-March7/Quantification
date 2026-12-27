@@ -7,11 +7,12 @@ import os
 from pathlib import Path
 import shutil
 import sqlite3
+import stat
 import tempfile
 import zlib
 
 from .codec import decode, digest
-from .paths import ACTIONS, BASE, DATA, DB, LOCAL, PREFERENCES, WATCHLIST, REPORTS, checked_file, linked
+from .paths import ACTIONS, BASE, DATA, DB, LOCAL, PREFERENCES, WATCHLIST, REPORTS, checked_file, linked_entry
 
 MIB = 1024**2
 DATA_CAP = 32*MIB
@@ -20,36 +21,50 @@ MIN_FREE = 2*1024*MIB
 EXCLUDED = {".git", ".idea", ".vscode", ".venv", "venv", "node_modules", "oh_modules", ".hvigor"}
 
 
+def _project_files():
+    """Use the directory metadata once, even while a CPU-intensive backtest is running."""
+    pending = [BASE]
+    while pending:
+        folder = pending.pop()
+        try:
+            with os.scandir(folder) as entries:
+                for item in entries:
+                    try:
+                        info = item.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if linked_entry(info):
+                        continue
+                    if stat.S_ISDIR(info.st_mode):
+                        if item.name not in EXCLUDED:
+                            pending.append(folder/item.name)
+                    elif stat.S_ISREG(info.st_mode):
+                        yield folder, item.name, info.st_size
+        except OSError:
+            continue
+
+
 def usage():
     breakdown = dict(market=0, actions=0, reports=0, settings=0, watchlist=0, localOther=0, evidence=0, other=0)
     report_count = 0
-    for path, folders, files in os.walk(BASE, followlinks=False):
-        folder = Path(path)
-        folders[:] = [s for s in folders if s not in EXCLUDED and not linked(folder/s)]
-        for name in files:
-            f = folder/name
-            try:
-                if linked(f) or not f.is_file():
-                    continue
-                size = f.stat().st_size
-            except OSError:
-                continue
-            if f == DB or (folder == LOCAL and name in {DB.name+x for x in ("-wal","-journal","-shm")}):
-                section = "market"
-            elif f == ACTIONS:
-                section = "actions"
-            elif f == WATCHLIST:
-                section = "watchlist"
-            elif f == PREFERENCES:
-                section = "settings"
-            elif f.is_relative_to(REPORTS):
-                section = "reports"
-                report_count += 1
-            elif f.is_relative_to(LOCAL):
-                section = "localOther"
-            else:
-                section = "evidence" if f.is_relative_to(DATA) else "other"
-            breakdown[section] += size
+    for folder, name, size in _project_files():
+        f = folder/name
+        if f == DB or (folder == LOCAL and name in {DB.name+x for x in ("-wal","-journal","-shm")}):
+            section = "market"
+        elif f == ACTIONS:
+            section = "actions"
+        elif f == WATCHLIST:
+            section = "watchlist"
+        elif f == PREFERENCES:
+            section = "settings"
+        elif f.is_relative_to(REPORTS):
+            section = "reports"
+            report_count += 1
+        elif f.is_relative_to(LOCAL):
+            section = "localOther"
+        else:
+            section = "evidence" if f.is_relative_to(DATA) else "other"
+        breakdown[section] += size
     total = sum(breakdown.values())
     return dict(bytes=total, localBytes=total-breakdown["evidence"]-breakdown["other"],
                 breakdown=breakdown, reports=report_count, free=shutil.disk_usage(BASE).free,

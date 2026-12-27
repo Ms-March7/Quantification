@@ -148,6 +148,7 @@ function quoteMenu(){
       button('folders',code,icon('folder',16)+'加入自选分组','')+
       button('compareQuotes',code,icon('chart',16)+'对比走势','')+
       button('matchRow',code,icon('target',16)+'策略优选','')+
+      button('alerts',code,icon('bell',16)+'行情提醒','')+
       '<button type="button" data-copy>'+icon('book',16)+'复制代码</button>'
     document.body.append(menu)
     const rect=origin.getBoundingClientRect()

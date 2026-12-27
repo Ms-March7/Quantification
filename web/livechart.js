@@ -5,6 +5,7 @@ export {enrich} from './technicals.js'
 import {drawPanels,panelLayout,alignModelPane} from './panels.js'
 import {windowOf} from './viewport.js'
 import {markRights,bases} from './rights.js'
+import {quoteIssue} from './quoteclock.js'
 
 export const maColors={5:'var(--blue)',10:'var(--gold)',20:'var(--purple)',60:'var(--pool)'}
 export const lots=(v,hk=false)=>v==null?'—':(v>=1e8?num(v/1e8,2)+' 亿':v>=1e4?num(v/10000,2)+' 万':num(v,Number.isInteger(v)?0:2)+' ')+(hk?'股':'手')
@@ -18,7 +19,8 @@ export function buildTape(data,book,trace=null,lengths){
   if(!rows.length)return rows
   const last=rows.at(-1)
   const hk=data.code?.startsWith('hk')
-  const match=!data.index&&!hk&&book?.quote_at?.slice(0,10)===data.date&&!book?.flags?.some(s=>/倒退|超前|滞后/.test(s))
+  const match=!data.index&&!hk&&(!data.code||data.code===book?.code)&&book?.quote_at?.slice(0,10)===data.date&&
+    !quoteIssue(book)&&!book?.flags?.some(s=>/倒退|超前|滞后/.test(s))
   const scale=data.basis==='hfq'?data.scale:1
   if(data.period==='day'&&Number.isFinite(scale)&&scale>0&&match&&book.last>0&&book.open>0&&book.high>=Math.max(book.last,book.open)&&book.low>0&&book.low<=Math.min(book.last,book.open)&&
     (book.volume==null||last.v==null||book.volume+1>=last.v)){
@@ -29,8 +31,14 @@ export function buildTape(data,book,trace=null,lengths){
   if(data.period==='line'&&match&&book.last>0&&book.volume>0&&book.amount>0){
     const ts=book.quote_at.slice(11,16)
     if(ts>=last.time&&ts<='15:00'&&((ts>='09:30'&&ts<='11:30')||ts>='13:00')&&book.volume>=last.volume&&(!last.amount||book.amount+1>=last.amount)){
+      const avg=book.amount/book.volume/100,tick=10**(-digits(book))
+      if(!Number.isFinite(avg)||book.low>0&&avg<book.low-tick||book.high>0&&avg>book.high+tick){
+        // A unit or timestamp mismatch must not rescale the price axis or create phantom volume.
+        last.disputed=true
+        return enrich(rows,lengths)
+      }
       const prev=ts===last.time?rows.at(-2):last
-      const sample={time:ts,c:book.last,volume:book.volume,amount:book.amount,avg:book.amount/book.volume/100,
+      const sample={time:ts,c:book.last,volume:book.volume,amount:book.amount,avg,
         v:Math.max(0,book.volume-(prev?.volume||0)),a:Math.max(0,book.amount-(prev?.amount||0)),partial:true}
       if(ts===last.time)rows[rows.length-1]=sample
       else rows.push(sample)

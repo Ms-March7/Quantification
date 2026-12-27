@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import {bindWindow,centered,stepped,windowOf,resized} from '../web/viewport.js'
 import {panelAction,profile,loadProfile,saveProfile} from '../web/chartprefs.js'
 import {descriptions,sources,orderedModels} from '../web/strategies.js'
-import {conclusion,fillRows,rollingSummary} from '../web/matcher.js'
+import {batchChoices} from '../web/studies.js'
+import {conclusion,fillRows,rollingSummary,explanation} from '../web/matcher.js'
 import {guides,panesFor,overlays,enrich} from '../web/technicals.js'
 import {tapeChart,prepareReplay,buildTape} from '../web/livechart.js'
 import {S,categories,family,category,modelOptions} from '../web/ui.js'
@@ -269,4 +270,18 @@ test('model-linked oscillator keeps the same ex-date basis as its rule on raw re
   assert.equal(replay[85].trixSignal,adjusted[85].trixSignal)
   assert.notEqual(raw[85].trix,replay[85].trix)
   assert.equal(replay[85].macd,raw[85].macd)
+})
+
+test('A drawdown-only pass is kept distinct from a return win in both views',()=>{
+  const risk={model:'multi',selected:true,passed:true,outcome:'risk',test:{total:.203,drawdown:.1066,closed:5}}
+  const d={state:'ok',rows:[risk,{model:'macd',passed:false}],picked:['multi'],candidates:['multi'],hold:{total:.589,drawdown:.3256}}
+  assert.match(conclusion(d)[0],/0 套收益领先/)
+  assert.match(explanation(d,risk),/收益低 38.6 个百分点，最大回撤少 21.9 个百分点/)
+  assert.deepEqual(batchChoices(d,'return'),[])
+  assert.deepEqual(batchChoices(d,'risk'),[risk])
+  const winner={model:'band',passed:true,outcome:'both'}
+  d.rows.push(winner)
+  assert.deepEqual(batchChoices(d,'return'),[winner])
+  assert.deepEqual(batchChoices(d,'risk'),[risk,winner])
+  assert.deepEqual(batchChoices({...d,state:'stale'}),[])
 })
