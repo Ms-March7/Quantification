@@ -4,6 +4,7 @@ import {matchNames,loadMatchNames,starName} from './live.js'
 import {starButton,strategyStars} from './stars.js'
 import {descriptions} from './strategies.js'
 import {watchPlot} from './plots.js'
+let stability
 import {metric,trackChart,trackStats} from './diagnostics.js'
 
 const action=(a,v,t,cls='btn',extra='')=>`<button type="button" data-single="${a}" data-id="${esc(v)}" class="${cls}" ${extra}>${t}</button>`
@@ -245,6 +246,7 @@ function tabContent(r,tab){
   const table=(titles,rows)=>`<div class="inv-scroll"><table><thead><tr>${titles.map(t=>'<th>'+t+'</th>').join('')}</tr></thead>
     <tbody>${rows.join('')}</tbody></table></div>`
   const cell=v=>`<td class="${tone(v)}">${pct(v)}</td>`
+  if(tab==='stability'&&stability)return stability.stabilityView(r)
   if(tab==='trades'){
     if(!s.trades.length)return empty('区间内没有成交')
     return table(['入场信号','买入日','买入价','退出触发','卖出日','卖出价','持有日','退出依据','费用 · '+unit,'净收益'],
@@ -280,7 +282,7 @@ function simulator(container,code,model,period,alive,signal){
     ${action('settings','',icon('sliders',16)+'参数','btn')}</section><div id="oneResult"></div>`
   const slot=$('#oneResult')
   function showTab(){
-    const tabs={trades:'成交记录 '+current.strategy.trades.length,years:'逐年表现',risk:'风险与费用'}
+    const tabs={trades:'成交记录 '+current.strategy.trades.length,years:'逐年表现',...stability?{stability:'稳定性分析'}:{},risk:'风险与费用'}
     $('#oneTabs').innerHTML=Object.entries(tabs).map(([v,t])=>chip('tab',v,t,tab===v)).join('')
     $('#oneDetails').innerHTML=tabContent(current,tab)
   }
@@ -299,7 +301,7 @@ function simulator(container,code,model,period,alive,signal){
   function present(){
     const r=current,s=r.strategy,b=r.hold,c=r.settings
     const gap=s.total-b.total,risk=b.drawdown-s.drawdown,notes=singleWarnings(r)
-    const proof=r.proof
+    const proof=r.proof,roll=stability?.rolling(r.days,s.nav,b.nav,63)
     const badge=proof?proof.passed?'固定验证通过 · '+outcomeLabels[proof.outcome]:'固定验证未通过':'历史模拟'
     const costs=market==='hk'?'单边综合 20 bp':`佣金 ${c.commission} bp · 最低 ${c.minimum} 元 · 滑点 ${c.slip} bp`
     const outcome=r.signal==='G'?'入场条件触发':r.signal==='S'?'退出条件触发':'无新信号'
@@ -323,10 +325,11 @@ function simulator(container,code,model,period,alive,signal){
         <div class="one-end"><span><i class="trade-dot enter"></i>买入<i class="trade-dot exit"></i>卖出</span>
         <small>持仓日占比 ${pct(s.invested,1,false)} · 费用及滑点 ${cash(s.fees)} ${unit}</small></div></div>
       <aside class="panel one-risk">
-        <div class="one-title"><h3>稳健性检查</h3>${action('detail','risk','明细'+icon('right',14),'link')}</div>
+        <div class="one-title"><h3>稳健性检查</h3>${stability?action('detail','stability','稳定性分析'+icon('right',14),'link'):''}</div>
         <div class="one-fact"><span>单边多 15 bp 后</span><b class="${tone(s.stressedTotal)}">${pct(s.stressedTotal)}</b></div>
         <div class="one-fact"><span>去掉最大单笔盈利</span><b class="${tone(s.withoutBest)}">${pct(s.withoutBest)}</b></div>
         <div class="one-fact"><span>最大回撤${risk>=0?'改善':'扩大'}</span><b>${num(Math.abs(risk)*100)} 个百分点</b></div>
+        ${roll?`<div class="one-fact"><span>63 日窗口跑赢持有</span><b>${pct(roll.wins/roll.count,1,false)} · ${roll.count} 段</b></div>`:''}
         <div class="one-fact"><span>期末模拟仓位</span><b>${s.open?'持有 '+s.daysHeld+' 日':'空仓'}</b></div>
         <div class="one-fact"><span>末日收盘规则</span><b>${outcome}</b></div>
         ${report.length?'<div class="inv-warn">'+esc(report.join(' · '))+'</div>':''}
@@ -384,6 +387,8 @@ function simulator(container,code,model,period,alive,signal){
 
 export async function renderSingle(code,model,period,go){
   const testing=S.page==='test',epoch=S.epoch,alive=()=>epoch===S.epoch
+  if(S.info.allocations)stability??=await import('./stability.js')
+  if(!alive())return
   if(!valid(code))code=personal.codes[0]||'159516'
   if(!Object.hasOwn(S.info.trends,model))model=null
   const req=new AbortController()
@@ -392,7 +397,10 @@ export async function renderSingle(code,model,period,go){
   const fund=S.info.library?.funds[code],kind=hk(code)?'港股':fund||/^[15]/.test(code)?'ETF':'沪深股票'
   const heading=()=>esc(label(code))+(code===label(code)?'':'<small>'+code+'</small>')+icon('down',16)
   const title=(testing?'回测':'策略库')+action('choose','',heading(),'one-switch','aria-label="切换证券"')
-  const controls=(fund?button('page','etf/'+code,icon('funds',16)+'ETF 库','btn'):'')+
+  const rotation=['159516','588170','159995'].includes(code)?'test/rotation':'test/rotation/'+code
+  const controls=(fund?button('page','etf/'+code,icon('funds',16)+'ETF 库','btn')+
+    (S.info.allocations?button('page',rotation,'ETF 轮动','btn'):''):'')+
+    (S.info.volumeFactors?button('volumeProfile',code,icon('pulse',16)+'量价','btn'):'')+
     button('page','live/quote/'+code+'/day',icon('bars',16)+'日 K','btn')+
     button('page',S.page,icon('layers',16)+(testing?'组合回测':'组合策略'),'btn')
   main().innerHTML=`<div class="invest one-page">${pageTitle(title,kind+' · '+(testing?'单只证券 · 对照买入持有':'单只证券 · 按初筛结果排列'),controls)}

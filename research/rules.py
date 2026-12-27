@@ -5,9 +5,11 @@ import datetime as dt
 import math
 from dataclasses import asdict,dataclass
 from .indicators import FIRST, MODELS, FLOWS
+from .price_volume import RULES as VOLUME_RULES
 from .market import ASOF, history_end
 
-FACTORS = {"momentum":"中期动量","lowvol":"低波动","high52":"接近 52 周高点","reversal":"月度反转"}
+FACTORS = {"momentum":"中期动量","lowvol":"低波动","high52":"接近 52 周高点","reversal":"月度反转",
+           **{key:rule["name"] for key,rule in VOLUME_RULES.items()}}
 FILTERS = {"all":"三项共振", "g":"仅 G", "ga":"G ＋ 活跃度", "gf":"G ＋ 资金"}
 SCOPES = {"all":"全部 150 只", "510100":"上证 50 组", "159915":"创业板组"}
 RISK = {

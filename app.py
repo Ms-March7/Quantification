@@ -8,7 +8,7 @@ import os
 import socket
 import sqlite3
 import threading
-import urllib.request
+from http.client import HTTPConnection, HTTPException
 import webbrowser
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,12 +28,14 @@ from research.rules import Settings,FILTERS,SCOPES,FACTORS
 from research.storage import usage,verify
 from research.paths import LOCAL, ensure_directory
 from research import preferences,hk_directory,cn_directory,benchmarks,matcher,instruments,simulation
+from research import etf_monitor,rotation,officials,factor_lab,volume_profile,financials
 
 WEB=BASE/"web"
 ASSETS={"/":("index.html","text/html"),"/style.css":("style.css","text/css"),
         "/app.js":("app.js","text/javascript"),"/charts.js":("charts.js","text/javascript"),
         "/mark.svg":("mark.svg","image/svg+xml")}
-for script in ("ui","dashboard","cases","live","settings","livechart","pool","strategies","presets","rights","plots","technicals","panels","chartprefs","viewport","storage","watchlist","watchgrid","hkmarket","indexboard","markettools","stars","starred","matcher","quickfind","preferences","folders","studies","layout","quoteclock","sparkline","alerts","alertpanel","sections","library","single","diagnostics"):
+for script in ("ui","dashboard","cases","live","settings","livechart","pool","strategies","presets","rights","plots","technicals","panels","chartprefs","viewport","storage","watchlist","watchgrid","hkmarket","indexboard","markettools","stars","starred","matcher","quickfind","preferences","folders","studies","layout","quoteclock","sparkline","alerts","alertpanel","sections","library","single","diagnostics",
+               "national","fundflow","disclosures","rotation","stability","factorlab","volume","quotedetail"):
     ASSETS[f"/{script}.js"]=(script+".js","text/javascript")
 ASSETS["/strategies.css"]=("strategies.css","text/css")
 ASSETS["/workspace.css"]=("workspace.css","text/css")
@@ -44,6 +46,7 @@ ASSETS["/desktop.css"]=("desktop.css","text/css")
 ASSETS["/preferences.css"]=("preferences.css","text/css")
 ASSETS["/invest.css"]=("invest.css","text/css")
 ASSETS["/desktools.css"]=("desktools.css","text/css")
+ASSETS["/research.css"]=("research.css","text/css")
 APP="guanlan-local-1"
 work=threading.RLock()  # Historical calculations and publication of a new daily snapshot.
 settings_lock=threading.RLock()  # Watchlists and preferences never wait for portfolio calculations.
@@ -54,18 +57,20 @@ def info():
     ready=set()
     count=bars=0
     issue=False
+    short_series={}
     end=ASOF
     if DB.is_file():
         try:
             db=connect()
             try:
                 db.execute("BEGIN")
-                inventory=db.execute("SELECT code,rows,asof FROM daily").fetchall()
+                inventory=db.execute("SELECT code,rows,asof,first,last FROM daily").fetchall()
+                short_series={k:(first,last,n) for k,n,_,first,last in inventory if 0<n<=260}
                 end=history_end(db)
             finally:
                 db.close()
-            counts=sum(n for _,n,_ in inventory)
-            ready={k for k,n,d in inventory if n>0 and d>=end}
+            counts=sum(r[1] for r in inventory)
+            ready={k for k,n,d,_,_ in inventory if n>0 and d>=end}
             count,bars=len(inventory),counts
         except (sqlite3.Error,OSError,ValueError,TypeError):
             # The storage panel must remain reachable even if the daily file is damaged.
@@ -76,7 +81,7 @@ def info():
     available=dict(test=not bool(required & missing),strategies=not bool(required & missing),
                    pool=not bool(pools & missing),cases=not missing,replay=not missing,live=True)
     return dict(app=APP,start=FIRST,end=end,referenceEnd=ASOF,settings=Settings(end=end).dump(),available=available,missing=len(missing),historyIssue=issue,
-                models=MODELS | FACTORS,trends=MODELS,factors=FACTORS,filters=FILTERS,flows=FLOWS,scopes=SCOPES,
+                models=MODELS | FACTORS,volumeFactors=factor_lab.RULES,quoteDetails=True,shortSeries=short_series,allocations=rotation.METHODS,trends=MODELS,factors=FACTORS,filters=FILTERS,flows=FLOWS,scopes=SCOPES,
                 symbols=symbols,universe=universe(),groups=watchlists(),hkStocks=hk_stocks(),
                 library=instruments.directory(),benchmarks=list(benchmarks.catalog().values()),fundsAsOf=benchmarks.ASOF,series=count,bars=bars,storage=usage())
 
@@ -95,14 +100,17 @@ def release_memory():
     from research import codec,distributions,factors,indicators,preview,quotes,tape as charts
     from research.experiments import compact,equal_hold
     with work:
-        for func in (portfolio,experiments,compact,equal_hold,factors.rankings,overview,evidence,
+        for func in (portfolio,experiments,compact,equal_hold,factors.rankings,factor_lab._curves,overview,evidence,
                      indicators.market,indicators.core_market,indicators.series,preview.history,distributions.online,
                      distributions._load,codec.trading_date):
             func.cache_clear()
         charts.release()
         quotes.release()
+        etf_monitor.release()
         benchmarks.release()
         matcher.release()
+        volume_profile._profile.cache_clear()
+        financials._load.cache_clear()
         hk_directory.release()
         cn_directory.release()
 
@@ -161,7 +169,7 @@ class LocalHTTP(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version="Guanlan/1"
+    server_version="Guanlan/2"
     sys_version=""
     def log_message(self,*args):
         pass
@@ -209,7 +217,7 @@ class Handler(BaseHTTPRequestHandler):
         path=url.path
         q=parse_qs(url.query,max_num_fields=8)
         if not post:
-            if path in ("/api/pool","/api/stock","/api/evidence") and not DB.is_file():
+            if path in ("/api/pool","/api/stock","/api/evidence","/api/factor-lab") and not DB.is_file():
                 return self.missing_panel()
             if path in ASSETS:
                 name,kind=ASSETS[path]
@@ -218,6 +226,39 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"app":APP,"end":ASOF})
             if path=="/api/info":
                 return self.reply(info())
+            if path=="/api/financials":
+                params=parse_qs(url.query,keep_blank_values=True,max_num_fields=2)
+                if set(params)!={"code"} or len(params["code"])!=1:
+                    raise ValueError("请选择一只股票")
+                code=params["code"][0]
+                if not financials.valid(code):
+                    raise ValueError("财务报表仅支持沪深股票和港股")
+                try:
+                    return self.reply(financials.financials(code))
+                except (OSError,ValueError,TypeError,LookupError,ArithmeticError):
+                    return self.reply({"error":"暂时无法核对已披露报表，请稍后再试"},502)
+            if path=="/api/volume-profile":
+                if set(q)!={"code"} or len(q["code"])!=1:
+                    raise ValueError("请选择一只证券")
+                try:
+                    return self.reply(volume_profile.profile(q["code"][0]))
+                except (OSError,LookupError,ArithmeticError):
+                    return self.reply({"error":"暂时无法读取已收盘日线，请稍后再试"},502)
+            if path=="/api/factor-lab":
+                options=parse_qs(url.query,max_num_fields=6,keep_blank_values=True)
+                if not set(options)<={"model","scope","start","end","horizon","on"} or any(len(v)!=1 for v in options.values()):
+                    raise ValueError("未知或重复的量价研究参数")
+                with work:
+                    result=factor_lab.analyze(**{k:v[0] for k,v in options.items()})
+                return self.reply(result)
+            if path=="/api/officials":
+                return self.reply(officials.headlines())
+            if path=="/api/etf-reference":
+                return self.reply(etf_monitor.reference(q.get("code",[""])[0]))
+            if path in ("/api/etf-shares","/api/etf-pulse"):
+                codes=q.get("codes",[""])[0].split(",")
+                fetch=etf_monitor.shares if path=="/api/etf-shares" else etf_monitor.pulse
+                return self.reply(fetch(codes))
             if path=="/api/constituents":
                 return self.reply(instruments.constituents(q.get("code",[""])[0]))
             if path=="/api/cn-names":
@@ -326,7 +367,7 @@ class Handler(BaseHTTPRequestHandler):
                     reason=str(e)[:80] if isinstance(e,ValueError) else "行情源暂时不可用，请稍后再试"
                     return self.reply({"error":reason},502)
                 return self.reply(dict(book,served_at=quote_time().isoformat(timespec="milliseconds")))
-        elif path in ("/api/run","/api/compare","/api/scan","/api/stop","/api/storage","/api/indicator","/api/models","/api/validate","/api/simulate","/api/checks"):
+        elif path in ("/api/run","/api/compare","/api/scan","/api/stop","/api/storage","/api/indicator","/api/models","/api/validate","/api/simulate","/api/rotation","/api/checks","/api/factor-pools"):
             n=int(self.headers.get("Content-Length","0"))
             limit=preferences.LIMIT if path=="/api/storage" else 4096
             if self.headers.get_content_type()!="application/json" or not 0<n<=limit:
@@ -346,9 +387,9 @@ class Handler(BaseHTTPRequestHandler):
                 except (TypeError,KeyError,OverflowError,RecursionError):
                     return self.reply({"error":"设置备份格式有误，原内容未改动"},400)
                 return self.reply(result)
-            if path=="/api/simulate":
+            if path in ("/api/simulate","/api/rotation"):
                 try:
-                    return self.reply(simulation.run(obj))
+                    return self.reply(rotation.run(obj) if path=="/api/rotation" else simulation.run(obj))
                 except (OSError,LookupError,ArithmeticError):
                     return self.reply({"error":"暂时无法读取已收盘日线，请稍后重试"},502)
             if path=="/api/validate":
@@ -367,6 +408,15 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply({"ok":True})
                 threading.Thread(target=self.server.shutdown,daemon=True).start()
                 return
+            if path=="/api/factor-pools":
+                if not isinstance(obj,dict) or set(obj)!={"settings","horizon"}:
+                    raise ValueError("请检查量价对照参数")
+                cfg=Settings.parse(obj["settings"])
+                if not DB.is_file():
+                    return self.missing_panel()
+                with work:
+                    result=factor_lab.pools(cfg,obj["horizon"])
+                return self.reply(result)
             if path=="/api/scan":
                 if not isinstance(obj,dict) or not isinstance(obj.get("day"),str):
                     raise ValueError("请选择扫描日期")
@@ -405,27 +455,47 @@ class Handler(BaseHTTPRequestHandler):
         self.handle_request(True)
 
 
+def running_version(port):
+    """Recognise a compatible loopback service without following redirects."""
+    conn=HTTPConnection("127.0.0.1",port,timeout=2)
+    try:
+        conn.request("GET","/api/ready")
+        response=conn.getresponse()
+        if response.status==200 and json.loads(response.read(512)).get("app")==APP:
+            return response.getheader("Server","").strip()
+    except (OSError,ValueError,HTTPException,AttributeError):
+        pass
+    finally:
+        conn.close()
+    return ""
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port",type=int,default=8765)
+    parser.add_argument("--port",type=int,help="指定本机端口，默认 8765")
     parser.add_argument("--open",action="store_true",help="打开本地研究界面")
-    parser.add_argument("--view",choices=("live","etf","strategies","pool","test","replay","cases"))
+    parser.add_argument("--view",choices=("live","etf","national","strategies","factors","pool","test","replay","cases"))
     args=parser.parse_args()
-    address=f"http://127.0.0.1:{args.port}/"
-    launch=address+("#"+args.view if args.view else "")
-    try:
-        http=LocalHTTP(args.port)
-    except OSError:
+    view="strategies/factors/relvol" if args.view=="factors" else args.view
+    # A desktop upgrade must not stop an older session or drop a pending backtest.
+    # Bind the alternate port only when the previous version owns the default one.
+    ports=(8765,8766) if args.port is None and args.open else (8765 if args.port is None else args.port,)
+    for port in ports:
         try:
-            with urllib.request.urlopen(address+"api/ready",timeout=2) as response:
-                ready=json.load(response).get("app")==APP
-        except Exception:
-            ready=False
-        if ready:
-            if args.open:
-                webbrowser.open(launch)
-            return
-        raise SystemExit(f"端口 {args.port} 已被占用。请试用 --port {args.port+1}")
+            http=LocalHTTP(port)
+            address=f"http://127.0.0.1:{http.server_port}/"
+            break
+        except OSError:
+            version=running_version(port)
+            if version==Handler.server_version:
+                if args.open:
+                    webbrowser.open(f"http://127.0.0.1:{port}/"+("#"+view if view else ""))
+                return
+            if version=="Guanlan/1" and port!=ports[-1]:
+                print("旧版研究台仍在运行，保留原会话。新版使用本机端口 8766。")
+                continue
+            raise SystemExit(f"端口 {port} 已被占用。请指定其他 --port 或保存回测后关闭旧服务。")
+    launch=address+("#"+view if view else "")
     print("本地研究台",address,"  按 Ctrl+C 停止。",flush=True)
     if args.open:
         webbrowser.open(launch)

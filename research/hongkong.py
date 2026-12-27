@@ -52,6 +52,8 @@ def quote(code,f,number):
     # The HK schema has static PE at 39 and TTM at 57. Do not reuse mainland fields.
     # HK field 58 matched the published PB of 00700 and 00981. In the loss-making
     # samples it disagreed materially across providers. Require a second quote for those.
+    def change(i):
+        return optional(f[i]) if i<len(f) else None
     pe=multiple(57)
     pb=at(58) if pe is not None and pe>0 else None
     # Empty levels and zero-quantity placeholders are not exchange depth.
@@ -60,7 +62,10 @@ def quote(code,f,number):
                 bids=[None]*5,asks=[None]*5,depth=False,volume=volume,amount=amount,volume_divisor=1,
                 average=amount/volume if amount and volume else None,turnover=at(59),amplitude=at(43),
                 market_cap=at(45),float_cap=at(44),ratio=at(50),pe=pe,pe_static=multiple(39),
-                pb=pb or None,lot_size=at(60))
+                pb=pb or None,lot_size=at(60),shares=at(69) or None,float_shares=at(70) or None,
+                dividend_yield=at(47),high52=at(48) or None,low52=at(49) or None,
+                ret5=change(62),ret10=change(66),ret20=change(67),
+                ret60=change(68),ret180=change(74),ytd=change(61))
 
 
 _values={}

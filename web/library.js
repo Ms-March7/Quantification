@@ -93,7 +93,7 @@ export async function renderLibrary(code,go){
   const count=Object.keys(funds).length
   const market=etf?'沪深场内 · '+num(count,0)+' 只 · '+date(scope)+' 目录':
     esc(basket.name)+' · '+list.length+' 只成分 · '+date(scope)+' 名单'
-  const tabActions=etf?button('page','pool/industry',icon('filter',15)+'行业选股','btn'):
+  const tabActions=etf?(S.info.allocations?button('page','test/rotation',icon('chart',15)+'ETF 轮动','btn'):'')+button('page','pool/industry',icon('filter',15)+'行业选股','btn'):
     button('page','pool',icon('left',15)+'主题预选池','btn')+button('page','etf',icon('funds',16)+'ETF 库','btn')
   const kinds=etf?['宽基','行业主题','风格策略','跨境','债券','商品','货币','主动'].filter(k=>list.some(r=>r.kind===k)):[]
   const kindButtons=()=>['',...kinds].map(k=>action('kind',k,k||'全部',kind===k&&!peer?'on':'')).join('')
@@ -143,6 +143,7 @@ export async function renderLibrary(code,go){
     $('#libChecked').innerHTML=checked.size?
       action('clear','','清空','ghost')+(checked.size>=2&&checked.size<=6?action('compare','','对比','link'):'')+
       (etf&&checked.size===2&&[...checked].every(k=>baskets[items.get(k).parent?.symbol])?action('overlap','pair','比成分','link'):'')+
+      (etf&&S.info.allocations&&checked.size>=2&&checked.size<=16?action('rotate','','轮动回测','link'):'')+
       action('batch','','批量优选','link')+action('section','','加入栏目 · '+checked.size,'btn primary'):
       action('section','',icon('plus',14)+'加入栏目','btn','title="勾选多只，或直接加入右侧证券"'+(selected?'':' disabled'))
   }
@@ -268,8 +269,8 @@ export async function renderLibrary(code,go){
       (i.funds.length?button('page','etf/'+i.funds[0].code+'/peers','对应 ETF '+i.funds.length+icon('right',13),'link'):'')
     side.innerHTML=`<div class="inv-name"><h2>${esc(r.name)}</h2><span>${k}</span>${favorite(r)}</div>
       <div id="libQuote"></div>
-      <div class="lib-links">${marketLink(k)}${button('page','strategies/one/'+k,'选策略','btn')+button('page','test/one/'+k+'/cross',icon('chart',16)+'回测','btn primary')}</div>
-      <div class="lib-source">${etf?'<div>'+tag(r.kind)+'<span>'+esc(r.manager)+'</span></div>':''}
+      <div class="lib-links">${marketLink(k)}${S.info.volumeFactors?button('volumeProfile',k,'量价','btn'):''}${button('page','strategies/one/'+k,'选策略','btn')+button('page','test/one/'+k+'/cross',icon('chart',16)+'回测','btn primary')}</div>
+      <div class="lib-source">${etf?'<div>'+tag(r.kind)+'<span>'+esc(r.manager)+'</span>'+(S.info.allocations?button('page','national/'+k,'申赎与折溢价'+icon('right',13),'link'):'')+'</div>':''}
       <div><span>${etf?'跟踪参考':'所属指数'}</span>${parent}</div>${related?'<div>'+related+'</div>':''}</div>
       <div class="lib-chart-head"><h3>走势对比</h3>${button('compareQuotes',k,'更多对比'+icon('right',14),'link')}</div>
       <div class="lib-chart-filters"><select aria-label="对比基准" id="libBench">${opts(comp,bench)}</select>
@@ -427,6 +428,7 @@ export async function renderLibrary(code,go){
       return compareMembers(items.get(left),right,mapped,go)
     }
     if(a==='compare')return showComparison('',[...checked].map(k=>items.get(k)))
+    if(a==='rotate')return go('test/rotation/'+[...checked].join('-'))
     if(a==='batch')return showBatch(false,{title:etf?'勾选的 ETF':basket.name,codes:[...checked]})
     if(a==='section'){
       const pick=checked.size?[...checked]:[selected]

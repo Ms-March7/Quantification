@@ -61,6 +61,12 @@
 
 样本下载链接通常返回最新一期。运行应用直接使用仓库中的日期版本，打开选股页时按指数读取。维护者可在备有 `openpyxl` 和 `xlrd` 的环境中执行 `python -B -m tools.refresh_library` 联网核对，确认后追加 `--write` 更新两份名录。直接跟踪关系需另行核对。桌面应用本身不依赖这些表格解析包。
 
+### ETF 份额与公开持仓
+
+- [上交所 ETF 份额](https://www.sse.com.cn/market/funddata/volumn/etfvolumn/)与[深交所 ETF 份额](https://www.szse.cn/market/fund/volume/etf/index.html)按交易日核对。份额以份为单位，单日或 5 日变化要求对应端点可用。场内价与 IOPV 按上交所同一快照或深交所同一分钟配对，折溢价为场内价除以 IOPV 再减一。价格配对时刻可能早于行情顶部的快照。
+- [成交监测](../../research/etf_monitor.py)按五分钟比较成交额与之前交易日同一时段的中位数。至少需要两个可用的往期值。当前时段金额达到 5,000 万元且达到中位数两倍时提示放量。交易活动和日终份额都不能确定持有人身份。单独提供的盘中累计申赎文件由[浏览器解析](../../web/fundflow.js)，仅支持已经取得使用授权的数据。
+- [持有人与政策事件索引](../../web/disclosures.js)逐条列出公告原文和日期。10 只宽基的具名份额对应 2025-12-31，2026-06-30 栏为整只基金份额。另收录 [159516 年报](https://static.cninfo.com.cn/finalpage/2026-03-30/1225039429.PDF#page=68)、[588170 年报](https://www.sse.com.cn/disclosure/fund/announcement/c/new/2026-03-31/588170_20260331_A4Q5.pdf#page=47) 和 [159995 年报](https://static.cninfo.com.cn/finalpage/2026-03-31/1225053744.PDF#page=60)。[公开消息](../../research/officials.py)按关键词查阅三家机构页面，可能漏报、重复或转引。
+
 ### 公司名称和股票行情
 
 **沪深名称**　按需读取[上交所股票名单](https://www.sse.com.cn/assortment/stock/list/share/)、[深交所股票列表](https://www.szse.cn/market/product/stock/list/index.html)的简称与公司全称，使用[巨潮资讯股票表](https://www.cninfo.com.cn/new/data/szse_stock.json)补充简称及拼音首字母。拼音表独立加载，沪深中文名单可先返回。独立读取两市数据，缺失时优先沿用本次服务中该市场的上次名单。部分别名、拼音或全称可能缺失。搜索在浏览器内匹配，不把输入的文字发往行情源。当前未纳入北交所个股。
@@ -82,6 +88,14 @@
 **分钟图与成交额**　港股采用东方财富原周期 K 线。常规接口未返回数据时，可按交易时段汇总带有开高低收、成交量和成交额的 1 分钟记录，跳过有断点的周期和半日市午后，图下注明来源。分时收盘价不会当作分段最高、最低价。港股日线成交额从腾讯港股日线逐段查取，按日期和成交量与价格序列核对。沪深分钟 K 成交额取自[腾讯五日分时](https://web.ifzq.gtimg.cn/appstock/app/day/query?code=sh600519)的分段累计额之差，核对时间、收盘价、成交量与价量范围。两次累计量均按整手显示时允许相差一手。分钟成交量、成交额与日线按各自来源展示。
 
 **即时行情**　[腾讯快照示例](https://qt.gtimg.cn/q=sh600519,sz300308)用于盘口及报价。分时、分钟和日周月线的适配在 [tape.py](../../research/tape.py)。同一请求短时复用内存结果，不建立逐笔或五档历史库。成交量根据量额与均价核查源站用股还是手，盘口数量保留页面手数。可用[上交所快照](https://yunhq.sse.com.cn:32042/v1/sh1/snap/600519?select=code,name,last,open,high,low,bid,ask)与[深交所快照](https://www.szse.cn/api/market/ssjjhq/getTimeData?marketId=1&code=000001)抽查最新价和对应档位价格。源站时钟不同，核对结果不表示委托量逐股相同或盘中延迟有保证。
+
+### 个股财务与量价研究
+
+[财务摘要](../../research/financials.py)按需读取东方财富 [沪深财务分析](https://emweb.securities.eastmoney.com/PC_HSF10/NewFinanceAnalysis/Index?code=SH688825&type=web) 和[港股资料](https://quote.eastmoney.com/hk/00700.html)。最多展示最近 13 期，按证券代码、报告起止日和币种核对。沪深使用 `RPT_F10_FINANCE_MAINFINADATA`，以公告日期排除未发布记录。近十二个月收入与经营现金流采用上一年全年加本年累计再减上年同期。分母为正且报价日期不早于最新报告的公告日期时，才显示相应的滚动市销率或市现率。
+
+港股指标源 `RPT_HKF10_FN_MAININDICATOR` 的交易币种不能代替报表原币。收入、归母利润及基本每股收益使用 `RPT_HKF10_FN_INCOME` 对应期间原币数值。缺失币种只显示比率。无法核对的每股数据和现金流省略。财务信息仅供当下阅读，可能发生追溯修订。近期股本、股息率、阶段涨幅和 52 周高低点来自腾讯行情，历史不足且能从本地日线或已打开的日 K 核实时，缺失的回报窗口留空。
+
+[量价研究](../../research/price_volume.py)基于行情日线，无需同花顺账号。公开产品示例来自同花顺网页，项目未接入需账号授权的 [iFinD 接口](https://quantapi.51ifind.com/gwstatic/static/ds_web/quantapi-web/help-center/manual.html)。方法背景可查阅 [Amihud 的价格冲击研究](https://www.cis.upenn.edu/~mkearns/finread/amihud.pdf)、[Lee 与 Swaminathan 的量价研究](https://onlinelibrary.wiley.com/doi/10.1111/0022-1082.00280)以及 [Alphalens 的截面检验说明](https://alphalens.ml4trading.io/api-reference)。实际窗口、交易限制与排序方向按[本项目方法](../../docs/method.md)执行。
 
 ### 复权与分红
 

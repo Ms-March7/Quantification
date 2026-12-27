@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from math import fsum
 from bisect import bisect_left
 from dataclasses import replace
 
@@ -61,6 +62,51 @@ def run(data):
                     source=source, warning=warning, sessions=sessions, report=report)
 
 
+def regimes(bars, offset, strategy, hold):
+    """Assign each day's NAV change using the previous adjusted close only."""
+    groups = {k: dict(days=0, strategy=0., hold=0.) for k in ("rise", "mixed", "fall")}
+    levels = [b.c*b.factor for b in bars]
+    if offset < 60:
+        raise ValueError("市场状态需要至少 60 日预热")
+    for i in range(offset, len(bars)):
+        fast, slow = fsum(levels[i-20:i])/20, fsum(levels[i-60:i])/60
+        # Protect an exactly flat market from binary round-off in the moving averages.
+        low, high = min(levels[i-1], fast), max(levels[i-1], fast)
+        state = "rise" if low > slow*(1+1e-10) else "fall" if high < slow*(1-1e-10) else "mixed"
+        group = groups[state]
+        group["days"] += 1
+        j = i-offset
+        for key, path in (("strategy", strategy), ("hold", hold)):
+            nav = path["nav"]
+            curr = nav[j] if j+1 < len(nav) else 1+path["total"]
+            group[key] += curr - (nav[j-1] if j else 1.)
+    return groups
+
+
+def stability(code, bars, offset, cfg, gaps, strategy, hold, fixed):
+    """Descriptive diagnostics never feed back into screening or candidate selection."""
+    span = bars[offset-1:]
+    n = len(span)-1
+    parts, sensitivity = [], []
+    def run(slice_, model, limit):
+        return m.trial(code, slice_, model, gaps=gaps, max_hold=limit, cfg=cfg)
+    if n >= 60:
+        for i in range(3):
+            # The leading bar supplies a signal only. Each segment has its own cash.
+            portion = span[n*i//3:n*(i+1)//3+1]
+            result = run(portion, cfg.model, cfg.hold)
+            base = run(portion, None, cfg.hold)
+            parts.append(dict(start=portion[1].date, end=portion[-1].date, days=len(portion)-1,
+                              total=result["total"], hold=base["total"], drawdown=result["drawdown"],
+                              closed=result["closed"]))
+    if not fixed:
+        for limit in sorted({5, 10, 20, 40, 0, cfg.hold}, key=lambda x: x or 999):
+            item = strategy if limit == cfg.hold else run(span, cfg.model, limit)
+            sensitivity.append(dict(limit=limit, total=item["total"], closed=item["closed"],
+                                    drawdown=item["drawdown"], invested=item["invested"]))
+    return dict(parts=parts, sensitivity=sensitivity, regimes=regimes(bars, offset, strategy, hold))
+
+
 def simulate(code, raw, cfg, period, start, end, *, source="", warning="", sessions=(), report=None):
     market = m.market_of(code)
     clean, warning = m.closed_rows(raw, end, market, sessions, warning)
@@ -116,6 +162,7 @@ def simulate(code, raw, cfg, period, start, end, *, source="", warning="", sessi
                 first=clean[0][0], requested=start, start=days[0], end=days[-1], days=days,
                 proof=proof, gaps=len(gaps), signal=span[-1].signal(cfg.model),
                 strategy=strategy, hold=hold, minEvaluation=m.MIN_EVALUATION,
+                stability=stability(code, bars, offset, cfg, gaps, strategy, hold, proof is not None),
                 settings={k: getattr(cfg, k) for k in ("capital", "commission", "minimum", "slip", "hold")})
 
 

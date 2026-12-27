@@ -1,5 +1,5 @@
 import {starButton} from './stars.js'
-import {$,$$,button,drawer,esc,icon,num,opts,remember,signed,tone} from './ui.js'
+import {S,$,$$,button,drawer,esc,icon,num,opts,remember,signed,tone} from './ui.js'
 import {digits} from './livechart.js'
 import {quoteIssue} from './quoteclock.js'
 import {hk,symbol} from './watchlist.js'
@@ -19,29 +19,58 @@ export const labels={
   price:'最新价',change:'涨跌幅',move:'涨跌额',amount:'成交额',volume:'成交量',
   turnover:'换手率',ratio:'量比',amplitude:'振幅',pe:'PE (TTM)',pb:'PB',market_cap:'总市值',
   float_cap:'流通市值',pe_dynamic:'动态 PE',pe_static:'静态 PE',
-  open:'今开',high:'最高',low:'最低',prev:'昨收',average:'均价',upper:'涨停价',lower:'跌停价',quote_at:'行情时间'
+  open:'今开',high:'最高',low:'最低',prev:'昨收',average:'均价',upper:'涨停价',lower:'跌停价',quote_at:'行情时间',
+  shares:'总股本',float_shares:'流通股本',dividend_yield:'股息率',high52:'52 周高',low52:'52 周低',
+  outer:'外盘',inner:'内盘',imbalance:'委比',order_diff:'委差',spread:'买卖价差',
+  ret5:'5 日涨幅',ret10:'10 日涨幅',ret20:'20 日涨幅',ret60:'60 日涨幅',ret180:'180 日涨幅',ytd:'今年以来'
 }
 const tips={
   pe:'滚动市盈率 · 最近四个季度',pb:'市净率',pe_dynamic:'动态市盈率 · 沪深',pe_static:'静态市盈率',
   volume:'成交股数或基金份数，沪深每手按 100 股或份折算',amount:'沪深为人民币，港股为港元',
   market_cap:'股票总市值，场内基金显示份额市值',float_cap:'流通市值，港股以港元计',
-  quote_at:'来源时间 · 东八区'
+  quote_at:'来源时间 · 东八区',shares:'总股本，ETF 显示基金份数',float_shares:'沪深流通股本，港股指港股股数',
+  dividend_yield:'行情源公布的股息率',outer:'按卖价成交的量，单位为手',inner:'按买价成交的量，单位为手',
+  imbalance:'五档买卖委托量差额占比',order_diff:'五档委买手数减委卖手数',spread:'卖一价减买一价'
 }
 const presets={
   overview:['price','change','move','amount','volume','turnover','pe','pb','market_cap','ratio','amplitude'],
   activity:['price','change','amount','volume','turnover','ratio','amplitude','open','high','low','prev','average'],
-  value:['price','change','pe','pb','market_cap','float_cap','pe_dynamic','pe_static','turnover','amount']
+  value:['price','change','pe','pb','market_cap','float_cap','dividend_yield','pe_dynamic','pe_static','shares','float_shares','turnover','amount']
 }
 const modes={overview:'综合',activity:'量价',value:'估值',custom:'自定义'}
 const sets={
   '价格与涨跌':['change','move','open','high','low','prev','average','upper','lower','quote_at'],
   '成交与波动':['amount','volume','turnover','ratio','amplitude'],
-  '估值与规模':['pe','pb','pe_dynamic','pe_static','market_cap','float_cap']
+  '估值与规模':['pe','pb','pe_dynamic','pe_static','market_cap','float_cap','dividend_yield','shares','float_shares'],
+  '盘口与委托':['outer','inner','spread','imbalance','order_diff'],
+  '阶段涨跌':['ret5','ret10','ret20','ret60','ret180','ytd','high52','low52']
 }
 const ratios=['pe','pe_dynamic','pe_static']
+export const returns=['ret5','ret10','ret20','ret60','ret180','ytd']
+export const valueSide=grid=>grid.metric==='pe'||grid.metric==='pb'
+export const extraDefaults={
+  stocks:['pe','pb','market_cap','float_cap'],
+  funds:['average','ratio','high52','low52']
+}
+export const extraOptions=type=>[...(type==='funds'?['shares','market_cap']:sets['估值与规模']),
+  'average','ratio','upper','lower',...sets['盘口与委托'],...sets['阶段涨跌']]
+export function extraFields(grid,type){
+  const keys=grid?.[type],allow=extraOptions(type)
+  return Array.isArray(keys)&&keys.length===4&&new Set(keys).size===4&&keys.every(k=>allow.includes(k))?
+    [...keys]:[...extraDefaults[type]]
+}
+export function fieldLabel(k,type,hk=false){
+  const alias=type==='funds'?{shares:'行情份额',market_cap:'份额市值'}:hk?{float_shares:'港股股数',float_cap:'港股市值'}:{}
+  return alias[k]||labels[k]
+}
 export function gridOptions(raw={}){
   const custom=Array.isArray(raw?.custom)?[...new Set(raw.custom.filter(k=>typeof k==='string'&&Object.hasOwn(labels,k)&&k!=='price'))]:presets.overview.slice(1)
-  return {mode:Object.hasOwn(modes,raw?.mode)?raw.mode:'overview',custom,
+  const extras={}
+  for(const type of ['stocks','funds']){
+    const selected=extraFields(raw,type)
+    if(selected.join()!==extraDefaults[type].join())extras[type]=selected
+  }
+  return {mode:Object.hasOwn(modes,raw?.mode)?raw.mode:'overview',custom,...extras,
     compact:raw?.compact===true,showRange:raw?.showRange!==false,showSpark:raw?.showSpark!==false,
     market:['cn','all','hk'].includes(raw?.market)?raw.market:'cn',
     metric:Object.hasOwn(labels,raw?.metric)&&raw.metric!=='price'?raw.metric:'change',
@@ -67,15 +96,54 @@ export function nextSort(grid,key){
   else{grid.order='';grid.asc=false}
   if(key&&Object.hasOwn(labels,key)&&key!=='price')grid.metric=key
 }
+// Some IPO snapshots reuse the issue-price return for every missing window.
+// Sparse daily coverage from the local inventory or an already opened chart
+// is enough to suppress those fields. Never fetch history for a list refresh.
+const shortSeries=new Map()
+export function recordHistory(tape){
+  if(tape?.period!=='day'||tape.index||!tape.rows?.length)return false
+  const key=tape.code.slice(2),rows=tape.rows
+  const prior=shortSeries.get(key)||S.info?.shortSeries?.[key]
+  const next=[rows[0].time,rows.at(-1).time,rows.length]
+  if(!prior&&rows.length>260||prior&&prior[1]>next[1]||prior&&prior.join()===next.join())return false
+  if(shortSeries.size>=128)shortSeries.delete(shortSeries.keys().next().value)
+  shortSeries.set(key,next)
+  return true
+}
+export function coverage(b){
+  if(!b?.code||!b.quote_at)return null
+  const code=b.code.slice(2)
+  const span=shortSeries.get(code)||S.info?.shortSeries?.[code]
+  if(!span||!span[0]||!span[1])return null
+  const [first,last,count]=span,day=b.quote_at.slice(0,10)
+  const gap=(Date.parse(day)-Date.parse(last))/86400000
+  if(!Number.isFinite(gap)||gap<0||gap>7)return null
+  return {first,count:count+(gap>0?1:0),ytd:first.slice(0,4)<day.slice(0,4)}
+}
 export function metric(b,k){
   if(!b)return null
   if(k==='quote_at')return b.quote_at||null
+  if(returns.includes(k)){
+    const span=coverage(b)
+    if(span&&(k==='ytd'?!span.ytd:span.count<=Number(k.slice(3))))return null
+  }
   const ok=b.last>0&&b.prev>0
   if(k==='change')return ok?(b.last/b.prev-1)*100:null
   if(k==='move')return ok?b.last-b.prev:null
   if(k==='volume')return Number.isFinite(b.volume)?Math.round(b.volume*(b.volume_unit==='股'?1:100)):null
+  if(k==='imbalance'||k==='order_diff'){
+    if(b.depth===false||!b.bids||!b.asks)return null
+    const sum=side=>side.reduce((total,row)=>total+(row?.[1]||0),0)
+    const buy=sum(b.bids),sell=sum(b.asks)
+    if(!buy&&!sell)return null
+    return k==='imbalance'?(buy-sell)/(buy+sell)*100:buy-sell
+  }
+  if(k==='spread'){
+    const buy=b.bids?.[0]?.[0],sell=b.asks?.[0]?.[0]
+    return buy>0&&sell>=buy?sell-buy:null
+  }
   const v=k==='price'?b.last:b[k]
-  if(['price','prev','open','high','low','average','upper','lower','market_cap','float_cap'].includes(k)&&!(v>0))return null
+  if(['price','prev','open','high','low','average','upper','lower','market_cap','float_cap','shares','float_shares','high52','low52'].includes(k)&&!(v>0))return null
   return Number.isFinite(v)?v:null
 }
 const collator=new Intl.Collator('zh-CN')
@@ -100,12 +168,13 @@ export function reading(b,k){
   const v=metric(b,k)
   if(v==null)return '—'
   if(ratios.includes(k)&&v<0)return '亏损'
-  if(k==='change')return signed(v,Math.abs(v)<.005&&v!==0?3:2)+'%'
+  if(k==='change'||returns.includes(k)||k==='imbalance')return signed(v,Math.abs(v)<.005&&v!==0?3:2)+'%'
   if(k==='move')return signed(v,digits(b))
-  if(k==='amount'||k==='volume')return short(v)
+  if(['amount','volume','shares','float_shares','outer','inner'].includes(k))return short(v)
+  if(k==='order_diff')return (v>0?'+':v<0?'-':'')+short(Math.abs(v))
   if(k==='market_cap'||k==='float_cap')return short(v*1e8)
   if(k==='quote_at')return v.slice(5,19).replace('T',' ')
-  if(k==='turnover'||k==='amplitude')return num(v)+'%'
+  if(['turnover','amplitude','dividend_yield'].includes(k))return num(v)+'%'
   if(k==='ratio'||ratios.includes(k)||k==='pb')return num(v)
   return num(v,digits(b))
 }
@@ -117,10 +186,11 @@ export function dayPosition(b){
 }
 function fieldCell(b,k,grid){
   const v=metric(b,k),text=reading(b,k)
-  const color=v==null?'is-blank':['price','change','move'].includes(k)?tone(metric(b,'change')):''
+  const color=v==null?'is-blank':['price','change','move'].includes(k)?tone(metric(b,'change')):returns.includes(k)?tone(v):''
   const money=['price','amount','market_cap','float_cap','move','prev','open','high','low','average','upper','lower'].includes(k)
   const currency=money?(b?.currency==='HKD'?' 港元':' 元'):''
-  const value=k==='volume'?(v==null?'':num(v,0)+(/^sh5|^sz1/.test(b?.code)?' 份':' 股')):text+currency
+  const value=['volume','shares','float_shares'].includes(k)?(v==null?'':num(v,0)+(/^sh5|^sz1/.test(b?.code)?' 份':' 股')):
+    ['outer','inner','order_diff'].includes(k)?num(v,0)+' 手':text+currency
   const estimate=k==='pb'&&b?.valuation_at?' · '+b.valuation_source+' '+b.valuation_at.slice(0,19).replace('T',' '):''
   const position=k==='price'&&grid.showRange?dayPosition(b):null
   const range=position==null?'':' · 日内最低 '+reading(b,'low')+' 至最高 '+reading(b,'high')
@@ -233,10 +303,12 @@ export function gridFooter(grid,hasHK,issues,stamp=''){
     <span>${stamp?'<strong class="q-dates">'+esc(stamp)+'</strong>　·　':''}${hasHK?'港股以港元计，可能延迟，排序未换汇　·　':''}成交量按股或份显示${stamp?'':'　·　缺失值排在最后'}</span>`
 }
 export function compactHeading(grid){
-  const k=grid.metric
+  const valuation=valueSide(grid),k=valuation?'pb':grid.metric
   const options=Object.fromEntries(Object.entries(labels).filter(([key])=>key!=='price'))
-  return headerButton(grid,'name','名称')+headerButton(grid,'price','最新价')+
-    `<div class="q-field">${headerButton(grid,k,({pe:'PE',quote_at:'时间',pe_static:'静 PE',pe_dynamic:'动 PE',float_cap:'流通值'})[k]||labels[k])}<label>${icon('down',12)}<select id="compactMetric" aria-label="切换侧栏指标">${opts(options,k)}</select></label></div>`
+  const toggle=button('sideMode',valuation?'change':'pe',valuation?'行情':'估值','q-swap'+(valuation?' on':''),valuation?'显示最新价和涨跌幅':'同时显示 PE 和 PB')
+  return '<div class="q-side-title">'+headerButton(grid,'name','名称')+toggle+'</div>'+
+    (valuation?headerButton(grid,'pe','PE'):headerButton(grid,'price','最新价'))+
+    `<div class="q-field">${headerButton(grid,k,({pe:'PE',quote_at:'时间',pe_static:'静 PE',pe_dynamic:'动 PE',float_cap:'流通值',float_shares:'流通股',ret5:'5 日',ret10:'10 日',ret20:'20 日',ret60:'60 日',ret180:'180 日',ytd:'今年',high52:'52 周高',low52:'52 周低',spread:'价差'})[k]||labels[k])}<label>${icon('down',12)}<select id="compactMetric" aria-label="切换侧栏指标">${opts(options,k)}</select></label></div>`
 }
 export function configureGrid(grid,apply){
   let draft=fields(grid).filter(k=>k!=='price')

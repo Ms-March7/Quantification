@@ -74,7 +74,7 @@ export class HKMarket{
     this.cancel()
     const key=next.order,codes=this.matches()
     const global=numeric(key)&&codes.length>pageSize
-    if(global&&['upper','lower','pe_dynamic'].includes(key))throw Error('港股暂无该指标，试试滚动 PE 或成交额')
+    if(global&&['upper','lower','pe_dynamic','spread','imbalance','order_diff','outer','inner'].includes(key))throw Error('港股暂无该指标，试试滚动 PE 或成交额')
     const includePB=key==='pb'
     if(global&&(force||(includePB&&!this.pbChecked)||Date.now()-this.fetched>90000||!codes.every(k=>this.covered.has(k)))){
       const ticket=this.ticket

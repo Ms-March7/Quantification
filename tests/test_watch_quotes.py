@@ -37,6 +37,19 @@ class MixedQuotesTest(unittest.TestCase):
             self.assertIsNone(record["pe"])
             self.assertIsNone(record["pb"])
 
+    def test_turnover_size_and_period_returns_use_separate_schemas(self):
+        a,b=quotes.parse_quotes(quote_fields("sh600000",{62:19,63:-4.7,64:0,67:25,68:13,69:-2,70:5,71:2.4,
+            72:500000,73:1000000,75:"nan"})+
+            quote_fields("hk00700",{30:"2026/12/24 11:59:59",36:1200,37:12360,47:1.58,48:100,49:66,
+                                      61:-40,62:0,66:5,67:-12,68:2,69:500000,70:206000,74:-23,75:"HKD"}),
+            ["sh600000","hk00700"])
+        keys=("shares","float_shares","dividend_yield","high52","low52","ret5","ret10","ret20","ret60","ret180","ytd")
+        self.assertEqual([a[k] for k in keys],[1000000,500000,0,25,13,-4.7,-2,5,2.4,None,19])
+        self.assertEqual([b[k] for k in keys],[500000,206000,1.58,100,66,0,5,-12,2,-23,-40])
+        etf=quotes.parse_quotes(quote_fields("sz159516",{64:"3",73:100000}),["sz159516"])[0]
+        self.assertIsNone(etf["dividend_yield"])
+        self.assertEqual(etf["shares"],100000)
+
     def test_over_twelve_in_one_snapshot(self):
         codes=[str(600000+i) for i in range(48)]
         raw=b"".join(sample("sh"+c) for c in codes)

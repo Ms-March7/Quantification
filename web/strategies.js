@@ -142,8 +142,32 @@ const palette={
   mfi:'var(--purple)',cmf:'var(--blue)',force:'var(--rose)',emv:'var(--pine)',
   macd:'var(--blue)',dmi:'var(--gold)',obv:'var(--pool)',donchian:'var(--blue)',
   rsi:'var(--blue)',kdj:'var(--gold)',cci:'var(--pine)',boll:'var(--purple)',momentum:'var(--blue)',lowvol:'var(--pine)',high52:'var(--gold)',confirm:'var(--blue)',composite:'var(--pool)',band:'var(--gold)',breakout:'var(--purple)',cross:'var(--pine)',fast:'var(--rose)',bench:'var(--muted)'}
+const volumeMarks={
+  relvol:['M2 19L8 15L14 16L22 4','M4 14V8M10 11V7M16 11V4'],
+  quietvol:['M2 6L8 10L14 8L22 17','M3 20V12M9 20V14M15 20V15'],
+  pvlink:['M2 17L8 10L13 14L21 5','M2 21L8 14L13 18L21 9'],
+  volbias:['M3 12H21M6 12V6M10 12V3M15 12V18M19 12V16','M3 20L11 14L15 17L22 9'],
+  vwapedge:['M2 16L7 11L12 14L17 4L22 6','M2 14L22 10'],
+  turn20:['M2 9L7 17L12 13L18 16L22 14','M2 5H22M2 20H22'],
+  impact:['M2 13L6 9L10 15L14 12L18 14L22 13','M2 6L22 11M2 20L22 15']
+}
+export function registerVolumeRules(rules){
+  const accents=['blue','pine','purple','gold','rose']
+  Object.entries(rules||{}).forEach(([key,r],i)=>{
+    descriptions[key]=['量价 · '+(r.low?'从低到高':'从高到低'),r.formula+(r.low?'低值优先。':'高值优先。'),
+      '月末重新排名，次日开盘换入。保留仍入选的持仓，调出时卖出。',r.risk]
+    motif[key]=volumeMarks[key]
+    palette[key]='var(--'+accents[i%accents.length]+')'
+  })
+}
 const keys=()=>categories[category(S.lab.model)].keys
-const focusKeys=()=>families[family(S.lab.model)]?.keys||keys()
+function factorGroups(){
+  if(!isFactor(S.lab.model)||!S.info.volumeFactors)return
+  return {base:{name:'常用因子',keys:keys().filter(k=>!S.info.volumeFactors[k])},
+          volume:{name:'量价因子',keys:Object.keys(S.info.volumeFactors)}}
+}
+const factorGroup=()=>S.info.volumeFactors?.[S.lab.model]?'volume':'base'
+const focusKeys=()=>factorGroups()?.[factorGroup()]?.keys||families[family(S.lab.model)]?.keys||keys()
 // Preserve distinct line colours when two pinned strategies share an accent.
 function plotColor(k){
   const others=['var(--blue)','var(--gold)','var(--pine)','var(--purple)','var(--rose)']
@@ -223,6 +247,8 @@ function selector(){
 }
 function sourceNote(){
   const p=S.lab,cat=category(p.model),source=sources[p.model]
+  if(S.info.volumeFactors?.[p.model])return `<div class="lab-reference"><div class="lab-source-head"><b>量价研究</b>${button('page','strategies/factors/'+p.model,'查看分组与 IC '+icon('right',14),'link')}</div>
+    <p>观察不同排名组的后续收益，再比较当前组合的扣费结果。使用固定样本，未做行业或市值中性化。</p></div>`
   const chosen=cat==='pioneer'
   const title=source?cat==='classic'&&family(p.model)!=='masters'?'指标来源':'方法来源':chosen?'公开案例核验':'使用提示'
   const filters=[['ga','all'].includes(p.filters)?'活跃度 ≥ '+p.activity:'',
@@ -235,9 +261,11 @@ function sourceNote(){
 }
 function list(){
   const compare=S.info.available.strategies
+  const factors=factorGroups()
   const group=!S.info.mobile&&families[family(S.lab.model)]||categories[category(S.lab.model)]
   return `<aside class="panel lab-list">
    <div class="lab-lefthead"><h2>${group.name} <small>${group.keys.length} 种</small></h2><small>${compare?'累计收益':'规则预览'}</small></div>
+   ${factors?'<div class="classic-groups">'+segment('labFactorSet',Object.fromEntries(Object.entries(factors).map(([k,g])=>[k,g.name+' '+g.keys.length])),factorGroup())+'</div>':''}
    ${family(S.lab.model)?'<div class="classic-groups">'+segment('labGroup',Object.fromEntries(Object.entries(families).map(([k,g])=>[k,g.name])),family(S.lab.model))+'</div>':''}
    <div class="lab-choices" style="--choices:${focusKeys().length}">${focusKeys().map(k=>{
      const s=S.labStats?.models[k],active=k===S.lab.model,pin=S.labPins.includes(k)
@@ -347,6 +375,7 @@ function draw(){
   if(current())S.stopPlot=watchPlot($('#race'),(el,w,h)=>raceChart(el,w,h,S.labStats,S.labPins))
 }
 export async function renderLab(){
+  registerVolumeRules(S.info.volumeFactors)
   if(!S.lab)S.lab={...S.params}
   const link=location.hash.split('/')[1]
   if(link&&Object.hasOwn(S.info.models,link)&&S.lab.model!==link){
@@ -412,7 +441,14 @@ export async function labAction(action,v,rerun){
     history.replaceState(null,'','#strategies/'+key)
     return renderLab()
   }
-  if(action==='labGroup'&&family(p.model)&&Object.hasOwn(families,v)){
+  if(action==='labFactorSet'&&Object.hasOwn(factorGroups()||{},v)){
+    if(factorGroup()===v)return
+    const next=factorGroups()[v].keys
+    const key=S.labPins.find(k=>next.includes(k))||next[0]
+    S.labPins=[key,...S.labPins.slice(1).filter(k=>k!==key)].slice(0,3)
+    S.lab={...p,model:key}
+    history.replaceState(null,'','#strategies/'+key)
+  }else if(action==='labGroup'&&family(p.model)&&Object.hasOwn(families,v)){
     if(family(p.model)===v)return
     const next=families[v].keys
     const model=S.labPins.find(k=>next.includes(k))||next[0]

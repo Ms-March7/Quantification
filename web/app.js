@@ -7,7 +7,7 @@ import {showQuickFind} from './quickfind.js'
 import {initializeWatch,syncWatch,matchSecurity,activeFolder,starName,renderLive,liveAction,liveChange,addTicker,suggestions,preferredPeriod,matchNames,loadMatchNames} from './live.js'
 import {renderTest,renderTab,renderOrders,redrawEquity,shiftScan} from './dashboard.js'
 
-const pages={etf:['funds','ETF 库'],live:['pulse','行情看板'],pool:['filter','预选池'],strategies:['layers','策略库'],test:['chart','策略回测'],replay:['bars','个股复盘'],cases:['book','案例核验']}
+const pages={national:['target','国家队动向'],etf:['funds','ETF 库'],live:['pulse','行情看板'],pool:['filter','预选池'],strategies:['layers','策略库'],test:['chart','策略回测'],replay:['bars','个股复盘'],cases:['book','案例核验']}
 const theme=document.documentElement.classList
 if(!globalThis.GuanlanMobile)theme.add('desktop')
 const systemTheme=window.matchMedia('(prefers-color-scheme: dark)')
@@ -24,7 +24,7 @@ S.theme=theme.contains('dark')?'dark':'light'
 try{setTheme(localStorage.getItem('gl.theme'),false)}catch{}
 systemTheme.addEventListener?.('change',()=>{if(S.theme==='system')setTheme('system',false)})
 function headers(){
-  const primary={live:'行情',...S.info.mobile?{}:{etf:'ETF 库'},pool:'预选池',strategies:'策略库',test:'回测'}
+  const primary={live:'行情',...S.info.mobile?{}:{etf:'ETF 库',national:'国家队动向'},pool:'预选池',strategies:'策略库',test:'回测'}
   if(!S.info.mobile&&!Object.hasOwn(primary,S.page))primary[S.page]=pages[S.page][1]
   css($('#nav'),Object.entries(primary).map(([key,label])=>`<button data-a="page" data-v="${key}" class="${S.page===key?'active':''}" ${S.page===key?'aria-current="page"':''}>${icon(pages[key][0],19)}${label}</button>`).join(''))
   const starred=S.info.mobile?'':button('starred','',icon('star',17)+'<span>已标星</span>','star-hub','已标星 · 查看与排序')
@@ -38,6 +38,7 @@ function headers(){
 export function more(){
   const item=(action,key,pic,title,desc)=>button(action,key,icon(pic,20)+'<span><b>'+title+'</b><small>'+desc+'</small></span>'+icon('right',16),'menu-line')
   drawer('更多',`<div class="drawer-body app-menu">
+    ${S.info.volumeFactors?item('page','strategies/factors','bars','量价因子','月末分组、预测力和股票排名'):''}
     ${item('page','replay','bars','个股复盘','按日期查看历史信号和 K 线')}
     ${item('page','cases','book','案例核验','逐条比较公开记录和模型输出')}
     ${S.info.mobile?'':item('alerts','','bell','行情提醒','价格、涨跌幅与均线穿越')}
@@ -84,6 +85,28 @@ async function paint(){
     if(S.page==='live'){renderLive();return}
     if(!S.info.mobile){
       const [,route,code,model,window]=location.hash.split('/')
+      if((S.page==='national'||S.page==='test'&&route==='rotation')&&!S.info.allocations||
+          S.page==='strategies'&&route==='factors'&&!S.info.volumeFactors){
+        main().innerHTML='<section class="panel fresh-setup"><h2>当前服务仍是旧版</h2><p>双击「启动研究台」即可另开新版，当前回测会保留。如需关闭旧服务，请先导出回测。</p>'+
+          button('stop','','停止旧服务','btn')+button('page','live','返回行情','link')+'</section>'
+        return
+      }
+      if(S.page==='strategies'&&route==='factors'){
+        if(!S.info.available.strategies){main().innerHTML=S.setupNotice;return}
+        const lab=await import('./factorlab.js')
+        if(epoch===S.epoch)await lab.renderFactorLab(code,rerun)
+        return
+      }
+      if(S.page==='national'){
+        const monitor=await import('./national.js')
+        if(epoch===S.epoch)monitor.renderNational(route,code)
+        return
+      }
+      if(S.page==='test'&&route==='rotation'){
+        const allocation=await import('./rotation.js')
+        if(epoch===S.epoch)await allocation.renderRotation(code,model)
+        return
+      }
       if(S.page==='etf'||S.page==='pool'&&route==='industry'){
         const lib=await import('./library.js')
         if(epoch===S.epoch)await lib.renderLibrary(S.page==='etf'?route:code,go)
@@ -148,7 +171,7 @@ function navigate(event){
     handle(tools[tab],['settings','compare','alerts'].includes(tab)?code:'').catch(e=>notify(e.message))
     return
   }
-  const page=Object.hasOwn(pages,tab)&&(!S.info.mobile||tab!=='etf')?tab:'live'
+  const page=Object.hasOwn(pages,tab)&&(!S.info.mobile||!['etf','national'].includes(tab))?tab:'live'
   if($('#drawer').open)$('#drawer').close()
   if(page==='replay'&&S.info.symbols[code]&&code!=='hs300'){
     S.code=code;S.date=/^\d{4}-\d{2}-\d{2}$/.test(day||'')?day:S.info.end
@@ -169,7 +192,8 @@ function openStock(k,d,trade=null){
 async function rerun(config,forceTest=false){
   const epoch=S.epoch, ticket=Symbol()
   S.runTicket=ticket
-  const apply=$('#runTest')||$('[data-a="labRun"]')
+  const apply=$('#runTest')||$('[data-a="labRun"]')||$('#factorRun')
+  const original=apply?.innerHTML
   if(apply){apply.disabled=true;apply.textContent='计算中…'}
   try{
     const data=await api('run',config)
@@ -188,7 +212,7 @@ async function rerun(config,forceTest=false){
     notify('回测已更新')
   }catch(e){
     if(S.epoch!==epoch||S.runTicket!==ticket)return
-    if(apply){apply.disabled=false;apply.textContent=apply.id==='runTest'?'运行回测':'进入回测'}
+    if(apply){apply.disabled=false;apply.innerHTML=original}
     if($('#formError'))$('#formError').textContent=e.message
     else notify(e.message)
   }
@@ -196,7 +220,7 @@ async function rerun(config,forceTest=false){
 export function quickFind(initial=''){
   if(!S.info||S.info.mobile||$('.panel.expanded'))return
   showQuickFind({
-    models:S.info.models,tabs:sections(S.info),search:q=>matchNames(q,true),load:loadMatchNames,
+    models:S.info.models,allocations:S.info.allocations,tabs:sections(S.info),search:q=>matchNames(q,true),load:loadMatchNames,
     choose:(action,key)=>{
       if(action==='route')return go(key)
       if(action==='preferences')return handle(action,key)
@@ -240,6 +264,12 @@ async function handle(a,v,b){
   }
   if(a==='memberSections'&&!S.info.mobile)return (await import('./sections.js')).chooseSections(v,starName(v)||v,go)
   if(a==='sections'&&!S.info.mobile)return (await import('./sections.js')).editSections(v,go)
+  if(a==='volumeProfile'&&S.info.volumeFactors&&valid(v)){
+    const epoch=S.epoch
+    const view=await import('./volume.js')
+    if(epoch===S.epoch)return view.showVolume(v,starName(v)||S.info.symbols[v]||v)
+    return
+  }
   if(a==='portfolioChecks')return (await import('./diagnostics.js')).showChecks()
   if(a==='oneAsset'&&!S.info.mobile){
     const code=S.assetCode||S.libraryETF||personal.codes[0]||'159516'
@@ -255,7 +285,7 @@ async function handle(a,v,b){
     if($('#drawer').open)$('#drawer').close()
     if(!S.info.mobile&&b?.closest('#nav')){
       const focus=S.page==='live'?matchSecurity()?.code:
-        S.page==='etf'||location.hash.startsWith('#pool/industry')||location.hash.includes('/one/')?S.assetCode:null
+        ['etf','national'].includes(S.page)||location.hash.startsWith('#pool/industry')||location.hash.includes('/one/')?S.assetCode:null
       if(v==='etf'&&S.info.library?.funds[focus])return go('etf/'+focus)
       if((v==='strategies'||v==='test')&&valid(focus)){
         const model=S.assetCode===focus?S.assetModel:null
@@ -400,6 +430,7 @@ async function boot(){
   try{
     const [info]=await Promise.all([api('info'),initializeWatch()])
     S.info=info
+    if(info.allocations&&$('#researchStyle'))$('#researchStyle').href='/research.css'
     if(!info.mobile){setupStars(info);initLayout()}
     S.params=S.info.settings;S.lastStudy=S.params
     S.info.available??={live:true,strategies:true,pool:true,replay:true,test:true,cases:true}

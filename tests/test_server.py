@@ -65,6 +65,70 @@ class LocalServiceTest(unittest.TestCase):
             self.req("/api/simulate",payload,status=502)
         self.req("/api/checks",dict(code="159516"),status=400)
 
+    def test_state_watch_and_allocation_contracts(self):
+        payload={"codes":["159516","588170"]}
+        for endpoint, function, arg in [
+            ("/api/etf-shares?codes=159516,588170","shares",payload["codes"]),
+            ("/api/etf-pulse?codes=159516,588170","pulse",payload["codes"]),
+            ("/api/etf-reference?code=588170","reference","588170"),
+        ]:
+            with patch("app.etf_monitor."+function,return_value=payload) as fetch:
+                self.assertEqual(self.req(endpoint),payload)
+                fetch.assert_called_once_with(arg)
+        with patch("app.officials.headlines",return_value={"sources":{}}):
+            self.assertEqual(self.req("/api/officials"),{"sources":{}})
+        with patch("app.rotation.run",return_value=payload) as run:
+            self.assertEqual(self.req("/api/rotation",payload),payload)
+            run.assert_called_once_with(payload)
+        self.req("/api/etf-shares?codes=159516,159516",status=400)
+        self.req("/api/etf-pulse?codes=601857",status=400)
+        self.req("/api/etf-reference?code=600000",status=400)
+        self.req("/api/rotation",{"codes":["159516"]},status=400)
+        self.req("/api/rotation",status=404)
+
+    def test_financials_contract(self):
+        self.assertTrue(self.req("/api/info")["quoteDetails"])
+        self.assertTrue(self.req("/quotedetail.js"))
+        with patch("app.financials.financials",return_value={"code":"00981","reports":[]}) as fetch:
+            for s in ("","?code=159516","?code=588170","?code=bad","?code=00981&x=",
+                      "?code=00981&code=603986","?code=00981&code="):
+                self.req("/api/financials"+s,status=400)
+            self.assertEqual(self.req("/api/financials?code=00981")["code"],"00981")
+            fetch.assert_called_once_with("00981")
+        with patch("app.financials.financials",side_effect=OSError):
+            self.req("/api/financials?code=688825",status=502)
+
+    def test_volume_lab_contract(self):
+        from pathlib import Path
+        meta=self.req("/api/info")
+        self.assertIn("turn20",meta["volumeFactors"])
+        self.assertTrue(self.req("/factorlab.js"))
+        self.assertTrue(self.req("/volume.js"))
+        with patch("app.volume_profile.profile",return_value={"code":"588170"}) as fetch:
+            self.assertEqual(self.req("/api/volume-profile?code=588170"),{"code":"588170"})
+            fetch.assert_called_once_with("588170")
+        for s in ("","?code=bad","?code=588170&code=159516","?code=588170&extra=bad"):
+            self.req("/api/volume-profile"+s,status=400)
+        with patch("app.volume_profile.profile",side_effect=OSError):
+            self.req("/api/volume-profile?code=159516",status=502)
+        for key, rule in meta["volumeFactors"].items():
+            self.assertEqual(rule["name"],meta["models"][key])
+            self.assertIn(key,meta["factors"])
+            self.assertNotIn(key,meta["trends"])
+        with patch("app.DB",Path(__file__)),patch("app.factor_lab.analyze",return_value={"model":"relvol"}) as call:
+            self.assertEqual(self.req("/api/factor-lab?model=relvol&horizon=20")["model"],"relvol")
+            call.assert_called_once_with(model="relvol",horizon="20")
+            for query in ["x=42","scope=all&scope=510100","__dict__=x","horizon=5&horizon="]:
+                self.req("/api/factor-lab?"+query,status=400)
+            call.assert_called_once()
+        self.req("/api/factor-lab",{},status=404)
+        payload={"settings":{"model":"relvol","slots":10},"horizon":5}
+        with patch("app.DB",Path(__file__)),patch("app.factor_lab.pools",return_value=[{"scope":"all"}]) as pools:
+            self.assertEqual(self.req("/api/factor-pools",payload),[{"scope":"all"}])
+            pools.assert_called_once_with(Settings(model="relvol",slots=10),5)
+        self.req("/api/factor-pools",{},status=400)
+        self.req("/api/factor-pools",payload|{"extra":0},status=400)
+
     def test_match_contract_and_failures(self):
         for bad in ("","1234","sh000001","999999","%2E%2E%2F","00001z"):
             self.req("/api/match?code="+bad,status=400)
@@ -117,6 +181,21 @@ class LocalServiceTest(unittest.TestCase):
             main()
             launch.assert_called_once_with(f"http://127.0.0.1:{port}/")
         self.assertEqual(self.req("/api/ready")["app"],APP)
+
+    def test_upgrade_keeps_legacy_session_and_respects_a_pinned_port(self):
+        with patch("sys.argv",["app.py","--view","factors","--open"]), \
+                patch("app.webbrowser.open") as launch,patch("app.LocalHTTP",side_effect=OSError) as bind, \
+                patch("app.running_version",side_effect=["Guanlan/1","Guanlan/2"]):
+            main()
+            self.assertEqual([c.args[0] for c in bind.call_args_list],[8765,8766])
+            launch.assert_called_once_with("http://127.0.0.1:8766/#strategies/factors/relvol")
+        for args,version in ((["--port","8765","--open"],"Guanlan/1"),(["--open"],"Other")):
+            with patch("sys.argv",["app.py",*args]),patch("app.webbrowser.open") as launch, \
+                    patch("app.LocalHTTP",side_effect=OSError) as bind,patch("app.running_version",return_value=version):
+                with self.assertRaises(SystemExit):
+                    main()
+                bind.assert_called_once_with(8765)
+                launch.assert_not_called()
 
     def test_hk_board_catalog_and_rank_routes(self):
         directory={"names":{"00700":["腾讯控股"],"08000":["样本"]},"gem":["08000"],"date":"2026-12-28"}
@@ -258,6 +337,8 @@ class LocalServiceTest(unittest.TestCase):
             self.assertFalse(info["available"]["test"])
             self.assertEqual(info["bars"],0)
             self.req("/api/pool",status=409)
+            self.req("/api/factor-lab",status=409)
+            self.req("/api/factor-pools",{"settings":{"model":"relvol"},"horizon":5},status=409)
             self.req("/api/run",{},status=409)
             self.req("/api/run",{"slots":-5},status=400)
             self.req("/api/run",{},headers={"Content-Type":"text/plain"},status=400)

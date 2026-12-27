@@ -18,13 +18,20 @@ export const families={
 }
 export const family=k=>Object.keys(families).find(c=>families[c].keys.includes(k))
 export const categories={
-  factors:{name:'因子选股',keys:['momentum','lowvol','high52',...globalThis.GuanlanMobile?[]:['reversal']]},
+  factors:{name:'因子选股',get keys(){return ['momentum','lowvol','high52',...globalThis.GuanlanMobile?[]:['reversal',...Object.keys(S.info?.volumeFactors||{})]]}},
   classic:{name:'经典技术',keys:Object.values(families).flatMap(g=>g.keys)},
   pioneer:{name:'先锋复现',keys:['confirm','composite']}
 }
 export const category=k=>Object.keys(categories).find(c=>categories[c].keys.includes(k))
 export const isFactor=k=>category(k)==='factors'
-export const factorMetric=k=>({momentum:'区间动量',reversal:'单月涨跌幅',lowvol:'年化波动率',high52:'收盘 / 52 周高点'})[k]
+export const factorMetric=k=>S.info?.volumeFactors?.[k]?.metric||({momentum:'区间动量',reversal:'单月涨跌幅',lowvol:'年化波动率',high52:'收盘 / 52 周高点'})[k]
+export function factorValue(k,value){
+  if(!Number.isFinite(value))return '—'
+  const unit=S.info?.volumeFactors?.[k]?.unit
+  if(unit==='multiple')return num(value,2)+'×'
+  if(unit==='correlation')return signed(value,3)
+  return pct(value,k==='impact'?4:2,unit==='signed'||['momentum','reversal'].includes(k))
+}
 export const frequency=k=>k==='lowvol'?'季末':'月末'
 // Ranking a portfolio is different from showing a single stock's technical overlay.
 export const study=()=>isFactor(S.params.model)?(S.lastStudy||S.info.settings):S.params

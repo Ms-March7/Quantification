@@ -6,6 +6,7 @@ from math import fsum,sqrt
 
 from .indicators import panel_for
 from .rules import FACTORS,eligible
+from .price_volume import RULES as VOLUME_RULES, measure
 
 
 def review_days(days,model):
@@ -18,9 +19,11 @@ def review_days(days,model):
 
 
 def score(bars,model,window):
-    """Use adjusted closes up to the observation day. All ranking units are fractions."""
+    """Use only observations through the signal close. Preserve the natural measurement units."""
     if not window or any(d not in bars for d in window):
         return None
+    if model in VOLUME_RULES:
+        return measure(model,[bars[d] for d in window])
     if model in ("momentum","reversal"):
         first,last=(bars[d] for d in window)
         return last.c*last.factor/(first.c*first.factor)-1
@@ -40,32 +43,37 @@ def prior_month(month,n):
     return f"{y:04d}-{r+1:02d}"
 
 
+def window_for(model, dates, i, month_end):
+    d=dates[i]
+    if model=="momentum":
+        # At month m close form the portfolio for m+1. Skip m itself.
+        return [month_end.get(prior_month(d[:7],k)) for k in (12,1)]
+    if model=="reversal":
+        return [month_end.get(prior_month(d[:7],1)),d]
+    n=VOLUME_RULES[model]["window"] if model in VOLUME_RULES else 252
+    return dates[i+1-n:i+1] if i+1>=n else []
+
+
+def rank_at(panel,model,scope,d,window):
+    ranked=[]
+    for k,bars in panel.stocks.items():
+        if not eligible(k,d,scope) or d not in bars:
+            continue
+        value=score(bars,model,window)
+        if value is not None:
+            ranked.append((k,value))
+    low=model in ("lowvol","reversal") or VOLUME_RULES.get(model,{}).get("low")
+    order=1 if low else -1
+    ranked.sort(key=lambda pair:(order*round(pair[1],12),pair[0]))
+    return ranked
+
+
 def build(panel,model,scope):
     dates=list(panel.bench)
     pos={d:i for i,d in enumerate(dates)}
     month_end={d[:7]:d for d in dates}
-    table={}
-    for d in review_days(panel.days,model):
-        i=pos[d]
-        if model=="momentum":
-            # At month m close form the portfolio for m+1. Skip m itself.
-            window=[month_end.get(prior_month(d[:7],k)) for k in (12,1)]
-        elif model=="reversal":
-            # 使用刚结束月份的收益，保留实际涨跌幅，按升序取前 K 只。
-            window=[month_end.get(prior_month(d[:7],1)),d]
-        else:
-            window=dates[i-251:i+1] if i>=251 else []
-        ranked=[]
-        for k,bars in panel.stocks.items():
-            if not eligible(k,d,scope) or d not in bars:
-                continue
-            value=score(bars,model,window)
-            if value is not None:
-                ranked.append((k,value))
-        order=1 if model in ("lowvol","reversal") else -1
-        ranked.sort(key=lambda pair:(order*round(pair[1],12),pair[0]))
-        table[d]=ranked
-    return table
+    return {d:rank_at(panel,model,scope,d,window_for(model,dates,pos[d],month_end))
+            for d in review_days(panel.days,model)}
 
 
 @lru_cache(maxsize=12)

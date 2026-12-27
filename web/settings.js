@@ -69,6 +69,9 @@ function about(){
     <p>${ext('https://mams.10jqka.com.cn/new/server/html/105904.html','产品介绍')}　${ext('https://u.thsi.cn/imgsrc/sns/674232b82d7fb3b03227068204c2707a_744_1121.png','示例图')}</p>
    </section>
    ${storage}
+   ${x.volumeFactors?`<section><h3>量价与 ETF</h3>
+    <p>在行情点「量价」看单只证券的历史分位。在策略库点「量价因子」看固定股票池的月度分组与 Rank IC。均按已收盘日线计算。未接入同花顺 iFinD 付费接口。</p>
+    <p>「ETF 轮动」以月度等权为基准。「国家队动向」将具名披露与市场成交、交易所份额分开。申赎快照仅读取你选择的授权文件。</p></section>`:''}
    <section><h3>策略库</h3><p>共 ${Object.keys(S.info.models).length} 套规则，包括 ${categories.factors.keys.length} 套因子、${categories.classic.keys.length} 套经典技术和 2 套先锋候选规则。${S.info.mobile?'':'在行情详情或策略库点「个股优选」，按时间分段比较单只证券。因子策略需要多只股票排名，仅用于组合回测。'}选主策略，点加号可对照最多 3 条曲线。调整条件只改变当前比较，进入回测后再应用。方案保存在当前浏览器，可导出 JSON。</p>
    <p>因子组合只做多。按期末收盘排名，在下一交易日开盘卖出落选股，等额预算买入新成员，留在名单中的持仓继续持有。个股图上的 G/S 只作技术参考，不是因子组合的调仓依据。</p></section>
    <section><h3>预选观察池</h3><p>60 只股票按产业环节及指数权重分组。收盘对比截至 ${x.end}，点击名称查看行情，点击业务环节查看半年报。两套指数权重截至 2026-11-30。分组涨跌为所列股票的中位数，不代表整个板块或指数。名单独立于历史回测。</p></section>

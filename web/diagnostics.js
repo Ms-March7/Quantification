@@ -3,7 +3,10 @@ import {area,grid,dash,dot,shade,path,line,poly,plot,pos,ticks,txt,dateTicks} fr
 
 export const points=n=>Number.isFinite(n)?signed(n*100)+' 个百分点':'—'
 export const metric=(label,value,note='',cls='')=>`<div class="inv-stat"><span>${label}</span><strong class="${cls}">${value}</strong>${note?'<small>'+note+'</small>':''}</div>`
-export const researchLink=page=>S.info.mobile?'':button('oneAsset',page,icon('target',16)+'单只证券','go-industry','切换到股票或 ETF 研究')
+export const researchLink=page=>S.info.mobile?'':button('oneAsset',page,icon('target',16)+'单只证券','go-industry','切换到股票或 ETF 研究')+
+  (S.info.allocations?button('page','test/rotation',icon('chart',15)+'ETF 轮动','go-industry','四种 ETF 配置方法与月度等权对比'):'')+
+  (S.info.volumeFactors?button('page','strategies/factors/'+(S.info.volumeFactors[S.lab?.model]?S.lab.model:S.factorState?.model||'relvol'),
+    icon('bars',15)+'量价因子','go-industry','分组收益、Rank IC 与因子排名'):'')
 export const trackColors=['var(--blue)','var(--gold)','var(--pool)']
 export function trackStats(returns){
   let peak=1,dd=0,index=0,low=0,high=0

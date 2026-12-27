@@ -86,6 +86,11 @@ def detail(fields,code):
         # Negative earnings are meaningful. Zero is also the feed's missing-value sentinel.
         return None if fund or i>=len(fields) else hongkong.optional(fields[i]) or None
 
+    # Extended snapshots use different offsets in Hong Kong. Never guess a
+    # missing field from a price multiple or from the order book.
+    def change(i):
+        return hongkong.optional(fields[i]) if i<len(fields) else None
+
     hands=at(36) if at(36) is not None else at(6)
     wan=at(57) if at(57) is not None else at(37)
     amount=None if wan is None else round(wan*10000,2)
@@ -104,7 +109,11 @@ def detail(fields,code):
                 volume_divisor=unit,volume_unit="手",currency="CNY",pe=multiple(39),pb=multiple(46),
                 pe_dynamic=multiple(52),pe_static=multiple(53),
                 upper=at(47),lower=at(48),ratio=at(49),average=at(51),
-                outer=lots(at(7)),inner=lots(at(8)),market_cap=at(45),float_cap=at(44))
+                outer=lots(at(7)),inner=lots(at(8)),market_cap=at(45),float_cap=at(44),
+                shares=at(73) or None,float_shares=at(72) or None,
+                dividend_yield=None if fund else at(64),
+                high52=at(67) or None,low52=at(68) or None,
+                ret5=change(63),ret10=change(69),ret20=change(70),ret60=change(71),ret180=change(75),ytd=change(62))
 
 
 def parse_quotes(raw, codes):
@@ -317,7 +326,8 @@ def _hk_rank(codes,refresh):
         raw=fetch("https://qt.gtimg.cn/q="+",".join(symbols),timeout=6)
         books,issues=group_quotes(raw,symbols)
         keep=("code","last","prev","open","high","low","quote_at","volume","volume_unit","amount",
-              "turnover","average","ratio","amplitude","pe","pb","pe_static","market_cap","float_cap")
+              "turnover","average","ratio","amplitude","pe","pb","pe_static","market_cap","float_cap",
+              "shares","float_shares","dividend_yield","high52","low52","ret5","ret10","ret20","ret60","ret180","ytd")
         rows=[{k:b.get(k) for k in keep} for b in books]
         payload=dict(books=rows,issues=issues,received=now().isoformat(timespec="seconds"))
         with _lock:

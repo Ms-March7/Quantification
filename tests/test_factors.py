@@ -104,4 +104,4 @@ class FactorIntegrationTest(unittest.TestCase):
         diagnostics=compare(cfg)
         self.assertEqual({v["group"] for v in diagnostics["variants"]},{"models","stress","split"})
         self.assertEqual(diagnostics["events"],[])
-        self.assertEqual(len(diagnostics["variants"]),12)
+        self.assertEqual(len(diagnostics["variants"]),len(FACTORS)+8)

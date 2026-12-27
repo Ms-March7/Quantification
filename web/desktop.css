@@ -492,3 +492,50 @@
 @media(max-width:920px){
   .desktop .filter-label{display:none}
 }
+
+/* Keep all four valuation fields on screen while leaving the chart room. */
+.desktop .q-side-title,.quote-links{display:flex;align-items:center;gap:8px}
+.desktop .q-side-title{gap:clamp(3px,.48vw,9px);justify-content:flex-start}
+.desktop .watchcapt .q-side-title button{flex-shrink:0}
+.desktop #main .watchcapt .q-swap{font-size:11px;line-height:1.65;color:var(--blue);background:var(--accent);border-radius:5px;padding:0 5px}
+.desktop #main .watchcapt .q-swap:hover{box-shadow:0 0 0 1px var(--blue)}
+.desktop #main .watchcapt .q-swap.on{color:var(--mid);background:var(--sunken)}
+.desktop .quote-links{margin-left:auto;gap:14px}
+.desktop .quote-more{font-size:12px;gap:2px;line-height:1.5;font-weight:600}
+.desktop .quote-more:hover,.desktop .quote-more:focus-visible{text-decoration:underline}
+.desktop .quote-links .replay-link+.quote-more{padding-left:12px;border-left:1px solid var(--line)}
+.desktop .quote-extra span{white-space:nowrap}
+.desktop #quote:has(.quote-stats){container:security / inline-size}
+.desktop .quote-top:has(.quote-stats)>div:first-child{min-width:0}
+.desktop .quote-stats{font-variant-numeric:tabular-nums}
+.desktop .quote-stats .quote-extra strong{font-weight:630}
+@container security (min-width:795px){
+  .desktop .quote-top .quote-stats{grid-template-columns:1.2fr 1.13fr .82fr .82fr .94fr 1.09fr;max-width:930px;column-gap:7px}
+  .desktop .quote-top .quote-stats>div{min-width:0}
+  .desktop .quote-top .quote-stats>div:nth-child(9){grid-row:1;grid-column:5}
+  .desktop .quote-top .quote-stats>div:nth-child(10){grid-row:1;grid-column:6}
+  .desktop .quote-top:has(.quote-stats)>div:first-child{max-width:28%}
+  .desktop .quote-top:has(.quote-stats) .quote-name{flex-wrap:wrap}
+}
+@container security (min-width:500px) and (max-width:794px){
+  .desktop .quote-top:has(.quote-stats)>div:first-child{max-width:34%}
+  .desktop .quote-top:has(.quote-stats) .quote-name{flex-wrap:wrap}
+  .desktop .quote-top .quote-stats{grid-template-columns:1.1fr 1.06fr .86fr .98fr;row-gap:4px;line-height:1.25}
+  .desktop .quote-top .quote-stats>div{min-width:0}
+}
+@container security (min-width:460px) and (max-width:600px){
+  .desktop .quote-top .quote-stats span{font-size:11px}
+  .desktop #main .quote-top .quote-stats strong{font-size:12px}
+  .desktop[data-font=large] #main #quote .quote-top .quote-stats strong{font-size:13.5px;letter-spacing:-.16px}
+  .desktop .quote-top .quote-stats>div{gap:0}
+}
+@media(max-width:1160px){
+  .desktop .quote-links{gap:7px}
+  .desktop .quote-links button{font-size:11px}
+  .desktop .quote-links .replay-link+.quote-more{padding-left:7px}
+  .desktop #main .watchcapt .q-swap{padding-inline:3px}
+  .desktop .q-side-title .q-dir{display:none}
+}
+@media(max-width:610px){
+  .desktop .quote-links{flex-wrap:wrap;margin-left:0}
+}

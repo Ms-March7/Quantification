@@ -1,4 +1,4 @@
-import {S,benchmarkGap,category,categories,isFactor,factorMetric,frequency,$,$$,api,button,cash,codeButton,css,date,empty,esc,filtered,icon,loading,main,name,
+import {S,benchmarkGap,category,categories,isFactor,factorMetric,factorValue,frequency,$,$$,api,button,cash,codeButton,css,date,empty,esc,filtered,icon,loading,main,name,
   notify,num,opts,pageTitle,paginate,pct,row,search,segment,signed,table,tag,ticker,tone} from './ui.js'
 import {portfolioNote,researchLink} from './diagnostics.js'
 import {performanceChart,watchPlot} from './charts.js'
@@ -172,7 +172,7 @@ async function scan(){
     if(isFactor(params.model)){
       const rows=result.rows.map(r=>`<tr data-a="stock" data-v="${r.code}:${result.date}" class="clickable">
         <td>${codeButton(r.code,result.date)}</td><td>${r.rank}</td>
-        <td>${pct(r.score,2,['momentum','reversal'].includes(params.model))}</td>
+        <td>${factorValue(params.model,r.score)}</td>
         <td>${num(r.close)}</td><td class="${tone(r.change)}">${signed(r.change)}%</td>
         <td>${cash(r.amount*10000)}</td><td>${tag(r.passed?'入选':'未入选',r.passed?'soft':'')}</td></tr>`).join('')
       const note='最近评估 '+date(result.date)+' · '+result.count+' 只入选。排名在收盘后确定，实际成交受次日开盘与可用资金约束。'

@@ -8,6 +8,12 @@ const shortcuts=[
   ['策略优选','matchPick','target','个股优选 自动选策略'],
   ['走势对比','compareQuotes','chart','多股对比 叠加 指数比较'],
   ['ETF 库','etf','funds','场内基金 行业主题 筛选'],
+  ['国家队动向','national','target','汇金 宽基 放量 国家队 成交 证金'],
+  ['公开披露','national/reports','book','国家队 汇金公告 稳市 政策'],
+  ['个股持仓','national/positions','layers','国新 诚通 证金 国家队持股 股东'],
+  ['ETF 申赎','national/flows','funds','申购 赎回 折溢价 iopv 份额 ETF申购'],
+  ['ETF 轮动','test/rotation','chart','配置 资产 轮动'],
+  ['量价因子','strategies/factors/relvol','bars','量价 选股 因子分析 放量 缩量 换手率 流动性 RankIC IC ICIR 分组收益 因子检验'],
   ['行业选股','pool/industry','filter','成分股 按行业筛选'],
   ['编辑栏目','sections','edit','菜单 添加栏目 排序'],
   ['行情提醒','alerts','bell','价格提醒 涨跌幅 均线 穿越 到价 预警'],
@@ -29,7 +35,7 @@ const shortcuts=[
 ]
 const normalize=s=>s.normalize('NFKC').toLowerCase().replace(/\s/g,'')
 const direct=new Set(['storage','starred','folders','planList','about','matchPick','replay','compareQuotes','batchMatch','alerts','sections'])
-export function quickResults(query,models,quotes=[],tabs=[]){
+export function quickResults(query,models,quotes=[],tabs=[],allocations={}){
   const q=normalize(query)
   const routes=shortcuts.map(([name,key,pic,words])=>({
     name,kind:'功能',key,pic,words,action:['appearance','quotes','chart','layout'].includes(key)?'preferences':direct.has(key)?key:'route'
@@ -43,6 +49,9 @@ export function quickResults(query,models,quotes=[],tabs=[]){
   for(const [id,name] of Object.entries(models)){
     const group=families[family(id)]?.name||categories[category(id)]?.name||'策略库'
     routes.push({name,kind:'策略',detail:group,key:'strategies/'+id,action:'route',words:id+' '+group,pic:'layers'})
+  }
+  for(const [id,name] of Object.entries(allocations)){
+    routes.push({name,kind:'策略',detail:'ETF 轮动',key:'test/rotation/'+id,action:'route',words:'资产配置 ETF轮动 '+id,pic:'chart'})
   }
   const titles={hk:'港股市场','000001':'沪指权重','000016':'上证50权重'}
   for(const [group,id] of Object.entries(groupIds)){
@@ -67,7 +76,7 @@ export function quickResults(query,models,quotes=[],tabs=[]){
   return rows.sort((a,b)=>a.rank-b.rank).slice(0,12)
 }
 
-export function showQuickFind({models,search,load,choose,tabs},initial=''){
+export function showQuickFind({models,search,load,choose,tabs,allocations},initial=''){
   if(document.querySelector('dialog[open]'))return
   const box=document.createElement('dialog')
   box.id='quickFind'
@@ -92,7 +101,7 @@ export function showQuickFind({models,search,load,choose,tabs},initial=''){
   }
   function draw(query,waiting=false,preserve=false){
     const previous=preserve&&moved&&rows[active]
-    rows=quickResults(query,models,query?search(query):[],tabs)
+    rows=quickResults(query,models,query?search(query):[],tabs,allocations)
     status.textContent=!query?'快捷入口':waiting?'正在补全证券名称…':rows.length?'搜索结果':'没有匹配项，试试简称或证券代码'
     list.innerHTML=rows.map((r,i)=>`<div role="option" id="hit-${i}" aria-selected="false" data-hit="${i}">
       <span class="find-kind">${icon(r.pic,16)}${r.kind}</span>

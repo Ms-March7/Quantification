@@ -32,6 +32,7 @@ class SingleStudyTests(unittest.TestCase):
             result = self.study(model=row["model"], period="validation", report=r)
             self.assertEqual(result["proof"]["passed"], row["passed"])
             self.assertEqual(result["proof"]["reasons"], row["reasons"])
+            self.assertEqual(result["stability"]["sensitivity"], [])
             self.assertEqual(result["start"], r["split"])
             self.assertEqual(result["days"], r["days"])
             for key, before in (("strategy", row["test"]), ("hold", r["hold"])):
@@ -146,6 +147,35 @@ class SingleStudyTests(unittest.TestCase):
             self.assertEqual(r["settings"]["hold"], 0)
             self.assertEqual(prices.call_args[0][0],"sz159516")
             self.assertEqual(r["source"], "offline")
+
+    def test_stability_accounting_and_independent_parts(self):
+        result = self.study(cfg=replace(self.cfg, hold=27))
+        stats = result["stability"]
+        self.assertEqual(sum(p["days"] for p in stats["regimes"].values()), len(result["days"]))
+        for key in ("strategy", "hold"):
+            self.assertAlmostEqual(sum(p[key] for p in stats["regimes"].values()), result[key]["total"])
+        self.assertEqual(len(stats["parts"]), 3)
+        self.assertEqual(sum(p["days"] for p in stats["parts"]), len(result["days"]))
+        for i, part in enumerate(stats["parts"]):
+            if i:
+                self.assertLess(stats["parts"][i-1]["end"], part["start"])
+            replay = self.study(cfg=replace(self.cfg, hold=27), period="custom",
+                                start=part["start"], end=part["end"])
+            self.assertEqual(part["total"], replay["strategy"]["total"])
+            self.assertEqual(part["hold"], replay["hold"]["total"])
+        self.assertEqual([t["limit"] for t in stats["sensitivity"]], [5, 10, 20, 27, 40, 0])
+        for entry in stats["sensitivity"]:
+            replay = self.study(cfg=replace(self.cfg, hold=entry["limit"]))
+            self.assertEqual(entry["total"], replay["strategy"]["total"])
+            self.assertEqual(entry["closed"], replay["strategy"]["closed"])
+
+    def test_regime_does_not_use_todays_close(self):
+        bars = list(sim.derive(self.raw[:61]).values())
+        changed = bars[:-1]+[bars[-1]._replace(c=bars[-1].c*4)]
+        nav = dict(nav=[1.2], total=.2)
+        self.assertEqual(sim.regimes(bars, 60, nav, nav), sim.regimes(changed, 60, nav, nav))
+        short = self.study(raw=self.raw[:70])
+        self.assertEqual(short["stability"]["parts"], [])
 
     def test_portfolio_segments_have_no_shared_days(self):
         calls = []

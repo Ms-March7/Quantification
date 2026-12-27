@@ -118,12 +118,21 @@ def validate_chart(scope, chart):
 
 GRID_FIELDS={"price","change","move","amount","volume","turnover","ratio","amplitude","pe","pb",
              "market_cap","float_cap","pe_dynamic","pe_static","open","high","low","prev",
-             "average","upper","lower","quote_at"}
+             "average","upper","lower","quote_at","shares","float_shares","dividend_yield",
+             "ret5","ret10","ret20","ret60","ret180","ytd","high52","low52",
+             "outer","inner","order_diff","imbalance","spread"}
+CARD_FIELDS=GRID_FIELDS-{"price","move","change","open","high","low","prev","volume","amount","turnover","amplitude","quote_at"}
 
 
 def validate_grid(grid):
     keys={"mode","custom","metric","order","asc"}
-    require(isinstance(grid,dict) and keys<=set(grid)<=keys|{"market","compact","showRange","showSpark"})
+    require(isinstance(grid,dict) and keys<=set(grid)<=keys|{"market","compact","showRange","showSpark","stocks","funds"})
+    for name in ("stocks","funds"):
+        if name in grid:
+            allow=CARD_FIELDS if name=="stocks" else CARD_FIELDS-{"pe","pb","pe_static","pe_dynamic","float_shares","dividend_yield","float_cap"}
+            chosen=grid[name]
+            require(isinstance(chosen,list) and len(chosen)==4 and
+                    all(isinstance(k,str) and k in allow for k in chosen) and len(set(chosen))==4)
     require(all(type(grid[k]) is bool for k in ("compact","showRange","showSpark") if k in grid))
     require(grid.get("market","cn") in ("cn","all","hk"))
     require(grid["mode"] in ("overview","activity","value","custom") and type(grid["asc"]) is bool)
