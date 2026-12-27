@@ -2,9 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {S} from '../web/ui.js'
 import {customSample,choosePool,initial} from '../web/blend.js'
-import {marketParams,marketSource,switcher,pages,updateView} from '../web/breadth.js'
+import {marketParams,marketSource,switcher,pages,updateView,rangeStart,benchmarkName,startLimit} from '../web/breadth.js'
 import {personal as watches} from '../web/watchlist.js'
-import {controls,exportRows,factorText,matchPreset,rankHistory,rankRows,valuationNotes,weightParts,warnings} from '../web/blendview.js'
+import {controls,exportRows,factorText,matchPreset,rankHistory,rankRows,valuationNotes,weightParts,warnings,daySelector,plotMode,coverageYears,holdingWindows} from '../web/blendview.js'
 import {burstHistory,flowLimit,flowStatus,isBurst,monitorStats,parseFlows} from '../web/fundflow.js'
 import {companies,fundRecords,chipReports,policy,reviewed} from '../web/disclosures.js'
 import {orderedRows} from '../web/national.js'
@@ -208,7 +208,7 @@ test('price-volume rules join the strategy universe only when the service offers
 })
 
 test('cross-section download states dates, eligibility and the chosen holding horizon',async()=>{
-  const {csvRows,studyRange}=await import('../web/factorlab.js')
+  const {csvRows,studyRange,inGroup}=await import('../web/factorlab.js')
   const old=S.info
   try{
     S.info={models:{turn20:'低换手'},scopes:{all:'全体'},symbols:{'600000':'样本'}}
@@ -216,6 +216,11 @@ test('cross-section download states dates, eligibility and the chosen holding ho
       portfolio:{total:.05,equal:.02,excess:.03,drawdown:-.1,charges:200,peakWeight:{weight:.4}},slots:8,
       snapshot:{date:'2024-09-30',review:true,entry:'2024-10-08',exit:'2024-10-15'},
       periods:[{date:'2024-09-30',ic:null,groups:[],n:16,count:48}],horizons:[{horizon:5,ic:0}]}
+    const tied={code:'600000',group:null,groupWeights:{1:.4,2:.6}}
+    assert.deepEqual(['all','g1','g2','g3'].map(g=>inGroup(tied,g)),[true,true,true,false])
+    const [titles,values]=csvRows(r,'rank',[tied])
+    const i=titles.indexOf('组别')
+    assert.deepEqual(values.slice(i,i+6),['1、2',.4,.6,0,0,0])
     for(const tab of ['rank','history','check']){
       const csv=csvRows(r,tab,[{code:'600000',reason:'开盘涨停',forward:null}],[r])
       assert.equal(csv[1].length,csv[0].length)
@@ -226,6 +231,17 @@ test('cross-section download states dates, eligibility and the chosen holding ho
     assert.deepEqual(studyRange('year','2022-09-01','2024-02-29'),{start:'2023-03-01',end:'2024-02-29'})
     assert.equal(studyRange('back','2022-09-01','2026-12-25').start,'2025-01-01')
   }finally{S.info=old}
+})
+
+test('replay link respects stock-specific coverage and availability',async()=>{
+  const {canReplay}=await import('../web/blendview.js')
+  const info={symbols:{'600000':'样本'},available:{strategies:true,replay:true},
+    start:'2022-01-04',end:'2026-01-01',replayRanges:{'600000':['2021-01-05','2025-12-31']}}
+  assert.equal(canReplay('600000','2010-12-31',info),false)
+  assert.equal(canReplay('600000','2021-01-05',info),true)
+  assert.equal(canReplay('600000','2026-01-01',info),false)
+  assert.equal(canReplay('00700','2025-12-31',info),false)
+  assert.equal(canReplay('600000','2025-12-31',{...info,available:{replay:false,strategies:true}}),false)
 })
 
 test('individual historical profiles distinguish one observation from missing data',async()=>{
@@ -572,6 +588,9 @@ test('exchange scopes do not cross-load assumptions and each keeps a moving end 
     assert.match(switcher(selected),/blend\/hk" aria-current="page"/)
     assert.match(marketSource(selected,state),/幸存者/)
     assert.match(marketSource(selected,state),/84 只缺日线/)
+    const verification=marketSource(selected,{...state,audit:{offerReferences:51,offerConflict:1,resumptionConflict:2}})
+    assert.match(verification,/51 次供股或公开发售.*未模拟实际缴款/)
+    assert.match(verification,/3 次交易日期或前收不符/)
     assert.match(updateView({...state,safe:false,partial:true}),/继续同步/)
     assert.match(updateView({...state,running:true,progress:27}),/暂停/)
     assert.doesNotMatch(updateView({...state,running:true}),/清理该市场/)
@@ -611,7 +630,12 @@ test('market ranks filter and sort before pagination, export all matches includi
     assert.match(notes[0],/仅量价、加滑点.*多想云.*06696.*2026.03.30/)
     assert.match(notes[1],/多因子组合.*港元待收款/)
     assert.equal(valuationNotes(r).length,0)
+    rows[104].observed={pe:'2026-12-23',pb:'2026-12-24'}
+    rows[104].observedVia={pb:'02345'}
     const csv=exportRows(priced,p,'rank',snap,'all','')
+    assert.equal(csv[1][csv[0].indexOf('PE 来源代码')],'00105')
+    assert.equal(csv[1][csv[0].indexOf('PB 来源代码')],'02345')
+    assert.equal(csv[2][csv[0].indexOf('PB 来源代码')],'')
     assert.ok(csv[1].includes(notes.join(' ')))
     assert.equal(csv.length,107)
     assert.equal(csv[0].length,csv[1].length)
@@ -621,4 +645,104 @@ test('market ranks filter and sort before pagination, export all matches includi
     assert.match(csv[1].join(' '),/hkexnews.hk/)
     assert.equal(rows[0].code,'00001')
   }finally{watches.codes=old;delete S.breadthNames;S.info=before}
+})
+
+
+test('extended market dates preserve user windows, translate a prior full selection and respect benchmark life',()=>{
+  const defaults={...mixExample,board:'all',basis:'available',pool:'cn',benchmark:'auto'}
+  const spec={defaults,metrics:mixMetrics,boards:{all:'沪深北全部'}}
+  const status={through:'2026-12-25',signals:['1990-12-31','2005-01-31','2026-12-25'],benchmarks:{hs300:'2005-01-04'},format:2,version:2}
+  const prior={...defaults,basis:'strict',start:'2025-11-28',end:'2026-11-30',full:true,latest:true}
+  const p=marketParams(spec,prior,status)
+  assert.equal(p.start,status.signals[0])
+  assert.equal(p.end,status.through)
+  assert.equal(p.basis,'strict')
+  assert.equal(benchmarkName(p,status),'上证指数')
+  const manual=marketParams(spec,{...prior,full:false,latest:false},status)
+  assert.deepEqual([manual.start,manual.end],[prior.start,prior.end])
+  assert.equal(benchmarkName(manual,status),'沪深 300')
+  const hs=marketParams(spec,{...prior,benchmark:'hs300'},status)
+  assert.equal(hs.start,status.benchmarks.hs300)
+  assert.equal(startLimit(hs,status),hs.start)
+  assert.equal(rangeStart('2024-02-29','2015-01-01','1'),'2023-02-28')
+  assert.equal(rangeStart('2024-02-29','2015-01-01','10'),'2015-01-01')
+  assert.equal(rangeStart(status.through,status.signals[0],'all'),status.signals[0])
+  assert.equal(marketParams(spec,{...prior,benchmark:'bad'},status).benchmark,'auto')
+})
+
+test('date selector keeps a valid month in partial years and compact rankings keep true stock codes',()=>{
+  const dates=Array.from({length:41},(_,i)=>new Date(Date.UTC(2017,i+1,0)).toISOString().slice(0,10))
+  const picker=daySelector(dates,'2019-12-31')
+  assert.match(picker,/aria-label="选股年份"/)
+  assert.match(picker,/2020-05-31/)
+  assert.match(picker,/2019-12-31" selected/)
+  assert.match(picker,/aria-label="选股月日"/)
+  assert.doesNotMatch(daySelector(dates.slice(0,10),dates[2]),/选股年份/)
+  const rows=dates.map(date=>({date,n:2,valid:true,codes:['00011'],ranking:[1,0]}))
+  const a=rankHistory(rows,'00011',dates.at(-1),['00010','00011'])
+  assert.equal(a.length,12)
+  assert.ok(a.every(x=>x.rank===1&&x.picked))
+  assert.ok(rankHistory(rows,'00010',dates.at(-1),['00010','00011']).every(x=>x.rank===2&&!x.picked))
+})
+
+test('long curves switch scale only for positive net values and yearly coverage excludes pre-inception months',()=>{
+  const curve=Array.from({length:1500},(_,i)=>['2020-01-01',1+i*.005,0,.9])
+  assert.equal(plotMode({curve}),'log')
+  assert.equal(plotMode({curve:curve.slice(0,10)}),'gain')
+  curve[35][1]=0
+  assert.equal(plotMode({curve}),'gain')
+  const periods=['2018-12-31','2019-01-31','2019-02-28','2020-02-28'].map((date,i)=>({
+    date,valid:i===1,next:i===3?null:'2019-03-01',n:20,eligible:25,total:40}))
+  assert.deepEqual(coverageYears({periods,start:periods[1].date}),{2019:{count:2,valid:1,n:40,eligible:50,total:80}})
+  const notes=valuationNotes({writeOffs:{'1':2},summary:{counts:{lotFallback:5}}})
+  assert.equal(notes.length,2)
+  assert.match(notes[0],/2 笔摘牌/)
+  assert.match(notes[1],/5 笔买入/)
+})
+
+test('coverage strip keeps early exclusions and omits signals without a next open',async()=>{
+  const {coverageStrip}=await import('../web/blendview.js')
+  const periods=Array.from({length:37},(_,i)=>({
+    date:new Date(Date.UTC(2000,i+1,0)).toISOString().slice(0,10),next:i<36?'next':null,valid:i>=13}))
+  const result={start:periods[13].date,region:'cn',periods}
+  const strip=coverageStrip(result,'all')
+  assert.match(strip,/23 \/ 36 期达标/)
+  assert.match(strip,/2000 年 · 0 \/ 12/)
+  assert.equal((strip.match(/<i class="outside"/g)||[]).length,12)
+  assert.equal((strip.match(/data-mix="coverage"/g)||[]).length,4)
+  assert.match(coverageStrip(result,'2001'),/2001 年 · 11 \/ 12 期达标/)
+  assert.equal(coverageStrip({...result,periods:periods.slice(0,24)},'all'),'')
+  assert.equal(coverageStrip({...result,region:null},'all'),'')
+})
+
+test('rolling holding diagnostics use actual net values and complete overlapping month ends',()=>{
+  const periods=Array.from({length:63},(_,i)=>({
+    date:new Date(Date.UTC(2018,i+1,0)).toISOString().slice(0,10),next:i<62?'next':null}))
+  const curve=periods.map(({date},i)=>[date,i===13?.5:i===14?2:1,null,i===13?.5:1])
+  const result={curve,periods,region:'hk',start:periods[1].date}
+  const windows=holdingWindows(result)
+  assert.deepEqual(windows.map(w=>[w.years,w.rows.length]),[[1,49],[3,25],[5,1]])
+  assert.equal(windows[0].worst.start,periods[1].date)
+  assert.equal(windows[0].rows.at(-1).end,periods[61].date)
+  assert.equal(windows[0].worst.net,-.5)
+  assert.equal(windows[0].median,0)
+  assert.equal(windows[0].gain,2/49)
+  assert.equal(windows[0].beat,1/49)
+  assert.equal(holdingWindows({...result,start:periods[49].date})[0].rows.length,1)
+  assert.deepEqual(holdingWindows({...result,start:periods[50].date}),[])
+  assert.deepEqual(holdingWindows({...result,periods:periods.filter((_,i)=>i!==55),start:periods[49].date}),[])
+  assert.deepEqual(holdingWindows({...result,curve:[]}),[])
+  const through=periods.map(x=>({...x,closedMonth:true}))
+  const last=holdingWindows({...result,periods:through,start:through[50].date})[0]
+  assert.equal(last.rows.length,1)
+  assert.equal(last.rows[0].end,through[62].date)
+  through[62].closedMonth=false
+  assert.deepEqual(holdingWindows({...result,periods:through,start:through[50].date}),[])
+})
+
+test('earlier missing periods are excluded from annualisation and explicitly disclosed',()=>{
+  const text=warnings({pool:'cn'},{region:'cn',leading:12,start:'2000-03-31',summary:{},basis:'available',periods:[]},0)
+  assert.match(text,/12 期/)
+  assert.match(text,/2000.03.31/)
+  assert.doesNotMatch(text,/此前保持现金/)
 })

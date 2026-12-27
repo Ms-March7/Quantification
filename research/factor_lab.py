@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from functools import lru_cache
-from math import isfinite
+from math import fsum, isfinite
 from statistics import fmean, stdev
 
 from . import factors
@@ -50,23 +50,77 @@ def observations(panel, ranked, entry, exit_day):
         yield code, value, group, future, reason
 
 
+def group_edges(n):
+    # Preserve the midpoint convention in observations() for singleton scores.
+    return [0,*((2*n*j+4)//10 for j in range(1,5)),n]
+
+
+def split_ties(scores,edges):
+    n = len(scores)
+    # A tie wholly inside a group needs no special handling. Only the four
+    # boundaries can split a block, even for a universe of several thousand.
+    last = 0
+    for j in edges[1:-1]:
+        if not 0<j<n or j<last or scores[j-1]!=scores[j]:
+            continue
+        left,right = j-1,j+1
+        while left>0 and scores[left-1]==scores[j]:
+            left -= 1
+        while right<n and scores[right]==scores[j]:
+            right += 1
+        last = right
+        yield left,right
+
+
+def quintiles(scores,observations):
+    """Portfolio means for five pre-formed groups, neutral to code order within ties.
+
+    Inputs are already ranked, best first. A tied score occupying k slots
+    assigns each name 1/k of each slot, including slots whose price will be
+    unavailable. Remove unobservable weights only after forming the groups.
+    """
+    n = len(scores)
+    if n!=len(observations):
+        raise ValueError("因子分数与远期观测数不一致")
+    if n<5:
+        return []
+    edges = group_edges(n)
+    values = [v if v is not None and isfinite(v) else 0. for v in observations]
+    weights = [float(v is not None and isfinite(v)) for v in observations]
+    for left,right in split_ties(scores,edges):
+        width = right-left
+        values[left:right] = [fsum(values[left:right])/width]*width
+        weights[left:right] = [fsum(weights[left:right])/width]*width
+    groups = []
+    for start,end in zip(edges,edges[1:]):
+        size = fsum(weights[start:end])
+        if not size:
+            return []
+        groups.append(fsum(values[start:end])/size)
+    return groups
+
+
 def period(panel, model, date, ranked, entry, exit_day):
-    buckets = [[] for _ in range(5)]
+    scores,observed = [],[]
     x, y, raw_x, raw_y = [], [], [], []
     direction = 1 if model=="blend" else (-1 if RULES[model]["low"] else 1)
-    for _, value, group, future, reason in observations(panel, ranked, entry, exit_day):
+    for _, value, _, future, reason in observations(panel, ranked, entry, exit_day):
+        scores.append(round(value,12))
+        observed.append(future if not reason else None)
         if future is not None:
             raw_x.append(direction*round(value, 12))
             raw_y.append(round(future, 12))
         if future is not None and not reason:
-            buckets[group].append(future)
             x.append(direction*round(value, 12))
             y.append(round(future, 12))
     # Keep identical samples for both the group means and IC summaries.
-    ic = correlation(midranks(x), midranks(y)) if len(y) >= MIN_STOCKS and all(buckets) else None
+    groups = quintiles(scores,observed) if len(y)>=MIN_STOCKS else []
+    ic = correlation(midranks(x),midranks(y)) if groups else None
     raw_ic = correlation(midranks(raw_x), midranks(raw_y)) if len(raw_y) >= MIN_STOCKS else None
-    groups = [fmean(bucket) for bucket in buckets] if ic is not None else []
+    if ic is None:
+        groups = []
     return dict(date=date, entry=entry, exit=exit_day, count=len(ranked), n=len(y),
+                noQuote=len(ranked)-len(raw_y),blocked=len(raw_y)-len(y),
                 ic=ic, rawIc=raw_ic, groups=groups, spread=groups[0]-groups[-1] if groups else None)
 
 
@@ -74,15 +128,19 @@ def summarize(periods):
     valid = [row for row in periods if row["ic"] is not None]
     raw = [row["rawIc"] for row in periods if row["rawIc"] is not None]
     values = [row["ic"] for row in valid]
+    matched = [row["rawIc"] for row in valid if row["rawIc"] is not None]
     avg = fmean(values) if values else None
     deviation = stdev(values) if len(values) > 1 else None
     groups = [fmean(g) for g in zip(*(r["groups"] for r in valid))]
     return dict(months=len(valid), ic=avg, rawIc=fmean(raw) if raw else None, rawMonths=len(raw),
+                sameMonthsRawIc=fmean(matched) if matched and len(matched)==len(valid) else None,
                 ir=avg/deviation if deviation and deviation>1e-12 else None,
                 win=fmean(v>0 for v in values) if values else None, groups=groups,
                 spread=groups[0]-groups[-1] if groups else None,
                 n=sum(r["n"] for r in periods), total=sum(r["count"] for r in periods),
                 used=sum(r["n"] for r in valid),
+                noQuote=sum(r.get("noQuote",0) for r in periods),
+                blocked=sum(r.get("blocked",0) for r in periods),
                 skipped=len(periods)-len(valid))
 
 
@@ -125,6 +183,13 @@ def snapshot(panel, table, model, scope, date, horizon, end):
         rows.append(dict(code=code, rank=len(rows)+1, score=score, group=group+1, close=bar.c,
                          change=bar.change, amount=bar.amount, turnover=bar.turnover,
                          forward=None if reason else value, reason=reason))
+    edges = group_edges(len(rows))
+    for left,right in split_ties([round(r["score"],12) for r in rows],edges):
+        fractions = {str(i): (min(right,b)-max(left,a))/(right-left)
+                     for i,(a,b) in enumerate(zip(edges,edges[1:]),1)
+                     if max(left,a)<min(right,b)}
+        for row in rows[left:right]:
+            row.update(group=None,groupWeights=fractions)
     return dict(date=date, review=review, entry=entry, exit=exit_day, rows=rows)
 
 

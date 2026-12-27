@@ -6,9 +6,11 @@ import gzip
 import json
 import os
 import socket
+import select
 import sqlite3
 import threading
 import zlib
+from collections import OrderedDict
 from contextlib import nullcontext
 from http.client import HTTPConnection, HTTPException
 import webbrowser
@@ -30,7 +32,7 @@ from research.rules import Settings,FILTERS,SCOPES,FACTORS
 from research.storage import usage,verify
 from research.paths import LOCAL, ensure_directory
 from research import preferences,hk_directory,cn_directory,benchmarks,matcher,instruments,simulation
-from research import breadth, breadth_sync
+from research import breadth, breadth_store, breadth_sync
 from research import etf_monitor,rotation,officials,factor_lab,volume_profile,financials,valuation,blend,fundamentals
 
 WEB=BASE/"web"
@@ -62,6 +64,7 @@ def info():
     count=bars=0
     issue=False
     short_series={}
+    replay_ranges={}
     end=ASOF
     if DB.is_file():
         try:
@@ -69,6 +72,7 @@ def info():
             try:
                 db.execute("BEGIN")
                 inventory=db.execute("SELECT code,rows,asof,first,last FROM daily").fetchall()
+                replay_ranges={k:(first,last) for k,n,_,first,last in inventory if n>0 and k in symbols}
                 short_series={k:(first,last,n) for k,n,_,first,last in inventory if 0<n<=260}
                 end=history_end(db)
             finally:
@@ -85,9 +89,39 @@ def info():
     available=dict(test=not bool(required & missing),strategies=not bool(required & missing),
                    pool=not bool(pools & missing),cases=not missing,replay=not missing,live=True)
     return dict(app=APP,start=FIRST,end=end,referenceEnd=ASOF,settings=Settings(end=end).dump(),available=available,missing=len(missing),historyIssue=issue,
-                models=MODELS | FACTORS,volumeFactors=factor_lab.RULES,blend=blend.info(),breadth={k:breadth.info(k) for k in breadth.MARKETS},quoteDetails=True,valuationHistory=True,disclosedPB=True,shortSeries=short_series,allocations=rotation.METHODS,trends=MODELS,factors=FACTORS,filters=FILTERS,flows=FLOWS,scopes=SCOPES,
+                models=MODELS | FACTORS,volumeFactors=factor_lab.RULES,blend=blend.info(),breadth={k:breadth.info(k) for k in breadth.MARKETS},quoteDetails=True,valuationHistory=True,disclosedPB=True,shortSeries=short_series,replayRanges=replay_ranges,allocations=rotation.METHODS,trends=MODELS,factors=FACTORS,filters=FILTERS,flows=FLOWS,scopes=SCOPES,
                 symbols=symbols,universe=universe(),groups=watchlists(),hkStocks=hk_stocks(),
                 library=instruments.directory(),benchmarks=list(benchmarks.catalog().values()),fundsAsOf=benchmarks.ASOF,series=count,bars=bars,storage=usage())
+
+
+# Store only completed full-market responses. The work lock serializes fills.
+# Metadata, previews and individual filings always read the live snapshot.
+REPLAY_BYTES = 16*1024*1024
+_replays = OrderedDict()
+
+
+def json_bytes(doc):
+    return json.dumps(doc,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode("utf-8")
+
+
+def replay_gzip(params,check):
+    check()
+    status = breadth_store.meta(params["pool"])
+    stamp = status.get("fetched")
+    key = (stamp,status.get("fingerprint"),json_bytes(params))
+    if stamp and status.get("ready") and key in _replays:
+        _replays.move_to_end(key)
+        return _replays[key]
+    result = breadth.run(params,check=check)
+    check()
+    blob = gzip.compress(json_bytes(result),compresslevel=2,mtime=0)
+    # A concurrent publication can race the metadata read. Do not file
+    # the response under a different generation, even for the same end date.
+    if stamp and result.get("fetched")==stamp and status.get("ready") and len(blob)<=REPLAY_BYTES:
+        while _replays and (len(_replays)>=8 or sum(map(len,_replays.values()))+len(blob)>REPLAY_BYTES):
+            _replays.popitem(last=False)
+        _replays[key] = blob
+    return blob
 
 
 @lru_cache(maxsize=6)
@@ -118,6 +152,7 @@ def release_memory():
         fundamentals._read.cache_clear()
         blend._extra.cache_clear()
         breadth.loaded.cache_clear()
+        _replays.clear()
         valuation.release()
         hk_directory.release()
         cn_directory.release()
@@ -182,10 +217,12 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args):
         pass
 
-    def send_bytes(self,data,kind,status=200):
+    def send_bytes(self,data,kind,status=200,*,compressed=False):
         self.send_response(status)
-        if len(data)>3000 and "gzip" in self.headers.get("Accept-Encoding",""):
+        if not compressed and len(data)>3000 and "gzip" in self.headers.get("Accept-Encoding",""):
             data=gzip.compress(data,compresslevel=2,mtime=0)
+            compressed=True
+        if compressed:
             self.send_header("Content-Encoding","gzip")
         self.send_header("Content-Type",kind+"; charset=utf-8")
         self.send_header("Cache-Control","no-store")
@@ -201,8 +238,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def reply(self,doc,status=200):
-        self.send_bytes(json.dumps(doc,ensure_ascii=False,allow_nan=False,
-                        separators=(",",":")).encode("utf-8"),"application/json",status)
+        self.send_bytes(json_bytes(doc),"application/json",status)
 
     def allowed(self):
         host=self.headers.get("Host","")
@@ -210,6 +246,13 @@ class Handler(BaseHTTPRequestHandler):
         return host in self.server.hosts and (not origin or origin=="http://"+host) and (
             self.headers.get("Sec-Fetch-Site") not in ("cross-site","same-site") or
             (self.command=="GET" and self.path=="/"))
+
+    def check_page(self):
+        # A browser replacing a long replay aborts the outstanding fetch.
+        # Check without consuming request bytes, or watching other clients.
+        ready,_,_ = select.select([self.connection],[],[],0)
+        if ready and not self.connection.recv(1,socket.MSG_PEEK):
+            raise ConnectionAbortedError("回测请求已关闭")
 
     def missing_panel(self):
         return self.reply({"error":"本地历史日线尚未准备好，请先按页面说明准备数据"},409)
@@ -435,6 +478,7 @@ class Handler(BaseHTTPRequestHandler):
                         result=breadth_sync.update.control(obj)
                         if obj.get("action")=="clear":
                             breadth.loaded.cache_clear()
+                            _replays.clear()
                     return self.reply(result)
                 except (RuntimeError,OSError,sqlite3.Error,zlib.error):
                     return self.reply({"error":"全市场缓存暂不可用，请检查磁盘空间和目录权限"},409)
@@ -443,9 +487,17 @@ class Handler(BaseHTTPRequestHandler):
                     try:
                         # Stock evidence reads one record from an independent snapshot.
                         # It must not wait for an entire portfolio simulation.
-                        with nullcontext() if "code" in obj else work:
-                            result=breadth.run(obj)
+                        quick = "code" in obj or "on" in obj or obj.get("view")=="screen"
+                        if not quick and self.headers.get("Origin") and "gzip" in self.headers.get("Accept-Encoding",""):
+                            with work:
+                                blob = replay_gzip(obj,self.check_page)
+                            return self.send_bytes(blob,"application/json",compressed=True)
+                        with nullcontext() if quick else work:
+                            result=(breadth.run(obj,check=self.check_page) if self.headers.get("Origin")
+                                    else breadth.run(obj))
                         return self.reply(result)
+                    except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError):
+                        return
                     except (OSError,sqlite3.Error,EOFError,zlib.error):
                         return self.reply({"error":"请检查当前市场的数据缓存"},409)
                 if not DB.is_file():

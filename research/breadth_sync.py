@@ -169,7 +169,7 @@ def acquire(db, feed, stats, cal, members, notify=lambda s:None, stop=lambda:Fal
 
 
 def show(stats):
-    if stats.get("done",0) % 200 == 0 or stats["done"] == stats.get("totalSteps") or stats["ready"]:
+    if (stats.get("done",0) % 200 == 0 or stats.get("done") == stats.get("totalSteps") or stats.get("ready")):
         print(json.dumps(stats,ensure_ascii=False),flush=True)
 
 
@@ -189,17 +189,36 @@ def _sync(region, notify, stop):
     calendar = None
     draft = cache.meta(region,True) if pending else previous
     if pending and draft.get("ready") and draft.get("version")==cache.VERSION:
-        if draft["through"]>previous["through"]:
+        if (draft["through"]>previous["through"] or
+                (draft["through"]==previous["through"] and draft.get("format")==2 and previous.get("format")!=2)):
+            if cache.check_pending(region)!=draft:
+                raise ValueError("待发布数据在核对期间发生变化，已保留现有版本")
             swap_generation(region)
             notify(draft)
             return draft
         raise ValueError("发现同日临时缓存，请先检查本机同步状态")
-    if pending and not draft:
+    if not draft or draft.get("version")!=cache.VERSION:
+        if (pending and previous.get("format")==2
+                and previous["through"]==src.through_date(region,now)):
+            notify(previous)
+            return previous
         calendar = src.calendar(feed,region,now)
-        if calendar["through"]<=previous["through"]:
+        if pending and calendar["through"]<previous["through"]:
+            raise ValueError("来源数据早于本机最新交易日，已保留现有版本")
+        if (pending and calendar["through"]==previous["through"]
+                and previous.get("version")==cache.VERSION and previous.get("format")==calendar.get("format")):
             notify(previous)
             return previous
         storage.check_space(cache.CAP[region])
+    if (draft.get("version")==cache.VERSION and draft.get("archiveThrough")) or (calendar or {}).get("format")==2:
+        from . import breadth_archive
+        stats = breadth_archive.create(region,feed,now,calendar,draft,pending,notify,stop)
+        if not stats.get("ready"):
+            raise ValueError("历史库未通过发布检查")
+        if pending:
+            swap_generation(region)
+        notify(stats)
+        return stats
     with closing(cache.connect(region,True,pending=pending)) as db:
         db.execute("PRAGMA busy_timeout=30000")
         # A saved partial generation is tied to its calendar. Resuming the next day
@@ -268,6 +287,9 @@ class Updates:
             external = self.running!=region and cache.writing(region)
             active = cache.view_meta(region)
             draft = cache.view_meta(region,True)
+            locked = bool(active.get("locked") or draft.get("locked"))
+            if locked and self.running!=region:
+                external = True
             invalid = bool(active.get("invalid") or draft.get("invalid"))
             partial = draft or (active if not active.get("ready") else {})
             step = {} if external else self.events.get(region,{})
@@ -278,8 +300,8 @@ class Updates:
                 progress = round(100*done/total,1) if total else 0
                 label = f"日线与估值 · {done:,} / {total:,}"
             else:
-                progress = step.get("progress",0)
-                label = step.get("label","") or partial.get("label","")
+                progress = step.get("progress",partial.get("progress",0))
+                label = step.get("label","") or partial.get("label","") or ("正在写入本地数据" if locked else "")
             result = dict(active)
             result.update(region=region,ready=bool(active.get("ready")),running=self.running==region,
                           external=external,busy=self.running is not None or external,progress=progress,label=label,
@@ -287,7 +309,8 @@ class Updates:
                           error="缓存信息无法读取，请先保留原文件，再清理并重新同步" if invalid else step.get("error",""),
                           paused=bool(step.get("paused")),pendingEnd=partial.get("through"),
                           cap=cache.CAP[region],size=sum(p.stat().st_size for p in
-                          (cache.location(region),cache.location(region,True)) if p.is_file()))
+                          (cache.location(region),cache.location(region,True),
+                           cache.location(region,sources=True)) if p.is_file()))
             return result
 
     def _worker(self, region):
@@ -329,11 +352,11 @@ class Updates:
                 threading.Thread(target=self._worker,args=(region,),daemon=True,name="exchange-update").start()
             else:
                 with cache.writer(region):
-                    for pending in (False,True):
-                        path = cache.location(region,pending)
+                    for pending,sources in ((True,False),(False,True),(False,False)):
+                        path = cache.location(region,pending,sources=sources)
                         if path.is_file():
                             # Journal recovery belongs to SQLite, never delete a live journal.
-                            with closing(cache.connect(region,pending=pending,cleanup=True)) as db:
+                            with closing(cache.connect(region,pending=pending,cleanup=True,sources=sources)) as db:
                                 db.execute("BEGIN EXCLUSIVE")
                                 db.rollback()
                             path.unlink()

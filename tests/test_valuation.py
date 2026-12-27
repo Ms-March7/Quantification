@@ -88,6 +88,22 @@ class ValuationTest(unittest.TestCase):
             v.history("600000")
             self.assertEqual(fetch.call_count,4)
 
+    def test_long_hk_chart_is_limited_by_dates_not_a_row_count(self):
+        start=dt.date(2022,10,18)
+        rows=[[(start+dt.timedelta(days=i)).isoformat(),str(12-i/100)] for i in range(1531)]
+        def parse(items,end,archive):
+            return v.parse_hk_ratio(json.loads(hk_doc(items,window="全部")),"02513","pb",end,
+                                    span="全部",include_weekends=archive)
+        end=dt.date(2026,12,24)
+        daily=parse(rows,end,True)
+        self.assertEqual(len(daily),(end-start).days+1)
+        self.assertLess(daily[end.isoformat()],0)
+        self.assertIn("2022-10-23",daily)
+        self.assertNotIn("2022-10-23",parse(rows,end,False))
+        self.assertNotIn("2026-12-25",daily)
+        with self.assertRaises(ValueError):
+            parse(rows+[rows[1200]],end,True)
+
     def test_hk_quotes_join_by_actual_dates_not_calendar_or_forward_fill(self):
         rows = [[f"2026-12-{i}", str(i)] for i in range(17,27) if i!=22]
         raw = {"day":[candle(f"2026-12-{i}") for i in (18,19,21,22)]+

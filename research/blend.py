@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import replace
+from datetime import date
 from functools import lru_cache
 from math import ceil, fsum, isfinite
 
@@ -122,9 +123,11 @@ def reports(records, d, strict):
     notice, chosen = {}, {}
     for row in records:
         end = row["end"]
-        if row["notice"]>=d:
+        # A gap filled by a later local sync was not observable in an older
+        # strict run. Preserve the barrier for a known but unverifiable revision.
+        if row["notice"]>=d or strict and row.get("seen","")>=d:
             continue
-        valid = bool(row.get("updated") and max(row["updated"],row.get("seen",""))<d)
+        valid = bool(row.get("updated") and row["updated"]<d)
         notice[end] = row
         if not strict or valid:
             chosen[end] = row
@@ -138,11 +141,18 @@ def _positive(x):
 class Accounts:
     def __init__(self, record, day, close, basis):
         self.day, self.strict = day, basis!="revised"
-        self.cap,self.share = fundamentals.capital(record,day,close)
+        self.cap,self.share,self.cap_error = fundamentals.capital_evidence(record,day,close)
         self.book,self.bcopy = reports(record["balance"],day,self.strict)
         self.flows,self.fcopy = reports(record["flows"],day,self.strict)
         self.used, self.inputs, self.ttm = {}, {}, {}
-        self.latest = max((*self.book,*self.flows),default=None)
+        self.latest = self.announced = max((*self.book,*self.flows),default=None)
+        if basis=="available":
+            # Pair like reporting periods, and never use a future revision.
+            # This explicitly different experiment permits an older pair,
+            # whereas 'strict' remains a barrier at the latest announcement.
+            self.latest = max(self.bcopy.keys() & self.fcopy.keys(),default=None)
+            if self.latest and (date.fromisoformat(day)-date.fromisoformat(self.latest)).days>730:
+                self.latest = None
         # A separate, deliberate experiment with older accounts. Never backfill
         # a missing version implicitly, or move the ranking price back a year.
         if self.latest and basis=="lagged":
@@ -179,7 +189,7 @@ class Accounts:
         end = self.latest
         if key in VALUE:
             if not self.cap:
-                raise ValueError("总市值未核对")
+                raise ValueError(self.cap_error or "总市值未核对")
             n = self.value("balance",end,"book") if key=="pb" else self.trailing(TRAIL[key])
             if not _positive(n):
                 raise ValueError("估值分母非正")
@@ -267,7 +277,7 @@ def cross_scores(rows, weights):
         if prices and len(prices)<len(weights):
             item["control"] = combine(item,prices)
             item["fundamental"] = combine(item,financial)
-    if prices and financial:
+    if prices and financial and len({r["control"] for r in rows})>1:
         for j,row in enumerate(sorted(rows,key=lambda r:(-r["control"],r["code"])),1):
             row["priceRank"] = j
     rows.sort(key=lambda r:(-r["score"],r["code"]))
@@ -317,19 +327,29 @@ def section(panel, records, codes, day, weights, basis, slots, coverage):
             rows.append(row)
     cross_scores(rows,weights)
     required = max(slots+1,ceil(count*coverage/100))
-    valid = len(rows)>=required
+    flat = len(rows)>1 and rows[0]["score"]==rows[-1]["score"]
+    valid = len(rows)>=required and not flat
     for row in rows:
         row["picked"] = valid and row["rank"]<=slots
     revised = sum(any(t["later"] for t in r["sources"]) for r in rows)
     return dict(date=day,total=len(codes),eligible=count,required=required,n=len(rows),
-                valid=valid,adjusted=revised,rows=rows,excluded=excluded,
+                valid=valid,flat=flat,adjusted=revised,rows=rows,excluded=excluded,
                 reasons=dict(Counter(r["reason"] for r in excluded)))
 
 
 def _order(s,key):
     if not s["valid"]:
         return []
-    return sorted(((r["code"],r[key]) for r in s["rows"]),key=lambda t:(-t[1],t[0]))
+    ranked = sorted(((r["code"],r[key]) for r in s["rows"]),key=lambda t:(-t[1],t[0]))
+    return [] if len(ranked)>1 and ranked[0][1]==ranked[-1][1] else ranked
+
+
+def mark_flat_controls(row,price,financial):
+    """An eligible main mix can still have an uninformative sub-portfolio."""
+    if not price:
+        row["flatControl"] = True
+    if not financial:
+        row["flatFundamental"] = True
 
 
 def _diagnostic(panel,day,ranked,positions,end):
@@ -380,8 +400,10 @@ def experiment(panel,records,cfg,group,params):
         if control:
             reference[day] = _order(snap,"control")
             accounting[day] = _order(snap,"fundamental")
-        fields = ("date","total","eligible","required","n","valid","adjusted","reasons")
+        fields = ("date","total","eligible","required","n","valid","flat","adjusted","reasons")
         record = {k:snap[k] for k in fields}
+        if control and snap["valid"]:
+            mark_flat_controls(record,reference[day],accounting[day])
         record.update(codes=[k for k,_ in orders[day][:cfg.slots]],
                       ranking=[r["code"] for r in snap["rows"]],
                       next=panel.days[positions[day]+1] if day<dates[-1] else None,ic=None)
@@ -418,6 +440,7 @@ def experiment(panel,records,cfg,group,params):
              for i,r in enumerate(run["curve"])]
     for row in history:
         row["control"] = [k for k,_ in reference.get(row["date"],[])[:cfg.slots]]
+        row["fundamental"] = [k for k,_ in accounting.get(row["date"],[])[:cfg.slots]]
     stress = backtest.run(replace(active,slip=min(100,active.slip+10)),panel,ranked=orders)
     comparison = {r[0]:r[1] for r in control_run["yearly"]} if control else {}
     finance = {r[0]:r[1] for r in fundamental_run["yearly"]} if control else {}

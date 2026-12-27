@@ -245,7 +245,7 @@ test('Only allow recognised library and single study paths when resuming the des
 test('backing up factor choices includes no secondary stock list and supports older settings',()=>{
   const store=new Store(),old=example(store)
   const rules={weights:{pe:10,turn20:10},basis:'lagged',pool:'custom',preferred:8,slots:1,latest:true}
-  store.setItem('gl.blend.v1',JSON.stringify(rules))
+  store.setItem('gl.blend.v1',JSON.stringify({...rules,full:false}))
   const copy=preferences(store)
   assert.deepEqual(copy.blend,rules)
   restore(store,old)

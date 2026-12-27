@@ -53,7 +53,7 @@ def usage():
         if f == DB or (folder == LOCAL and name in {DB.name+x for x in ("-wal","-journal","-shm")}):
             section = "market"
         elif (folder == LOCAL and name.partition(".")[0] in ("breadth_cn","breadth_hk") and
-              name.partition(".")[2].split("-")[0] in ("sqlite3","partial")):
+              name.partition(".")[2].split("-")[0] in ("sqlite3","partial","sources")):
             section = name.partition(".")[0]
         elif f == FUNDAMENTALS:
             section = "fundamentals"
@@ -177,7 +177,7 @@ if __name__=="__main__":
     print(f"项目 {data['bytes']/MIB:.2f} MiB · local {data['localBytes']/MIB:.2f} MiB · 可用 {data['free']/MIB/1024:.1f} GiB")
     for k,size in data["breakdown"].items():
         print(f"{k:<12} {size/MIB:.3f} MiB")
-    print("日线库上限 32 MiB，全 A / 全港另限 24 / 12 MiB，保留 2 GiB 可用空间。五档和界面回测不落盘。")
+    print("日线库上限 32 MiB，全 A / 全港历史库另限 1.5 / 1 GiB（更新时另需临时空间），保留 2 GiB 可用空间。五档和界面回测不落盘。")
     if args.check:
         answer = verify()
         print(f"日线 {answer['daily']} · {answer['series']} 条序列 · {answer['bars']:,} 根 K 线 · 缺 {answer['missing']} 条序列")

@@ -49,7 +49,9 @@ class ManagementTest(unittest.TestCase):
         v=dict(example(),blend=profile)
         preferences.save_backup(v,"")
         self.assertEqual(preferences.read_backup()["values"],v)
-        for extra in ({"codes":["000001"]},{"weights":{"roe":False}},{"preferred":50},{"latest":1}):
+        legacy = dict(v,blend=profile|{"full":False})
+        self.assertEqual(preferences.validate(legacy),legacy)
+        for extra in ({"full":True},{"full":0},{"codes":["000001"]},{"weights":{"roe":False}},{"preferred":50},{"latest":1}):
             with self.assertRaises(ValueError):
                 preferences.validate(dict(v,blend=profile|extra))
 

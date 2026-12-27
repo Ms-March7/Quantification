@@ -21,14 +21,26 @@ def group_cn(records):
         item = [r["caps"]]
         for kind,columns in _TABLES.items():
             item.append([[row.get(col) for col in columns] for row in r[kind]])
+        extra = {k:r[k] for k in ("shares","quoted","events","capitalHistory") if r.get(k)}
+        for kind in _TABLES:
+            seen = [[i,row["seen"]] for i,row in enumerate(r[kind]) if row.get("seen")]
+            if seen:
+                extra[kind+"Seen"] = seen
+        if extra:
+            item.append(extra)
         result.setdefault("g"+code[-2:],{})[code] = item
     return result
 
 
 def restore_cn(item):
-    r = {"caps":item[0]}
-    for (kind,columns),rows in zip(_TABLES.items(),item[1:],strict=True):
+    if len(item) not in (3,4):
+        raise ValueError("财报记录不完整")
+    extra = item[3] if len(item)==4 else {}
+    r = {"caps":item[0],**{k:extra[k] for k in ("shares","quoted","events","capitalHistory") if k in extra}}
+    for (kind,columns),rows in zip(_TABLES.items(),item[1:3],strict=True):
         r[kind] = [dict(zip(columns,row,strict=True)) for row in rows]
+        for i,day in extra.get(kind+"Seen",()):
+            r[kind][i]["seen"] = day
     return r
 
 
@@ -40,7 +52,25 @@ def grouped(db, region, members):
     for group, codes in sorted(groups.items()):
         block = cache.read(db,"g"+group) or {} if region=="cn" else {}
         for k in codes:
-            yield k, (restore_cn(block[k]) if k in block else None) if region=="cn" else cache.read(db,"f"+k)
+            if region!="cn":
+                yield k,cache.read(db,"f"+k)
+                continue
+            row = restore_cn(block[k]) if k in block else None
+            if row:
+                moves = cache.read(db,"change:"+k) or ()
+                row["resets"] = share_resets(row.get("events",()),moves)
+                if row.get("capitalHistory"):
+                    row["capitalAsOf"] = [(date,shares,share_resets(events,moves))
+                                          for date,shares,events in row["capitalHistory"]]
+            yield k,row
+
+
+def share_resets(events,moves):
+    """An ex-day can invalidate a stale capital estimate. A verified cash payment alone cannot."""
+    dates = {d for d,bonus,_ in events if bonus>0}
+    cash = {d:c for d,bonus,c in events if not bonus and c>0}
+    dates.update(d for d,drop in moves if d not in cash or abs(drop-cash[d])>.01001)
+    return sorted(dates)
 
 
 def write_facts(db, records, summary):
@@ -182,7 +212,7 @@ def publish(db, stats, cal, members, notify):
     history = cache.read(db,"history")
     if not details or not history or details["through"]!=cal["through"]:
         raise ValueError("报表日期未对齐")
-    counts = Counter()
+    counts = Counter(archiveTraded=0,archiveReports=0,archiveBoth=0)
     board_counts = Counter()
     from .breadth import board, hk_report
     symbols = members | history["archive"]
@@ -190,8 +220,12 @@ def publish(db, stats, cal, members, notify):
     for code,record in grouped(db,stats["region"],symbols):
         raw = db.execute("SELECT body FROM items WHERE key=?",("p"+code,)).fetchone()
         if code not in members:
-            if raw and any(cache.stock_frames(raw[0])[:-1]):
-                counts["archiveTraded"] += 1
+            month = bool(raw and any(cache.stock_frames(raw[0])[:-1]))
+            filed = (bool(record and record["flows"] and record["balance"]) if stats["region"]=="cn"
+                     else any(r.get("values") and r.get("notice") for r in (record or [])))
+            counts["archiveTraded"] += int(month)
+            counts["archiveReports"] += int(filed)
+            counts["archiveBoth"] += int(month and filed)
             continue
         board_counts[board(code,members[code])] += 1
         if stats["region"]=="cn":
@@ -217,8 +251,11 @@ def publish(db, stats, cal, members, notify):
             if stats["region"]=="hk":
                 for key in ("b","e"):
                     vals = cache.read(db,key+code)
+                    name = "pb" if key=="b" else "pe"
                     if vals and vals[-1] is not None:
-                        counts["pb" if key=="b" else "pe"] += 1
+                        counts[name] += 1
+                    prior = cache.read(db,"prior:"+key+code) if cal.get("format")==2 else vals
+                    counts[name+"Recent"] += int(bool(prior and prior[-1] is not None))
     if (counts["tapes"]<.8*len(members) or counts["traded"]<.45*len(members)
             or counts["reports"]<.50*len(members)):
         raise ValueError("可核验的成交或财报数据过少，请稍后继续同步")
@@ -228,10 +265,21 @@ def publish(db, stats, cal, members, notify):
         counts["shRisk"] = sum(k.startswith("6") for k in periods)
         counts["szRisk"] = sum(k.startswith(("0","3")) for k in periods)
         counts["shQuarters"] = len(history.get("shEvents",{}))
+        counts["shConfirmed"] = history.get("shConfirmed",0)
         counts["ipo"] = len(history.get("ipo",{}))
+    if cal.get("format")==2:
+        counts["removed"] = len(history.get("removed",{}))
+        counts["listing"] = len(symbols.keys() & history.get("listed",{}).keys())
+        counts["observed"] = len(history.get("observed",{}))
+        counts["unmapped"] = sum(len(a) for a in history.get("unmapped",{}).values())
+        if stats["region"]=="hk":
+            stats["identities"] = history.get("identities",{})
+            stats["ratios"] = cache.read(db,"ratios-ready")
     stats.update(ready=True,stage="ready",total=len(members),boards=dict(board_counts),
                  finance=details,coverage=dict(counts),archive=len(history["archive"]),
                  fetched=quotes.now().isoformat(timespec="microseconds"))
+    if cal.get("format")==2:
+        stats["fingerprint"] = cache.fingerprint(db)
     with db:
         cache.save(db,"status",stats)
     notify(dict(stats))

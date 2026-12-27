@@ -72,12 +72,15 @@ def setups(panel,cfg,date,i,waiting):
     return len(new),sorted(out,key=lambda x:(-x[1].amount,x[0]))
 
 
-def run(cfg=Settings(), panel=None, *, ranked=None, execution=None):
+def run(cfg=Settings(), panel=None, *, ranked=None, execution=None, keep_log=True, check=None):
     # An exchange adapter may specialize fees, opening limits and order units.
     # Keep order timing, the cash ledger and all performance reporting shared.
-    fee_for = execution.costs if execution else costs
+    # The mainland adapter also needs quantity to calculate older par-value fees.
     blocked = execution.blocked if execution else block_reason
     risk_on = execution.warned if execution else warned
+    transfers = getattr(execution,"transfers",None)
+    transfer_adjustments = getattr(execution,"transfer_adjustments",{})
+    conversions = getattr(execution,"conversions",{MERGER[0]:MERGER[1:]})
     factor = cfg.model in FACTORS
     if ranked is not None and (not factor or panel is None):
         raise ValueError("自定义排名需要明确的股票池和因子组合")
@@ -88,12 +91,15 @@ def run(cfg=Settings(), panel=None, *, ranked=None, execution=None):
         reviews = (factors.rankings(cfg.model,cfg.scope) if panel is None
                    else factors.build(panel,cfg.model,cfg.scope))
     panel = panel or panel_for(cfg.model)
+    price = getattr(panel,"price",lambda k,d:panel.stocks[k].get(d))
     days = [d for d in panel.days if cfg.start<=d<=cfg.end]
     if len(days)<2:
         raise ValueError("区间内至少需要两个交易日")
     benchmark0 = panel.bench[days[0]].c
     lots, pending, waiting = {}, [], {}
     closed,curve,log=[],[],[]
+    record = log.append if keep_log else lambda _: None
+    deferrals = {}
     cash = float(cfg.capital)
     receivables = {}
     top = 1.0
@@ -101,22 +107,59 @@ def run(cfg=Settings(), panel=None, *, ranked=None, execution=None):
     traded = 0.0
     counters = Counter({"g":0,"passed":0,"orders":0,"entries":0,"skipped":0,"deferred":0,
                         "capacity":0,"owned":0,"rights":0,"stale":0,"pending":0})
+    if execution and execution.region=="hk":
+        counters["lotFallback"]=0
 
-    def charge(x,day,side):
+    def quote(x,day,side,code,quantity):
+        return (execution.costs(x,day,side,cfg,code=code,quantity=quantity)
+                if execution else costs(x,day,side,cfg))
+
+    def charge(x,line):
         nonlocal traded
-        line=fee_for(x,day,side,cfg)
         for j,amt in enumerate(line):
             fees[j]+=amt
         traded+=x
         return sum(line)
+
+    def delay(i,d,code,cause,lot):
+        if not keep_log:
+            return
+        # A long suspension can span thousands of sessions. Only merge
+        # consecutive events of the same holding and cause in full-market
+        # logs. Retain the exact session counts on both trade and ledger.
+        previous = deferrals.get(code)
+        if previous and previous[:3]==(i-1,lot.entry,cause):
+            index,count = previous[3],previous[4]+1
+            log[index][3] = f"{cause}（共 {count} 个交易日，至 {d}）"
+        else:
+            index,count = len(log),1
+            record([d,code,"卖出顺延",cause,lot.signal])
+        if execution:
+            deferrals[code] = (i,lot.entry,cause,index,count)
 
     selected={}
     peak_weight={"weight":0.0,"date":"","code":""}
     if factor:
         counters.update({"reviews":0,"evaluated":0,"retained":0})
     for i,d in enumerate(days):
+        if check and i%128==0:
+            check()
+        # Reuse only this session's immutable bars. The opening pass uses the
+        # opening price and reference; closing marks remain in step 3.
+        marks = {}
         # 1. Existing holdings roll forward. Missing sessions carry last known prices.
         for k,lot in list(lots.items()):
+            # Only a dated continuation of the identical legal issue can
+            # change the trading key. Keep lot.code as the original entry ID.
+            if transfers and (move:=transfers.get(lot.symbol)) and d>=move[0]:
+                successor = move[1]
+                if successor in lots:
+                    raise AssertionError("duplicate position on board transfer")
+                lots[successor] = lots.pop(k)
+                action = "转板换码" if k.startswith("08") else "代码变更"
+                record([d,k,action,f"持仓转入 {successor}，延续原持仓成本",lot.signal])
+                lot.symbol=k=successor
+                counters["transfers"]+=1
             event = execution.cash_exit(lot.symbol,lot.entry,d) if execution else None
             if event:
                 # A compulsory cancellation is not an exchange sale. Recognize
@@ -126,47 +169,66 @@ def run(cfg=Settings(), panel=None, *, ranked=None, execution=None):
                 receivables[k]=(event.payment,closed[-1]["value"],lot.signal)
                 del lots[k]
                 counters["cancelledShares"]+=1
-                log.append([d,k,"私有化注销",f"每股 {event.amount:g} 港元，预计 {event.payment} 收盘结算",lot.signal])
+                record([d,k,"私有化注销",f"每股 {event.amount:g} 港元，预计 {event.payment} 收盘结算",lot.signal])
                 continue
             converted=False
-            if lot.symbol==MERGER[0] and d>=MERGER[1]:
-                lot.symbol=MERGER[2]
-                lot.qty*=MERGER[3]
-                lot.last/=MERGER[3]
+            conversion = conversions.get(lot.symbol)
+            if conversion and d>=conversion[0]:
+                _,target,ratio = conversion
+                lot.symbol=target
+                lot.qty*=ratio
+                lot.last/=ratio
                 lot.due=lot.due or d
                 lot.reason="换股上市"
                 counters["mergers"]+=1
-                log.append([d,k,"换股","按 0.62 转入 601211",lot.signal])
+                record([d,k,"换股",f"按 {ratio:g} 转入 {target}",lot.signal])
                 converted=True
-            if k==DELIST[0] and d>=DELIST[1]:
+            unpriced = execution and execution.write_off(lot.symbol,lot.entry,d)
+            if unpriced or (k==DELIST[0] and d>=DELIST[1]):
                 lot.due=lot.due or d
                 lot.reason="摘牌计零"
                 closed.append(lot.row(d,i,0.0))
                 del lots[k]
                 counters["writtenOff"]+=1
-                log.append([d,k,"核销","摘牌后按零估值",lot.signal])
+                if unpriced:
+                    counters["unpricedExits"]+=1
+                note = "已确认摘牌，对价未核实，按零估值" if unpriced else "摘牌后按零估值"
+                record([d,k,"核销",note,lot.signal])
                 continue
-            b=panel.stocks[lot.symbol].get(d)
-            if b and b.adjust!=1.0 and not converted:
+            b=marks[lot.symbol]=price(lot.symbol,d)
+            adjust = b.adjust if b else 1.
+            if b and transfer_adjustments and lot.code!=lot.symbol:
+                # The gap and the first bar cover the same event. Apply once.
+                adjust = transfer_adjustments.get((lot.symbol,d),adjust)
+            if b and adjust!=1.0 and not converted:
                 # A synthetic total-return approximation; no explicit dividend or rights data.
-                lot.qty*=b.adjust
-                lot.last/=b.adjust
+                lot.qty*=adjust
+                lot.last/=adjust
                 lot.ex+=1
                 counters["rights"]+=1
-                log.append([d,k,"调整",f"参考价折算 × {b.adjust:.6f}",lot.signal])
+                record([d,k,"调整",f"参考价折算 × {adjust:.6f}",lot.signal])
             if not lot.due and risk_on(lot.symbol,d):
-                lot.due,lot.reason=d,"风险警示"
+                lot.due=d
+                lot.reason=execution.exit_reason(lot.symbol,d) if execution else "风险警示"
             if lot.due:
                 cause=blocked(lot.symbol,d,b,"sell")
-                if cause:
-                    lot.delays+=1
-                    counters["deferred"]+=1
-                    log.append([d,k,"卖出顺延",cause,lot.signal])
-                else:
+                if not cause:
                     if i<=lot.start:
                         raise AssertionError("T+1 violated")
                     value=round(b.o*lot.qty,2)
-                    fee=charge(value,d,"sell")
+                    line=quote(value,d,"sell",lot.symbol,lot.qty)
+                    # A penny holding can be worth less than the minimum fee.
+                    # Do not spend unavailable cash or charge an unfilled order.
+                    if value<=0:
+                        cause="卖出金额不足一分"
+                    elif cash+value+1e-7<sum(line):
+                        cause="现金不足支付卖出费用"
+                if cause:
+                    lot.delays+=1
+                    counters["deferred"]+=1
+                    delay(i,d,k,cause,lot)
+                else:
+                    fee=charge(value,line)
                     cash=round(cash+value-fee,2)
                     closed.append(lot.row(d,i,b.o,fee))
                     del lots[k]
@@ -176,7 +238,7 @@ def run(cfg=Settings(), panel=None, *, ranked=None, execution=None):
 
         # 2. One opening opportunity per prior close order. No replacement from lower ranks.
         for k,source,budget,origin in pending:
-            b=panel.stocks[k].get(d)
+            b=marks[k] if k in marks else price(k,d)
             why=blocked(k,d,b,"buy")
             if not why and len(lots)>=cfg.slots:
                 why="卖单顺延，仓位不足"
@@ -186,19 +248,20 @@ def run(cfg=Settings(), panel=None, *, ranked=None, execution=None):
             if not why:
                 available=min(cash,budget)
                 if execution:
-                    units=execution.units(k,source.date,available,b.o,d,cfg)
+                    units=execution.units(k,source.date,available,b.o,d,cfg,counts=counters)
                 else:
                     units=shares_for(available,b.o,d,cfg)
             if not why and not units:
                 why="不足一手"
             if why:
-                log.append([d,k,"买单取消",why,source.date])
+                record([d,k,"买单取消",why,source.date])
                 counters["skipped"]+=1
                 continue
             value=round(b.o*units,2)
-            fee=charge(value,d,"buy")
+            fee=charge(value,quote(value,d,"buy",k,units))
             cash=round(cash-value-fee,2)
             counters["entries"]+=1
+            marks[k]=b
             lots[k]=Lot(k,k,source.date,d,i,b.o,units,units,round(value+fee,2),fee,b.o,
                         source.activity,source.score(cfg.flow),anchor=origin)
             if factor:
@@ -213,7 +276,7 @@ def run(cfg=Settings(), panel=None, *, ranked=None, execution=None):
             counters["evaluated"]+=len(reviews[d])
             counters["retained"]+=sum(k in lots and not lots[k].due for k in selected)
         for k,lot in lots.items():
-            b=panel.stocks[lot.symbol].get(d)
+            b=marks[lot.symbol]
             if b:
                 lot.last=b.c
             if not lot.due:
@@ -230,7 +293,7 @@ def run(cfg=Settings(), panel=None, *, ranked=None, execution=None):
             if d>=payment:
                 cash=round(cash+credit,2)
                 del receivables[k]
-                log.append([d,k,"现金结算",f"按预计付款期限入账 {credit:,.2f} 港元",signal])
+                record([d,k,"现金结算",f"按预计付款期限入账 {credit:,.2f} 港元",signal])
         outstanding=round(sum(item[1] for item in receivables.values()),2)
         equity=round(cash+value+outstanding,2)
         if factor and equity>0 and lots:
@@ -247,7 +310,9 @@ def run(cfg=Settings(), panel=None, *, ranked=None, execution=None):
         pending=[]
         free=cfg.slots-sum(not lot.due for lot in lots.values())
         if factor:
-            signals=[(k,panel.stocks[k][d],d) for k in selected] if d in reviews else []
+            signals=[(k,price(k,d),d) for k in selected] if d in reviews else []
+            if any(bar is None for _,bar,_ in signals):
+                raise ValueError("排名日缺少入选股票行情")
         else:
             g_count,signals=setups(panel,cfg,d,i,waiting)
             counters["g"]+=g_count

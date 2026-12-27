@@ -92,27 +92,31 @@ def qualifies(b,cfg):
     return True
 
 
-def limits(k,d,ref,*,risk=None):
+def limits(k,d,ref,*,risk=None,exit_day=None):
     """Cent rounding, using exchange reference, never yesterday's unadjusted close."""
-    if k=="300630" and d=="2025-04-28":
+    if d<"1996-12-16" or (k=="300630" and d=="2025-04-28"):
         return 0.0, math.inf
-    pct = 30 if k.startswith("920") else 20 if k.startswith(("3","688","689")) else 10
+    # An existing ChiNext delisting period retained the old limits on reform.
+    growth = k.startswith("30") and (exit_day or d)>="2020-08-24"
+    pct = 30 if k.startswith("920") else 20 if growth or k.startswith(("688","689")) else 10
     if pct==10 and (warned(k,d) if risk is None else risk) and d<"2026-07-06":
         pct=5
     cents = int(round(ref*100))
     down = (cents*(100-pct)+50)//100
     up = (cents*(100+pct)+50)//100
-    return down/100,up/100
+    # A penny stock can round both limits back to the reference. The
+    # exchange permits at least one tick, subject to the minimum price.
+    return max(1,min(cents-1,down))/100,max(cents+1,up)/100
 
 
-def block_reason(k,d,b,side,*,risk=None):
+def block_reason(k,d,b,side,*,risk=None,exit_day=None):
     if b is None or b.hands<=0:
         return "停牌或缺行情"
     if risk is None:
         risk=warned(k,d)
     if side=="buy" and risk:
         return "风险警示"
-    low,high=limits(k,d,b.ref,risk=risk)
+    low,high=limits(k,d,b.ref,risk=risk,exit_day=exit_day)
     if side=="buy" and b.o>=high-1e-8:
         return "开盘涨停"
     if side=="sell" and b.o<=low+1e-8:

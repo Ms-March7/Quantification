@@ -94,12 +94,12 @@ def _hk_prices(symbol, through, slot):
             and _date(r["time"]).weekday()<5 and math.isfinite(r["v"]) and r["v"]>0]
 
 
-def hk_ratio_url(code, key):
+def hk_ratio_url(code, key, span="近三年"):
     # Five years is downsampled by the publisher. Three years preserves daily resolution.
     tag = HK[key]
     query = urlencode(dict(openapi=1, dspName="iphone", tn="tangram", client="app", query=tag,
                            code=code, word="", resource_id=51171, market="hk", tag=tag,
-                           chart_select="近三年", industry_select="", skip_industry=1, finClientType="pc"))
+                           chart_select=span, industry_select="", skip_industry=1, finClientType="pc"))
     return "https://finance.baidu.com/opendata?"+query
 
 
@@ -115,7 +115,7 @@ def _hk(ticker, key, through, slot):
     return _packet(ticker, "百度股市通", [key], rows)
 
 
-def parse_hk_ratio(doc, code, key, through):
+def parse_hk_ratio(doc, code, key, through, *, span="近三年", include_weekends=False):
     tag = HK[key]
     if not isinstance(doc, dict) or doc.get("ResultCode")!=0 or not isinstance(doc.get("Result"), list):
         raise ValueError(INVALID)
@@ -125,18 +125,19 @@ def parse_hk_ratio(doc, code, key, through):
         chart, = payload["chartInfo"]
         body = chart["body"]
         if (result["SrcID"]!=51171 or payload["code"]!=code or chart["header"]!=[tag]
-                or payload["chartSelect"] not in ("近三年", "全部")
-                or chart["dimensions"]!=["date", "curTagValue"] or not isinstance(body, list)
-                or not 0<len(body)<=1100):
+                or payload["chartSelect"] not in (span, "全部")
+                or chart["dimensions"]!=["date", "curTagValue"] or not isinstance(body, list) or not body):
             raise ValueError(INVALID)
     except (LookupError, TypeError, ValueError) as exc:
         raise ValueError(INVALID) from exc
+    # The transport caps payload size. A dense multi-year chart can exceed
+    # 1,100 rows; accept at most one validated value per eligible date.
     lookup = {}
     for point in body:
         if not isinstance(point, list) or len(point)!=2:
             raise ValueError(INVALID)
         day = _date(point[0])
-        if day>through or day.weekday()>=5:
+        if day>through or not include_weekends and day.weekday()>=5:
             continue
         if point[0] in lookup:
             raise ValueError(INVALID)

@@ -88,6 +88,22 @@ class CrossSectionTest(unittest.TestCase):
         self.assertIsNone(lab.summarize([top,top])["ir"])
         self.assertEqual(lab.summarize([top,low])["win"],.5)
 
+    def test_aggregate_matches_snapshot_when_tie_crosses_boundary(self):
+        sig,entry,exit_day,end = self.days
+        ranked = [(k, self.ranked[4][1] if 3<=i<=5 else score)
+                  for i,(k,score) in enumerate(self.ranked)]
+        del self.panel.stocks[ranked[4][0]][exit_day]
+        rows = lab.snapshot(self.panel,{sig:ranked},"relvol","all",sig,1,end)["rows"]
+        for r in rows[3:6]:
+            self.assertIsNone(r["group"])
+            self.assertEqual(r["groupWeights"],{"1":2/3,"2":1/3})
+        groups = lab.period(self.panel,"relvol",sig,ranked,entry,exit_day)["groups"]
+        self.assertEqual(len(groups),5)
+        for i,g in enumerate(groups,1):
+            sample = [(r["forward"],r.get("groupWeights",{str(r["group"]):1}).get(str(i),0))
+                      for r in rows if r["forward"] is not None]
+            self.assertAlmostEqual(g,sum(r*w for r,w in sample)/sum(w for r,w in sample))
+
     def test_membership_is_fixed_before_limit_filters_and_adjustment(self):
         sig,entry,exit_day,end = self.days
         one,two,three,four = (self.panel.stocks[k] for k,_ in self.ranked[:4])

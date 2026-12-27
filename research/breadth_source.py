@@ -15,10 +15,9 @@ from urllib.parse import urlencode, urlsplit
 from . import cn_directory, financials, hk_directory, hongkong, market, quotes, sina_daily, valuation
 
 ALLOWED = {"datacenter.eastmoney.com", "query.sse.com.cn", "www.szse.cn", "www.hkex.com.hk",
-           "q.stock.sohu.com", "finance.baidu.com", "www1.hkexnews.hk", "finance.sina.com.cn"}
+           "q.stock.sohu.com", "finance.baidu.com", "www1.hkexnews.hk", "finance.sina.com.cn",
+           "web.ifzq.gtimg.cn", "di.hkex.com.hk", "www.bse.cn"}
 MARKETS = {"cn": "全 A", "hk": "全港"}
-N_MONTHS = 13
-BARS = 620
 MAX_WIRE = 4_000_000
 MAX_PLAIN = 16_000_000
 
@@ -48,7 +47,8 @@ class Feed:
         with self.lock:
             when = max(self.sent.get(parts.netloc, 0), time.monotonic())
             delay = {"q.stock.sohu.com":.86, "finance.baidu.com":.67,
-                     "finance.sina.com.cn":.68, "www1.hkexnews.hk":.85}.get(parts.netloc,.45)
+                     "finance.sina.com.cn":.68, "www1.hkexnews.hk":.85,
+                     "web.ifzq.gtimg.cn":.68}.get(parts.netloc,.45)
             self.sent[parts.netloc] = when + delay
         time.sleep(max(0, when-time.monotonic()))
         timeout = 32 if parts.path.endswith("/queryCompanyBulletinNew.do") else 12
@@ -66,7 +66,7 @@ class Feed:
         return payload
 
 
-def east(feed, table, columns, clause, order="SECUCODE", size=7000):
+def east(feed, table, columns, clause, order="SECUCODE", size=7000, *, allow_empty=False):
     """The portal may cap a 7,000-row request at 500. Check all pages and stable counts."""
     expected = None
     rows = []
@@ -76,6 +76,9 @@ def east(feed, table, columns, clause, order="SECUCODE", size=7000):
                        pageNumber=page, pageSize=size, source="WEB", client="WEB")
         raw = feed.get(financials.BASE+urlencode(options), "https://emweb.securities.eastmoney.com/")
         doc = json.loads(raw)
+        if (allow_empty and page==1 and doc.get("success") is False and doc.get("code")==9201
+                and doc.get("message")=="返回数据为空" and doc.get("result") is None):
+            return []
         result = doc.get("result") if doc.get("success") is True else None
         if not result or not isinstance(result.get("data"), list) or not result["data"]:
             raise ValueError("未取到完整的财报或估值分页")
@@ -90,7 +93,7 @@ def east(feed, table, columns, clause, order="SECUCODE", size=7000):
     raise ValueError("市场分页数量不符")
 
 
-def cn_valuation(feed, day):
+def cn_valuation(feed, day, *, archive=False):
     cols = ["SECUCODE", "SECURITY_NAME_ABBR", "TRADE_DATE", "BOARD_NAME", "CLOSE_PRICE",
             "TOTAL_MARKET_CAP", "TOTAL_SHARES", "PB_MRQ", "PE_TTM", "PS_TTM", "PCF_OCF_TTM"]
     rows = east(feed, "RPT_VALUEANALYSIS_DET", cols, f"(TRADE_DATE='{day}')")
@@ -102,7 +105,7 @@ def cn_valuation(feed, day):
         if sid[:6] in found or row["TRADE_DATE"][:10] != day:
             raise ValueError("估值截面日期或标识不符")
         found[sid[:6]] = row
-    if len(found) < 4500:
+    if len(found) < (2800 if archive and day<"2022-01-01" else 4500):
         raise ValueError("估值文件尚未收齐，请收盘后稍晚更新")
     return found
 
@@ -154,21 +157,9 @@ def cn_bars(feed, code, start, end):
     return bars
 
 
-def hsi_chart(feed):
-    raw = feed.get("https://finance.sina.com.cn/stock/hkstock/HSI/klc_kl.js")
-    return sina_daily.series(raw,"HSI")[-BARS:]
-
-
 def calendar(feed, region, now):
-    end = through_date(region, now)
-    start = (dt.date.fromisoformat(end)-dt.timedelta(days=922)).isoformat()
-    rows = hsi_chart(feed) if region == "hk" else cn_bars(feed, "hs300", start, end)
-    days = {r[0]:round(float(r[2]),2) for r in rows if r[0] <= end and float(r[2])>0}
-    if (len(days) < 530 or any(dt.date.fromisoformat(d).weekday() >= 5 for d in days)
-            or (dt.date.fromisoformat(end)-dt.date.fromisoformat(max(days))).days > 14):
-        raise ValueError("交易日历过短或过期")
-    last = {d[:7]: d for d in days}
-    return dict(days=days, signals=list(last.values())[-N_MONTHS-1:], through=max(days))
+    from . import breadth_universe as universe_data
+    return universe_data.calendar(feed,region,through_date(region,now))
 
 
 def hk_ratios(feed, code, metric, dates):

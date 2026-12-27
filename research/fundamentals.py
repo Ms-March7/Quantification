@@ -6,6 +6,7 @@ carry their dates, not a time series of backfilled vendor multiples.
 from __future__ import annotations
 
 import argparse
+from bisect import bisect_right
 from collections import defaultdict
 import datetime as dt
 from functools import lru_cache
@@ -165,18 +166,32 @@ def inactive_shares(stocks, previous):
             s["shares"] = previous.get(k,{}).get("shares") or share_history(k)
 
 
-def capital(record, day, close):
+def capital_evidence(record, day, close):
     pair = record["caps"].get(day)
     if pair:
-        return (pair[1],None) if math.isclose(pair[0], close, abs_tol=.0001) else (None,None)
-    known = [(end,notice,n) for end,notice,n in record.get("shares",())
+        if math.isclose(pair[0],close,abs_tol=.0001):
+            return pair[1],None,None
+        return None,None,"总市值未核对"
+    shares,resets = record.get("shares",()),record.get("resets",())
+    for seen,prior,earlier in record.get("capitalAsOf",()):
+        if day<=seen:
+            shares,resets = prior,earlier
+            break
+    known = [(end,notice,n) for end,notice,n in shares
              if end<=day and notice<day]
     if not known:
-        return None,None
+        return None,None,"总市值未核对"
     end,notice,n = max(known)
+    pos = bisect_right(resets,day)
+    if pos and end<resets[pos-1]:
+        return None,None,"除权后股本尚未核实"
     if any(x!=n for e,d,x in known if (e,d)==(end,notice)):
-        return None,None
-    return close*n, dict(date=end,notice=notice,shares=n)
+        return None,None,"总市值未核对"
+    return close*n,dict(date=end,notice=notice,shares=n),None
+
+
+def capital(record, day, close):
+    return capital_evidence(record,day,close)[:2]
 
 
 def merge_versions(old, rows, today, previous_cutoff=None):

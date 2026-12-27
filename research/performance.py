@@ -8,7 +8,9 @@ from statistics import fmean, median, stdev
 
 def path_stats(values, dates):
     total = values[-1]/values[0]-1
-    returns = [b/a-1 if a else 0 for a,b in zip(values,values[1:])]
+    # A complete loss ends the investment path. Flat zero marks afterwards
+    # are not daily zero returns and cannot improve a risk-adjusted statistic.
+    returns = [b/a-1 for a,b in zip(values,values[1:])] if min(values)>0 else []
     days = (dt.date.fromisoformat(dates[-1])-dt.date.fromisoformat(dates[0])).days
     annual = (1+total)**(365.2425/days)-1 if days>=30 else None
     risk = stdev(returns) if len(returns)>1 else None

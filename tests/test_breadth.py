@@ -158,7 +158,8 @@ class MarketTests(TempStore):
         p=lab.parse({"pool":"hk","liquidity":0},cal)[0]
         self.assertEqual(p["liquidity"],0)
         m=["样本","HK",100,""]
-        self.assertEqual(lab.eligibility("00010",5,19,m,defaults,False,True),"成交规模不足")
+        self.assertEqual(lab.eligibility("00010",5,19,m,defaults,False,True,lot=True),"成交规模不足")
+        self.assertEqual(lab.eligibility("00010",5,2000,m,defaults,False,True),"缺历史手数")
         self.assertFalse(lab.eligibility("00010",5,19,m,p,False,True))
 
     def test_early_missing_inputs_keep_cash_until_first_available_period(self):
@@ -222,6 +223,25 @@ class MarketTests(TempStore):
         with closing(cache.connect("cn",True)) as db,db:
             cache.put(db,"p600002",b"truncated")
         self.assertEqual(cache.verify()["cn"],"invalid")
+
+    def test_locked_stage_preserves_live_screen_without_corruption_warning(self):
+        packet("cn")
+        updates = sync.Updates()
+        with closing(cache.connect("cn",True,pending=True)) as db:
+            db.execute("BEGIN EXCLUSIVE")
+            try:
+                state = updates.state("cn")
+                self.assertTrue(state["ready"] and state["busy"] and state["external"])
+                self.assertFalse(state["invalid"] or state["error"])
+                self.assertIn("写入",state["label"])
+                updates.running = "cn"
+                state = updates.state("cn")
+                self.assertTrue(state["ready"] and state["running"])
+                self.assertFalse(state["external"] or state["error"])
+            finally:
+                updates.running = None
+                db.rollback()
+        self.assertFalse(updates.state("cn")["busy"])
 
     def test_damaged_header_still_allows_an_explicit_scoped_cleanup(self):
         packet("cn")

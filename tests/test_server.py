@@ -1,5 +1,6 @@
 """HTTP acceptance checks, using a local ephemeral port. Never touches the live instance."""
 import gzip
+import app
 import http.client
 import json
 import threading
@@ -101,9 +102,45 @@ class LocalServiceTest(unittest.TestCase):
                 start.assert_not_called()
                 self.assertFalse(self.req(route,data,headers=origin)["ready"])
                 start.assert_called_once_with(data)
-        with patch("app.breadth.run",return_value={"region":"hk"}) as run:
+        with patch("app.breadth_store.meta",return_value={}),patch("app.breadth.run",return_value={"region":"hk"}) as run:
             self.assertEqual(self.req("/api/blend",{"pool":"hk"}),{"region":"hk"})
             run.assert_called_once_with({"pool":"hk"})
+            self.assertEqual(self.req("/api/blend",{"pool":"hk"},headers=origin),{"region":"hk"})
+            self.assertTrue(callable(run.call_args.kwargs["check"]))
+
+    def test_gzip_replays_reuse_exact_parameters_only_within_one_generation(self):
+        origin = {"Origin":f"http://127.0.0.1:{self.http.server_port}"}
+        route = "/api/blend"
+        request = dict(pool="cn",weights={"pb":40,"momentum":60})
+        status = dict(ready=True,fetched="first",fingerprint="a")
+        def calculate(params,check):
+            check()
+            return dict(fetched=status["fetched"],params=params)
+        with patch("app._replays",app.OrderedDict()) as cache,patch("app.breadth_store.meta",return_value=status), \
+                patch("app.breadth.run",side_effect=calculate) as run:
+            for _ in range(2):
+                self.assertEqual(self.req(route,request,headers=origin)["params"],request)
+            self.assertEqual(run.call_count,1)
+            self.req(route,dict(request,slip=10),headers=origin)
+            self.req(route,dict(request,pool="hk"),headers=origin)
+            self.req(route,dict(request,view="screen"),headers=origin)
+            self.req(route,dict(request,on="2024-05-31"),headers=origin)
+            self.assertEqual((run.call_count,len(cache)),(5,3))
+            status["fingerprint"]="b"
+            self.req(route,request,headers=origin)
+            status["fetched"]="second"
+            self.assertEqual(self.req(route,request,headers=origin)["fetched"],"second")
+            self.assertEqual(run.call_count,7)
+            with patch("app.breadth_sync.update.control",return_value={}):
+                self.req("/api/breadth",dict(pool="cn",action="clear"),headers=origin)
+                self.assertFalse(cache)
+            with patch("app.REPLAY_BYTES",5):
+                self.req(route,request,headers=origin)
+                self.assertFalse(cache)
+            for i in range(12):
+                self.req(route,dict(request,slip=i),headers=origin)
+            self.assertEqual(len(cache),8)
+            self.assertLessEqual(sum(map(len,cache.values())),app.REPLAY_BYTES)
 
     def test_research_library_and_simulation_routes(self):
         for path in ("invest.css","sections.js","library.js","diagnostics.js","single.js"):

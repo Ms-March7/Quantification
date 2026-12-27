@@ -4,6 +4,7 @@ from __future__ import annotations
 from bisect import bisect_left
 from collections import defaultdict
 import calendar
+import csv
 import http.client
 import json
 from urllib.parse import urlencode
@@ -14,9 +15,11 @@ from xml.etree import ElementTree as ET
 import zipfile
 
 from . import breadth_source as src, cn_directory, rules
+from .paths import DATA
 
 CHANGES = "https://www.szse.cn/api/report/ShowReport?SHOWTYPE=xlsx&CATALOGID=SSGSGMXX&TABKEY=tab2"
 FOREVER = "9999-12-31"
+SH_VERSION = 2
 
 # Manually verified public notices linked in data/sources/README.md. These are effective
 # dates, never inferred from where a stock's price series happens to end.
@@ -77,7 +80,10 @@ def shenzhen(feed, cal):
 def exceptions(history):
     # IPO has a last unrestricted day. Delisting has a single unrestricted
     # opening session, then normal board limits and no further purchases.
-    return history.get("ipo",{}) | {k:[d,None] for k,d in history.get("exits",{}).items()}
+    result = dict(history.get("ipo",{}))
+    for code,day in history.get("exits",{}).items():
+        result[code] = [*result[code],day] if code in result else [day,None]
+    return result
 
 
 def warned(periods, code, day):
@@ -90,16 +96,31 @@ BULLETINS = "https://query.sse.com.cn/security/stock/queryCompanyBulletinNew.do?
 NOTICE_ERROR = (OSError, ValueError, KeyError, TypeError, AttributeError, http.client.HTTPException)
 
 
+def debt_security(title):
+    # Issuers often suspend a convertible bond and the stock together.
+    # A warning explicitly targeting the stock still applies in that case.
+    bond = re.search(r"公司债|债券|可转债|可交换债|债务融资工具",title)
+    return bool(bond and not re.search(r"(?:股票|A股)[^债，。；]{0,34}风险警示",title))
+
+
 def change(title):
     """Ignore proposals, applications, risk reminders and other unconfirmed changes."""
     if re.search(r"申请|拟|可能|进展|提示|更正|补充|暂缓|不予|预告|审计|预计|说明|未能|不再|延期|暂不",title):
         return None
-    if not re.search(r"停牌|复牌|风险警示的公告$",title):
+    if debt_security(title) or not re.search(r"停牌|复牌|风险警示的公告$",title):
         return None
-    if "实施" in title:
+    if re.search("撤销|撤消|取消",title):
+        # A restructuring warning can end while a financial or delisting
+        # warning remains. “撤销退市风险警示及其他风险警示” ends both.
+        issue = r"(?:财务类|规范类)?(?:退市|其他|其它)风险警示"
+        applying = r"(?:仍)?(?:继续)?(?:将)?被?(?:叠加)?(?:实施|实行|予以)"
+        if (re.search(r"(?:[及并暨但后]|同时|转为|仍|继续)"+applying+issue,title)
+                or re.search(r"(?:转为|仍|继续)(?:存在|适用)?"+issue,title)
+                or re.search(applying+issue+r"(?:并|同时|暨|及)(?:撤销|撤消|取消)",title)):
+            return True
+        return None if "部分" in title else False
+    if "实施" in title or "实行" in title:
         return True
-    if "撤销" in title and "部分" not in title:
-        return False
     return None
 
 
@@ -107,7 +128,10 @@ def observation(day, code, name, title):
     # An announcement of a suspension normally precedes the new name by one
     # trading day. An explicit resumption (without suspension) uses day zero.
     resumes = "复牌" in title and "停复牌" not in title and "停牌" not in title
-    return [day,code,marked(name),change(title),int(not resumes)]
+    # SECURITY_NAME can be empty or even belong to a different issuer in a
+    # bulletin group. An unmarked name is never a withdrawal notice.
+    before = True if (name and marked(name)) or marked(title) else None
+    return [day,code,before,change(title),int(not resumes)]
 
 
 def notices(feed, first, last, stop):
@@ -123,12 +147,14 @@ def notices(feed, first, last, stop):
         data = json.loads(payload)["pageHelp"]
         groups,total = data["data"],int(data["total"])
         expected = total if expected is None else expected
+        if page==1 and total==0 and not groups and int(data["pageNo"])==1:
+            return []
         if not 0<total<=800 or expected!=total or int(data["pageNo"])!=page or not groups:
             break
         for group in groups:
             for r in group:
                 code,d,n,t = r.get("SECURITY_CODE"),r.get("SSEDATE"),r.get("SECURITY_NAME"),r.get("TITLE")
-                if re.fullmatch(r"6[0-9]{5}",code or "") and first<=d<=last and n and t and "风险警示" in t:
+                if re.fullmatch(r"6[0-9]{5}",code or "") and d and first<=d<=last and t and "风险警示" in t and not debt_security(t):
                     docs.append(observation(d,code,n,t))
         seen += len(groups)  # The exchange counts bulletin groups, not individual titles.
         if seen==expected:
@@ -136,23 +162,54 @@ def notices(feed, first, last, stop):
     raise ValueError("沪市风险公告分页不完整")
 
 
-def sh_periods(batches, cal):
+def load_sh_events():
+    """Dated public trading-name changes, with a book or filing locator per fact."""
+    events = defaultdict(dict)
+    with (DATA/"sh-risk.csv").open(encoding="utf-8-sig",newline="") as f:
+        reader = csv.reader(f)
+        if next(reader,None)!=["code","date","warned","source"]:
+            raise ValueError("沪市风险日期表头不符")
+        for code,d,flag,source in reader:
+            if (not re.fullmatch(r"6\d{5}",code) or dt.date.fromisoformat(d).isoformat()!=d
+                    or flag not in ("0","1") or not source or d in events[code]):
+                raise ValueError("沪市风险状态记录异常")
+            events[code][d] = flag=="1"
+    return dict(events)
+
+
+def sh_periods(batches, cal, *, confirmed=None, listed=None):
     days = list(cal["days"])
     events = defaultdict(dict)
     for rows in batches.values():
         for d,code,old,new,offset in rows:
-            events[code].setdefault(d,old)
+            if old is not None:
+                events[code].setdefault(d,old)
             if new is not None:
-                i = bisect_left(days,d)+offset
-                if i<len(days):
-                    events[code][days[i]] = new
+                i = bisect_left(days,d)
+                # A dated filing supersedes its title's *estimate*, even when
+                # the actual resumption is a day earlier or later.
+                known = (confirmed or {}).get(code,{})
+                if any(day in known for day in days[i:i+3]):
+                    continue
+                if i+offset<len(days):
+                    events[code][days[i+offset]] = new
+    # Exchange tables and filings provide the effective date, whereas
+    # announcement titles only support a date estimate. Respect issuer boundaries.
+    for code,rows in (confirmed or {}).items():
+        for day,flag in rows.items():
+            if day<=days[-1]:
+                events[code][day] = flag
+    for code,first in (listed or {}).items():
+        if code in events and first:
+            events[code] = {d:v for d,v in events[code].items() if d>=first}
     return from_states(events,cal["signals"][0])
 
 
-def quarters(through):
+def quarters(through, since=None):
     latest = dt.date.fromisoformat(through)
     n = latest.year*4+(latest.month-1)//3
-    for q in range(n-9,n+1):
+    first = int(since[:4])*4+(int(since[5:7])-1)//3 if since else n-9
+    for q in range(first,n+1):
         y,month = q//4,3*(q%4)+1
         end = dt.date(y,month+2,calendar.monthrange(y,month+2)[1])
         yield dt.date(y,month,1).isoformat(),min(end,latest).isoformat()
@@ -178,8 +235,7 @@ def collect(feed, cal, history, previous, save, stop):
     if "exits" not in history or not history.get("risk"):
         history["risk"],history["exits"] = shenzhen(feed,cal)
     history["exits"].update({k:d for k,d in EXIT.items() if cal["signals"][0]<=d<=cal["through"]})
-    if cal["signals"][0]<"2026-12-26":
-        history["risk"].update({k:[[d,"2026-12-26"]] for k,d in BJ_FLAG.items() if d<=cal["through"]})
+    history["risk"].update({k:[[d,FOREVER]] for k,d in BJ_FLAG.items() if d<=cal["through"]})
     if "ipo" not in history:
         try:
             history["ipo"] = listings(feed,cal)

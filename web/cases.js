@@ -144,7 +144,8 @@ function setupReplay(){
 function jumpDay(d){
   const all=S.stock.rows
   const idx=all.findLastIndex(x=>x.d<=d)
-  S.active=Math.max(0,idx)
+  if(idx<0){$('#reviewDate').value=S.date;return notify('该股本地日线始于 '+all[0].d)}
+  S.active=idx
   S.date=all[S.active].d
   if(d!==S.date)notify('已定位到可用交易日 '+S.date)
   drawReplay()
@@ -188,8 +189,17 @@ export async function renderReplay(epoch){
   }
   const all=S.stock.rows,p=study()
   buildMarks(k)
-  S.active=Math.max(0,all.findLastIndex(b=>b.d<=S.date))
-  S.date=all[S.active].d
+  const target=all.findLastIndex(b=>b.d<=S.date)
+  if(target<0){
+    main().innerHTML=pageTitle(esc(name(k))+' · 个股复盘',date(S.date))+
+      `<section class="panel mix-empty"><div><h3>这一天没有可供复盘的日线</h3>
+        <p>固定样本中的本地日线始于 ${date(all[0].d)}。</p>
+        <a class="btn" href="#replay/${k}/${all[0].d}">查看首日行情</a></div></section>`
+    return
+  }
+  S.active=target
+  if(S.date!==all[target].d)notify('所选日期无记录，已定位到此前最近交易日 '+all[target].d)
+  S.date=all[target].d
   const switcher=`<form id="reviewStock" class="search">${icon('search',16)}
     <input type="search" list="symbols" id="find" aria-label="切换个股" placeholder="搜索名称或代码" autocomplete="off" maxlength="14">
     <datalist id="symbols">${options()}</datalist><button type="submit" aria-label="打开股票">${icon('arrow',16)}</button></form>`

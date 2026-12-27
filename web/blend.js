@@ -1,5 +1,5 @@
 import {S,$,$$,api,css,date,drawer,esc,icon,loading,main,name,notify,remember,saveCSV} from './ui.js'
-import {config,intro,marketParams,marketSource,updateView,wide} from './breadth.js'
+import {benchmarkName,config,intro,marketParams,marketSource,rangeStart,restoredRange,startLimit,updateView,wide} from './breadth.js'
 import {personal} from './watchlist.js'
 import {watchPlot} from './plots.js'
 import {act,advice,chart,controls,detailView,exportRows,groups,resultView,settingsView,sourceView,
@@ -70,7 +70,7 @@ function settingsSummary(form){
 }
 function adjust(p,mode,size,apply,status={}){
   const spec=config(p)
-  const range=spec?{start:status.signals[0],end:status.through}:S.info
+  const range=spec?{start:status.signals[0],end:status.through,version:status.version}:S.info
   drawer('调整方案',settingsView(p,mode,size,range),'当前股票池 '+size+' 只 · 应用后重新计算排名和回测')
   const form=$('#mixSettings'),els=form.elements
   groupTab(form,Object.keys(groups)[0])
@@ -88,10 +88,8 @@ function adjust(p,mode,size,apply,status={}){
     if(mix==='range'){
       const {start,end}=range
       els.end.value=end
-      const d=new Date(end+'T00:00:00Z')
-      if(key!=='all')d.setUTCFullYear(d.getUTCFullYear()-Number(key))
-      const from=d.toISOString().slice(0,10)
-      els.start.value=key==='all'||from<start?start:from
+      const floor=spec?startLimit({...p,benchmark:els.benchmark?.value},status):start
+      els.start.value=rangeStart(end,floor,key)
     }
     if(mix==='reset'){
       const defaults=spec?marketParams(spec,null,status):initial(S.info,null,[])
@@ -126,6 +124,19 @@ function adjust(p,mode,size,apply,status={}){
     const next={...p,weights,basis:els.basis.value,start:els.start.value,end:els.end.value}
     for(const k of costs)next[k]=Number(els[k].value)
     if(spec)next.liquidity=Number(els.liquidity.value)
+    if(els.timing)next.timing=els.timing.value
+    if(els.lotMode)next.lotMode=els.lotMode.value
+    if(els.benchmark){
+      next.benchmark=els.benchmark.value
+      const floor=startLimit(next,status)
+      if(next.end<=floor){
+        modeTab(form,'test')
+        els.benchmark.setCustomValidity('所选区间早于沪深 300 的历史起点，请改用自动或上证指数')
+        els.benchmark.reportValidity();els.benchmark.setCustomValidity('')
+        return
+      }
+      if(next.start<floor){next.start=floor;notify('已从基准可用的 '+date(floor)+' 开始')}
+    }
     $('#drawer').close()
     apply(next)
   })
@@ -145,7 +156,8 @@ export async function renderBlend(focus,target){
   main().replaceChildren(root)
   let params=spec?marketParams(spec,readPrefs(keyPref)):initial(S.info,readPrefs(),custom)
   let request,timer,stopPlot,status={},result,snap,tab='rank',filter='all',query='',hidden=new Set()
-  let syncing=false,serial=0,detailRequest=0
+  let syncing=false,serial=0,detailRequest=0,scale='',invalidated=false,lastMismatch=''
+  let temporaryBoard=null,savedRange=null,archiveOptions=null
   const present=()=>!signal.aborted&&root.isConnected
   const currentPool=()=>params.pool==='custom'?custom:pools[params.pool].codes
   let preferred=Number(readPrefs(keyPref)?.preferred)
@@ -170,6 +182,19 @@ export async function renderBlend(focus,target){
     if(spec)delete S.breadthNames
   }
   const body=()=>params.pool==='custom'?{...params,codes:custom}:params
+  function preferences(calendar){
+    const settings={...params,preferred,latest:params.end===(spec?calendar.through:S.info.end)}
+    if(spec){
+      settings.full=params.start===calendar.signals[0]
+      if(temporaryBoard!==null)settings.board=temporaryBoard
+      if(savedRange)Object.assign(settings,savedRange)
+      if(archiveOptions)Object.assign(settings,archiveOptions)
+    }
+    return settings
+  }
+  function keepSettings(){
+    remember(keyPref,JSON.stringify(preferences(status)))
+  }
   function startRequest(){
     request?.abort();request=new AbortController()
     return ++serial
@@ -177,13 +202,13 @@ export async function renderBlend(focus,target){
   function header(){
     stopPlot?.()
     const hide=spec?!status.ready:!S.info.available.strategies
-    css(root,titleView(hide?{...params,start:''}:params)+(hide?'':controls(params,custom,status))+
+    css(root,titleView(hide?{...params,start:''}:params,status)+(hide?'':controls(params,custom,status))+
       '<div id="mixResults" aria-live="polite"></div>')
   }
   function refreshGraph(){
     stopPlot?.()
     if(!$('#mixChart',root))return
-    stopPlot=watchPlot($('#mixChart',root),(el,w,h)=>chart(el,w,h,result,hidden))
+    stopPlot=watchPlot($('#mixChart',root),(el,w,h)=>chart(el,w,h,result,hidden,scale))
   }
   function rows(page=0){
     if(!snap)return
@@ -196,7 +221,7 @@ export async function renderBlend(focus,target){
   }
   function render(page=0){
     const el=$('#mixResults',root)
-    css(el,warnings(params,result,personal.codes.length-custom.length)+resultView(result,hidden)+
+    css(el,warnings(params,result,personal.codes.length-custom.length)+resultView(result,hidden,scale)+
       '<section class="panel mix-data"><div id="mixTools"></div><div id="mixContent"></div></section>'+
       '<div class="mix-foot">月末收盘选股 · 次日开盘撮合 · 收益已计交易费用 · 历史回测仅供研究</div>')
     refreshGraph()
@@ -211,7 +236,10 @@ export async function renderBlend(focus,target){
     if(!present())return
     const id=startRequest()
     if(next){
+      scale=''
       if(next.pool!==params.pool)query=''
+      if(next.start!==params.start||next.end!==params.end)savedRange=null
+      if(archiveOptions&&next.basis!==params.basis)delete archiveOptions.basis
       params=next
       filter='all'
     }
@@ -235,11 +263,15 @@ export async function renderBlend(focus,target){
       if(spec&&!active&&tab==='rank'){
         preview=await api('blend',{...body(),view:'screen'},request.signal)
         if(!present()||id!==serial)return
+        if(preview.fetched!==status.fetched)return refreshVersion(preview.fetched)
         result=preview;snap=result.snapshot;S.breadthNames=result.names
+        keepSettings()
         render()
       }
       const r=active||await api('blend',body(),request.signal)
       if(!present()||id!==serial)return
+      if(spec&&r.fetched!==status.fetched)return refreshVersion(r.fetched)
+      lastMismatch=''
       const input=preview&&$('[data-mix-search]',root)
       const caret=input===document.activeElement?[input.selectionStart,input.selectionEnd]:null
       const before=preview&&$('#mixContent .scroll',root)
@@ -259,8 +291,7 @@ export async function renderBlend(focus,target){
         S.breadthResults??={}
         S.breadthResults[focus]={key,value:r}
       }
-      remember(keyPref,JSON.stringify({...params,preferred,latest:params.end===(spec?status.through:S.info.end),
-        full:spec&&params.start===status.signals[0]}))
+      if(!preview)keepSettings()
       render(page)
       if(caret){
         const el=$('[data-mix-search]',root)
@@ -277,19 +308,20 @@ export async function renderBlend(focus,target){
   }
   async function exportTable(b){
     const selected=tab,day=snap.date,model=result,view={...snap},keyword=query,scope=filter
+    const id=serial,settings=params
     b.disabled=true
     try{
       if(spec&&selected==='rank'){
-        const data=await api('blend',{...body(),on:day,view:'inputs'},signal)
-        if(!present()||result!==model)return
-        if(data.fetched!==model.fetched)return notify('数据版本已变化，请刷新后再导出')
+        const data=await api('blend',{...body(),on:day,view:'inputs'},request.signal)
+        if(!present()||id!==serial||result!==model)return
+        if(data.fetched!==model.fetched)return refreshVersion(data.fetched)
         const attach=x=>({...x,...data.inputs[x.code]})
         view.rows=view.rows.map(attach);view.excluded=view.excluded.map(attach)
       }
-      const out=exportRows(model,params,selected,view,scope,keyword)
+      const out=exportRows(model,settings,selected,view,scope,keyword)
       if(out.length<2)return notify('没有可导出的记录')
       saveCSV('多因子-'+(spec?(focus==='cn'?'全A-':'全港-'):'')+tabs[selected]+'-'+(selected==='rank'?day:model.end),out)
-    }catch(e){if(present())notify(e.message)}
+    }catch(e){if(present()&&id===serial)notify(e.message)}
     finally{b.disabled=false}
   }
   async function showDetail(code){
@@ -301,7 +333,7 @@ export async function renderBlend(focus,target){
       try{
         const data=await api('blend',{...body(),on:snap.date,code},request.signal)
         if(!present()||id!==serial||ticket!==detailRequest)return
-        if(data.fetched!==result.fetched)return calculate()
+        if(data.fetched!==result.fetched)return refreshVersion(data.fetched)
         Object.assign(row,data.detail,{detailsLoaded:true})
       }catch(e){
         if(present()&&id===serial&&ticket===detailRequest)notify(e.message)
@@ -325,10 +357,7 @@ export async function renderBlend(focus,target){
     try{
       const data=day===result.snapshot.date?result:await api('blend',{...body(),on:day},request.signal)
       if(!present()||id!==serial)return
-      if(result.fetched!==data.fetched){
-        notify('财报已更新，正在重新计算全部结果')
-        return calculate()
-      }
+      if(result.fetched!==data.fetched)return refreshVersion(data.fetched)
       snap=data.snapshot;tab='rank'
       if(fromTab){filter='all';query=''}
       if(detail)filter='all'
@@ -343,11 +372,24 @@ export async function renderBlend(focus,target){
   function syncDisplay(){
     for(const el of $$('.mix-page [data-sync],#drawer [data-sync]'))css(el,spec?updateView(status):syncView(status))
   }
+  function refreshVersion(stamp){
+    // A different tab may have replaced the archive since this page loaded.
+    // Read the new calendar before constructing another request or cache key.
+    startRequest()
+    if(spec)delete S.breadthResults?.[focus]
+    const mismatch=JSON.stringify([status.fetched,stamp])
+    if(mismatch===lastMismatch)return failure('数据版本不一致，请重新读取最新收盘数据')
+    lastMismatch=mismatch
+    notify('数据已更新，正在重新读取区间和排名')
+    invalidated=true
+    return check()
+  }
   async function exchange(action,first){
     if(!present()||syncing)return
     syncing=true
     clearTimeout(timer)
-    const was=status
+    const was=status,reload=invalidated
+    invalidated=false
     if(action==='sync'){
       status={...status,running:true,label:'核对交易日历',progress:0,error:''};syncDisplay()
     }
@@ -355,15 +397,29 @@ export async function renderBlend(focus,target){
       status=await api(action?'breadth':'breadth?pool='+focus,action?{pool:focus,action}:undefined,signal)
       if(!present())return
       if(first||status.fetched!==was.fetched){
-        const old=first||!was.ready?readPrefs(keyPref):{...params,latest:params.end===was.through,full:params.start===was.signals?.[0]}
+        const old=first||!was.ready?readPrefs(keyPref):preferences(was)
         params=marketParams(spec,old,status)
-        if((first||!was.ready)&&query)params.board='all'
+        archiveOptions=null
+        if(status.version===1){
+          // The short archive cannot execute v2 timing, lot or benchmark choices.
+          const future=marketParams(spec,old,{...status,version:2})
+          archiveOptions=focus==='hk'?{timing:future.timing,lotMode:future.lotMode}:
+            {benchmark:future.benchmark,...future.basis==='available'?{basis:future.basis}:{}}
+        }
+        if((first||!was.ready)&&query&&target===query)temporaryBoard=params.board
+        if(temporaryBoard!==null)params.board='all'
+        const range=status.ready&&old?.pool===focus&&restoredRange(old,status.signals[0],status.through)
+        if(range?.empty||range?.clipped){
+          const {start,end,latest,full}=old
+          savedRange={start,end,latest,full}
+          notify(range.empty?'原区间在本地数据范围之外，暂按可用区间显示，已保留原设置':'原区间超出本地数据，暂按重叠日期显示，已保留原设置')
+        }else savedRange=null
       }
       syncDisplay()
-      if(first||action==='clear'||status.ready&&status.fetched!==was.fetched){
+      if(first||reload||action==='clear'||status.fetched!==was.fetched){
         if(!first&&$('#drawer[open] [data-sync]'))$('#drawer').close()
         if(!first&&status.ready)notify('收盘数据已更新')
-        if(action==='clear'){result=null;snap=null;delete S.breadthNames;delete S.breadthResults?.[focus]}
+        if(!status.ready||action==='clear'){result=null;snap=null;delete S.breadthNames;delete S.breadthResults?.[focus]}
         if(!first){tab='rank';filter='all'}
         void calculate()
       }else if(was.running&&!status.running&&!status.error){
@@ -373,15 +429,18 @@ export async function renderBlend(focus,target){
     }catch(e){
       if(!present())return
       status={...was,error:e.message,running:false}
-      if(first)failure(e.message)
+      if(first||reload)failure(e.message)
       else syncDisplay()
-    }finally{syncing=false}
+    }finally{
+      syncing=false
+      if(invalidated&&present())void check()
+    }
   }
   function marketAction(b){
     const action=b.dataset.mix
     if(action==='clear'){
       const box=b.closest('[data-sync]')
-      if(box)css(box,`<div class="mix-sync"><p>清除本市场的日线截面和财报缓存？自选、设置和另一市场不受影响。</p>
+      if(box)css(box,`<div class="mix-sync"><p>清除本市场的历史日线、估值、报表及下载进度？下次需要重新同步。自选和另一市场不受影响。</p>
         ${act('confirmClear','','确认清理','btn')+act('cancelClear','','取消','link')}</div>`)
     }else if(action==='cancelClear')syncDisplay()
     else if(action==='confirmClear')exchange('clear')
@@ -392,6 +451,8 @@ export async function renderBlend(focus,target){
     if(!present()||syncing)return
     syncing=true
     clearTimeout(timer)
+    const reload=invalidated
+    invalidated=false
     if(start){status={...status,running:true,label:'请求同步',progress:0,error:''};syncDisplay()}
     try{
       status=await api('fundamentals',start?{sync:true}:undefined,signal)
@@ -405,18 +466,21 @@ export async function renderBlend(focus,target){
           if($('#drawer[open] [data-sync]'))$('#drawer').close()
         }
       }
-      if(first||!status.running&&status.ready&&status.fetched!==result?.fetched)return calculate()
+      if(first||reload||!status.running&&status.ready&&status.fetched!==result?.fetched)return calculate()
     }catch(e){
       if(!present())return
       status={...status,error:e.message,running:false}
       syncDisplay()
-      if(first)failure(e.message)
+      if(first||reload)failure(e.message)
       else notify(e.message)
-    }finally{syncing=false}
+    }finally{
+      syncing=false
+      if(invalidated&&present())void check()
+    }
   }
   function source(){
     if(spec){
-      drawer('数据与口径',marketSource(params,status),spec.boards.all+' · '+spec.benchmark+' · '+spec.currency)
+      drawer('数据与口径',marketSource(params,status),spec.boards.all+' · '+benchmarkName(params,status)+' · '+spec.currency)
       $('#drawer [data-sync]').addEventListener('click',e=>{
         const b=e.target.closest('[data-mix]')
         if(b)marketAction(b)
@@ -433,8 +497,21 @@ export async function renderBlend(focus,target){
   })
   root.addEventListener('change',e=>{
     const {dataset:{select},value}=e.target
+    if(select==='scale'){scale=value;return refreshGraph()}
     if(select==='basis')calculate({...params,basis:value})
-    if(select==='board'){query='';calculate({...params,board:value})}
+    if(select==='timing'&&params.timing)calculate({...params,timing:value})
+    if(select==='benchmark'&&params.benchmark){
+      const next={...params,benchmark:value}
+      const first=startLimit(next,status)
+      if(next.end<=first){
+        e.target.value=params.benchmark
+        return notify('当前结束日期早于沪深 300 起点，请改用自动或上证指数')
+      }
+      if(next.start<first){next.start=first;notify('已从基准可用的 '+date(first)+' 开始')}
+      else if(next.start===startLimit(params,status)&&next.end===status.through)next.start=first
+      calculate(next)
+    }
+    if(select==='board'){query='';temporaryBoard=null;calculate({...params,board:value})}
     if(select==='liquidity'&&focus==='hk'){
       if(value==='edit'){
         e.target.value=String(params.liquidity)
@@ -442,6 +519,7 @@ export async function renderBlend(focus,target){
         $('#mixSettings [name="liquidity"]')?.select()
       }else calculate({...params,liquidity:Number(value)})
     }
+    if(select==='year'){filter=value;rows()}
     if(select==='page')rows(Number(value))
     if(select==='pool'){
       const next=choosePool({...params,slots:preferred},value,pools,custom)
@@ -460,6 +538,12 @@ export async function renderBlend(focus,target){
     if(!b||b.disabled)return
     const {mix,key}=b.dataset
     if(spec&&['clear','cancelClear','confirmClear','sync','pause'].includes(mix))return marketAction(b)
+    if(mix==='span'&&spec){
+      savedRange=null
+      if(b.getAttribute('aria-pressed')==='true')return
+      const end=status.through
+      return calculate({...params,start:rangeStart(end,startLimit(params,status),key),end})
+    }
     if(mix==='turn')return rows(Number(key))
     if(mix==='sort'){
       const low=(spec||S.info.blend).metrics[key]?.low
@@ -474,7 +558,7 @@ export async function renderBlend(focus,target){
     if(mix==='source')return source()
     if(mix==='sync')return check(true)
     if(mix==='retry')return check(false,true)
-    if(mix==='default'){preferred=S.info.settings.slots;return calculate(spec?marketParams(spec,null,status):initial(S.info,null,custom))}
+    if(mix==='default'){temporaryBoard=null;savedRange=null;preferred=S.info.settings.slots;return calculate(spec?marketParams(spec,null,status):initial(S.info,null,custom))}
     if(mix==='legend'){
       const k=Number(key)
       if(hidden.has(k))hidden.delete(k);else hidden.add(k)
@@ -491,6 +575,18 @@ export async function renderBlend(focus,target){
       const next=mix==='logs'?'log':'missing'
       filter=filter===next?'all':next;query='';snap.omission='';renderTab()
     }
+    if(mix==='coverage'){
+      filter=filter===key?'all':key
+      $('[data-select="year"]',root).value=filter
+      rows()
+      $(`[data-mix="coverage"][data-key="${key}"]`,root)?.focus({preventScroll:true})
+    }
+    if(mix==='toYear'){
+      tab='months';filter=key;query='';renderTab()
+      $('#mixTools',root).scrollIntoView({block:'nearest'})
+    }
+    if(mix==='windows')saveCSV('多因子-滚动持有-'+result.end,exportRows(result,params,'windows'))
+    if(mix==='yearly')saveCSV('多因子-分年净收益-'+result.end,exportRows(result,params,'yearly'))
     if(mix==='month'||mix==='day')selectDay(key,mix==='month')
     if(mix==='detail')showDetail(key)
     if(mix==='curve')saveCSV('多因子-每日净值-'+result.end,exportRows(result,params,'curve'))

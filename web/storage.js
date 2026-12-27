@@ -29,6 +29,7 @@ export function preferences(store){
   const stars=Object.fromEntries(Object.entries(starKeys).map(([k,key])=>[k,read(key,[])]))
   const breadth=Object.fromEntries(markets.map(k=>[k,read(regionKey(k),null)]).filter(([,p])=>p))
   const layout=read(layoutKey,null),sections=read(sectionKey,null),blend=read(blendKey,null)
+  if(blend?.full===false)delete blend.full
   let group=store.getItem('gl.group')||'我的自选'
   if(/^u[a-z0-9]{5,32}$/.test(group)&&!sections?.some(r=>r.id===group)){
     const first=sections?.find(r=>r.show&&sectionGroup(r.id))
@@ -152,8 +153,8 @@ function storageView(data,values){
         ${line('日线行情','market.sqlite3',num(S.info.bars,0)+' 根')}
         ${line('分红记录','actions.json.gz',b.actions?size(b.actions):'按需查询')}
         ${b.fundamentals?line('因子财报与市值','fundamentals.json.gz',size(b.fundamentals)):''}
-        ${b.breadth_cn?line('全 A 选股','breadth_cn.sqlite3',size(b.breadth_cn)):''}
-        ${b.breadth_hk?line('全港选股','breadth_hk.sqlite3',size(b.breadth_hk)):''}
+        ${b.breadth_cn?line('全 A 选股','breadth_cn.sqlite3 与历史分片',size(b.breadth_cn)):''}
+        ${b.breadth_hk?line('全港选股','breadth_hk.sqlite3 与历史分片',size(b.breadth_hk)):''}
         ${line('回测表格','reports/',data.reports?data.reports+' 份 · '+size(b.reports):'未生成')}
         ${line('自选名单','watchlist.json',b.watchlist?size(b.watchlist):'编辑后保存')}
         ${line('设置备份','settings.json',backed?size(b.settings):'未备份')}

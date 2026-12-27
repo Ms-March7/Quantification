@@ -31,6 +31,14 @@ function rangeKey(start,end){
     return start===r.start&&end===r.end
   })||'custom'
 }
+const allocations=x=>x.groupWeights||(x.group?{[x.group]:1}:{})
+export const inGroup=(x,group)=>group==='all'||Object.hasOwn(allocations(x),group.slice(1))
+function groupCell(x){
+  const shares=Object.entries(allocations(x))
+  if(!x.groupWeights)return '第 '+x.group+' 组'
+  const hint=shares.map(([i,p])=>'第 '+i+' 组 '+rate(p)).join(' · ')
+  return `<abbr title="${hint}" aria-label="${hint}">第 ${shares[0][0]}–${shares.at(-1)[0]} 组</abbr>`
+}
 export function csvRows(r,tab,rows,checks=[]){
   const h=r.summary.horizon,s=r.snapshot,scope=S.info.scopes[r.scope],label=S.info.models[r.model]
   const base=['策略','股票池','区间起','区间止','观察期（交易日）']
@@ -46,9 +54,10 @@ export function csvRows(r,tab,rows,checks=[]){
     [...base,'信号日','买入开盘','卖出开盘','可计价','入组数','Rank IC',...'12345'.split('').map(g=>'第 '+g+' 组（小数）'),'首尾差（小数）'],
     ...[...r.periods].reverse().map(p=>[...meta,p.date,p.entry,p.exit,p.n,p.count,p.ic,...(p.groups.length?p.groups:Array(5).fill(null)),p.spread])]
   return [
-    [...base,'观察日','月末评估','买入开盘','卖出开盘','排名','代码','名称','组别',factorMetric(r.model)+'（原始数值，百分比为小数）',
+    [...base,'观察日','月末评估','买入开盘','卖出开盘','排名','代码','名称','组别',...'12345'.split('').map(g=>'第 '+g+' 组分配比例（小数）'),factorMetric(r.model)+'（原始数值，百分比为小数）',
      '收盘','涨跌幅（%）','成交额（万元）','换手率（%）','后续毛收益（小数）','缺失原因'],
-    ...rows.map(x=>[...meta,s.date,s.review?'是':'否',s.entry,s.exit,x.rank,x.code,name(x.code),x.group,x.score,
+    ...rows.map(x=>[...meta,s.date,s.review?'是':'否',s.entry,s.exit,x.rank,x.code,name(x.code),Object.keys(allocations(x)).join('、'),
+                    ...'12345'.split('').map(g=>allocations(x)[g]||0),x.score,
                     x.close,x.change,x.amount,x.turnover,x.forward,x.reason])]
 }
 
@@ -159,9 +168,9 @@ function definitions(r,cfg){
       <p>${rule.formula} ${rule.risk}</p>
       <p>行情取自本地日线。涨跌按收盘价相对当日参考价计算，成交量用原始手数。窗口内缺日线、零成交量或所需字段不可用时不补值。</p></section>
     <section><h3>先分组，再看收益</h3>
-      <p>在 ${S.info.scopes[r.scope]} 中，每个完整月末收盘剔除已知风险警示，按优先级排列。相同数值用代码排序分成五组，第 1 组优先。</p>
+      <p>在 ${S.info.scopes[r.scope]} 中，每个完整月末收盘剔除已知风险警示，按优先级排列。分成五组，第 1 组优先。同分跨组时，每只股票按各组占用的名额比例分配权重。</p>
       <p>下个交易日开盘为起点，再过 ${s.horizon} 个交易日开盘为终点。使用经过除权调整的开盘价。开盘涨停买不到、开盘跌停卖不出、停牌或缺价的样本跳过，不从其他组补入。</p>
-      <p>先算组内算术平均，再按月份等权。首尾差为第 1 组减第 5 组，未计费，也不假定可以做空。长观察期可能重叠。</p></section>
+      <p>先按分配权重计算各组可计价样本的平均收益，再按月份等权。首尾差为第 1 组减第 5 组，未计费，也不假定可以做空。长观察期可能重叠。</p></section>
     <section><h3>Rank IC 怎样读</h3>
       <p>每月计算因子优先级与后续收益的斯皮尔曼秩相关，同值用平均排名。正值表示靠前的股票总体表现较好。ICIR 是各月 IC 均值除以样本标准差，未年化。</p>
       <p>至少 ${r.minimum} 只有效、五组均可计价且两个序列都有变化才统计。当期有效性取决于后续能否成交，可能带来偏差。</p>
@@ -193,7 +202,7 @@ function rankedTable(r,rows){
   const s=r.snapshot
   if(!rows.length)return empty(s.rows.length?'该组未找到匹配股票，试试其他名称或分组。':'当前交易日没有满足完整窗口的股票。')
   const body=rows.map(x=>`<tr><td>${x.rank}</td><td>${codeButton(x.code,s.date)}</td>
-    <td>第 ${x.group} 组</td><td><b>${factorValue(r.model,x.score)}</b></td>
+    <td>${groupCell(x)}</td><td><b>${factorValue(r.model,x.score)}</b></td>
     <td>${num(x.close)}</td><td class="${tone(x.change)}">${pct(x.change/100)}</td>
     <td>${num(x.amount/10000)} 亿</td><td>${x.turnover==null?'—':num(x.turnover)+'%'}</td>
     ${s.exit?`<td class="${tone(x.forward)}">${esc(x.reason)||pct(x.forward)}</td>`:''}
@@ -213,7 +222,7 @@ export async function renderFactorLab(key,rerun){
   let result,checks=[],req,checking=false,stopChart,loadingData=false,backtesting=false
   const cfg=()=>({...base,model:state.model,scope:state.scope,start:state.start,end:state.end,slots:state.slots})
   const target=()=>$('#pvBody')
-  const filtered=()=>result.snapshot.rows.filter(x=>(group==='all'||'g'+x.group===group)&&
+  const filtered=()=>result.snapshot.rows.filter(x=>inGroup(x,group)&&
     (x.code+name(x.code)).toLowerCase().includes(q.toLowerCase().trim()))
   const request=(scope,asOf,signal)=>api('factor-lab?'+new URLSearchParams({
     model:state.model,scope,start:state.start,end:state.end,horizon:state.horizon,...asOf?{on:asOf}:{}

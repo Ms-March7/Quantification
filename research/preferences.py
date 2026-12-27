@@ -186,7 +186,8 @@ def validate(values):
         for region,mix in saved.items():
             spec=breadth.info(region)
             fields=set(spec["defaults"]) | {"start","end","latest","full","preferred"}
-            require(isinstance(mix,dict) and set(mix)==fields and mix["pool"]==region
+            optional = {"benchmark"} if region=="cn" else {"timing","lotMode"}
+            require(isinstance(mix,dict) and fields-optional<=set(mix)<=fields and mix["pool"]==region
                     and type(mix["latest"]) is bool and type(mix["full"]) is bool
                     and type(mix["preferred"]) is int and 1<=mix["preferred"]<=30)
             require(all(isinstance(mix[k],str) and dt.date.fromisoformat(mix[k]).isoformat()==mix[k]
@@ -196,7 +197,9 @@ def validate(values):
         from .blend import SCOPE_KEYS, SCOPES, validate_weights
         mix=values["blend"]
         fields={"start","end","slots","capital","commission","minimum","slip"}
-        require(isinstance(mix,dict) and set(mix)==fields|{"pool","basis","weights","coverage","latest","preferred"}
+        # Older clients also wrote a dormant full=false flag for the fixed sample.
+        require(isinstance(mix,dict) and mix.get("full",False) is False
+                and set(mix)-{"full"}==fields|{"pool","basis","weights","coverage","latest","preferred"}
                 and type(mix["latest"]) is bool and type(mix["preferred"]) is int and 1<=mix["preferred"]<=30
                 and mix["pool"] in (*SCOPES,*SCOPE_KEYS.values(),"custom"))
         # Reconstruct the actual stock list from the restored watchlist at run time.
