@@ -181,6 +181,54 @@
   .nt-search{order:2;flex:1 1 100%;max-width:none}
 }
 
+/* Broad ETF watch. Keep the current filter and the alert's time range visible together. */
+.nt-spot,.nt-label,.nt-filters,#ntPages .nt-line>div{display:flex;align-items:center;gap:12px}
+.nt-spot{margin:0 var(--pad);padding:10px 13px;background:color-mix(in srgb,var(--accent) 70%,var(--paper));color:var(--mid);border-radius:9px;font-size:13px;line-height:1.5;flex-wrap:wrap;row-gap:5px}
+.nt-spot .nt-label{gap:5px;color:var(--blue);font-weight:600;white-space:nowrap}
+.nt-spot b,.nt-spot-name{color:var(--text);font-weight:650}
+.nt-spot-name{font-size:14px;padding:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nt-spot-name:hover{color:var(--blue)}
+.nt-spot .link:last-child{margin-left:auto}
+.nt-spot.index{gap:5px 16px}
+.nt-spot.index .link:first-child{font-weight:600}
+.nt-filters{padding:13px var(--pad);gap:10px;flex-wrap:wrap}
+.nt-filters .inv-chips button{font-size:13px;padding:5px 10px;white-space:nowrap}
+.nt-filters .inv-chips button:after{content:attr(data-count);font-size:11.5px;margin-left:5px;font-family:var(--num)}
+.nt-filters select,.nt-filters .search{font-size:13px;min-height:34px}
+.nt-filters select{max-width:157px;color:var(--mid);padding-block:4px}
+.nt-filters .search{margin-left:auto;width:clamp(158px,14vw,225px);height:34px;padding-inline:10px;gap:6px}
+.nt-filters input{font-size:13px;min-width:0}
+.nt-wide .nt-known{display:inline-block;margin-left:6px;color:var(--blue);font-size:11px;font-weight:500}
+.nt .nt-wide .nt-ratio .nt-hot{padding:3px 7px}
+.nt-peers{display:flex;gap:5px 12px;justify-content:space-between;font-size:12px;align-items:center;flex-wrap:wrap;color:var(--mid);margin:2px 0 10px}
+.nt-peers .link{font-size:12px;gap:2px}
+.nt-peers b{color:var(--text);font-weight:600}
+.nt-peak,.nt-highlight b{color:var(--warn);font-weight:600}
+.nt-highlight{margin:9px 0 3px;font-weight:500;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;color:var(--mid)}
+#ntPages{padding:8px var(--pad);border-bottom:1px solid var(--line)}
+#ntPages .link{margin-right:auto;font-size:12px}
+#ntPages .iconbtn{height:25px;width:25px}
+#ntPages .nt-line>div{gap:8px}
+@media(max-width:1240px){
+  .nt-filters .inv-chips button{padding-inline:7px}
+  .nt-filters .search{flex:1;min-width:142px}
+  .nt-spot{font-size:12px;column-gap:9px}
+  .nt .nt-wide :is(td,th){padding-inline:6px}
+  .nt .nt-wide :is(td,th):first-child{padding-left:var(--pad)}
+  .nt .nt-wide :is(td,th):last-child{padding-right:var(--pad)}
+}
+@media(max-width:1040px){
+  .nt-filters{gap:6px}
+  .nt-filters .inv-chips button{font-size:12px;padding-inline:6px}
+  .nt-filters select{max-width:133px}
+  .nt .nt-wide td{font-size:12.5px}
+}
+@media(max-width:680px){
+  .nt-filters .search{flex-basis:100%}
+  .nt-spot .nt-label{width:100%}
+  .nt-spot-name{max-width:100%}
+}
+
 #ntBulletins{font-size:12.5px;line-height:1.75;background:var(--sunken);padding:9px 13px;margin:0 var(--pad) 9px;border-radius:9px;color:var(--mid)}
 #ntBulletins small{display:block}
 #ntBulletins p,#ntBulletins details>div{margin-top:9px}

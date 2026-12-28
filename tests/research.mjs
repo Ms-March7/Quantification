@@ -1,11 +1,13 @@
 import test from 'node:test'
+import {readFileSync} from 'node:fs'
 import assert from 'node:assert/strict'
 import {S} from '../web/ui.js'
 import {customSample,choosePool,initial} from '../web/blend.js'
 import {marketParams,marketSource,switcher,pages,updateView,rangeStart,benchmarkName,startLimit} from '../web/breadth.js'
 import {personal as watches} from '../web/watchlist.js'
 import {controls,exportRows,factorText,matchPreset,rankHistory,rankRows,valuationNotes,weightParts,warnings,daySelector,plotMode,coverageYears,holdingWindows} from '../web/blendview.js'
-import {burstHistory,flowLimit,flowStatus,isBurst,monitorStats,parseFlows} from '../web/fundflow.js'
+import {broadUniverse,burstHistory,flowLimit,flowStatus,isBurst,mergePulse,monitorStats,parseFlows,
+  pulseCandidates,pulseClock,rankSignals,readBatches,signalOf} from '../web/fundflow.js'
 import {companies,fundRecords,chipReports,policy,reviewed} from '../web/disclosures.js'
 import {orderedRows} from '../web/national.js'
 import {rolling} from '../web/stability.js'
@@ -76,6 +78,123 @@ test('multiple funds tracking the same index do not inflate breadth',()=>{
   assert.deepEqual(burstHistory(rows,'',new Map()),[])
 })
 
+test('broad observation includes non-disclosed trackers without matching A500 or enhanced funds by name',()=>{
+  const funds={'510500':['中证500ETF南方','宽基'],'159922':['中证500ETF嘉实','宽基'],
+    '159338':['中证A500ETF','宽基'],'560001':['中证500增强','宽基'],'159903':['深成ETF南方','行业主题'],
+    '159516':['半导体设备','行业主题'],'159656':['沪深300成长','风格策略'],'588000':['科创50','宽基']}
+  const index=(symbol,codes,group='主要指数')=>({symbol,group,funds:codes.map(code=>({code}))})
+  const list=broadUniverse(funds,[index('sh000905',['510500','159922','599999']),index('sh000510',['159338']),
+    index('sz399001',['159903']),index('sz159516',['159516'],'行业'),index('sh000688',['588000'],'科创板'),
+    index('sz300',['159656'],'宽基')],['510500'])
+  assert.deepEqual(list.groups.get('sh000905').members,['510500','159922'])
+  assert.equal(list.indices.get('159338'),'sh000510')
+  assert.equal(list.indices.get('588000'),'sh000688')
+  assert.equal(list.indices.has('560001'),false)
+  assert.equal(list.codes.length,6)
+  assert.equal(list.codes.includes('159903'),true)
+  assert.equal(list.codes.includes('159516'),false)
+  assert.equal(list.codes.includes('159656'),false)
+})
+
+test('the shipped tracking directory puts both Jiashi and Southern in CSI 500, separate from CSI A500',()=>{
+  const data=name=>readFileSync(new URL('../data/'+name,import.meta.url),'utf8')
+  const funds=Object.fromEntries([...data('etf-library.csv').matchAll(/^\d{4}-\d\d-\d\d,(\d{6}),([^,]+),([^,]+),/gm)]
+    .map(([,code,name,kind])=>[code,[name,kind]]))
+  const members=new Map()
+  for(const [,symbol,code] of data('index-etfs.csv').matchAll(/^(sh000905|sh000510),(\d{6}),/gm)){
+    if(!members.has(symbol))members.set(symbol,[])
+    members.get(symbol).push({code})
+  }
+  const benchmarks=[...members].map(([symbol,funds])=>({symbol,funds,group:'主要指数'}))
+  const {codes,indices,groups}=broadUniverse(funds,benchmarks,[])
+  for(const k of ['159922','510500']){
+    assert.ok(codes.includes(k))
+    assert.equal(indices.get(k),'sh000905')
+  }
+  assert.ok(groups.get('sh000905').members.length>2)
+  assert.equal(indices.get('159338'),'sh000510')
+  assert.ok(groups.get('sh000905').members.every(k=>!funds[k][0].includes('增强')))
+})
+
+test('2026-12-28 the Jiashi 500 burst survives the close, independently of spot quote ratio and holder tags',()=>{
+  const day='2026-12-28',old='2026-12-25'
+  const peak={time:'14:45',amount:1270998209.91,n:4,multiple:154.08888,total:6206443324.35,pace:21.7334}
+  const close={time:'15:00',amount:55868535.10,n:4,multiple:2.93251,total:7524818063.08,pace:22.978359}
+  const row=(code,amount,slots,ratio)=>({code,pulseDay:day,day,amount,book:{ratio},slots,slot:slots.at(-1)})
+  const js=row('159922',7524818112,[peak,close],8.63)
+  const nf=row('510500',1283979926,[{...close,multiple:.34,pace:.52}],.41)
+  const gem=row('159915',12194634866,[{...peak,amount:107e7,multiple:4},{...close,multiple:1.13,pace:1.38}],1.52)
+  const stale={...js,code:'stale',pulseDay:old,day:old}
+  const small=row('small',49999999,[],200),all=[small,nf,gem,stale,js]
+  assert.deepEqual(pulseCandidates(all,day),['159922','159915','510500'])
+  const result=rankSignals(all,day)
+  assert.deepEqual(result.filter(r=>r.strength).map(r=>r.code),['159922','159915'])
+  assert.equal(result[0].peak.time,'14:45')
+  assert.equal(result[0].pace.toFixed(2),'22.98')
+  assert.equal(result[1].hitCount,1)
+  assert.equal(result[1].sustained,false)
+  assert.deepEqual(monitorStats(all).bursts,['159922'])
+  assert.equal(monitorStats([stale],null,day).count,0)
+  assert.equal(signalOf(stale,day).pace,null)
+  assert.equal(signalOf(small,day).hitCount,null)
+  assert.equal(signalOf(nf,day).hitCount,0)
+})
+
+test('sustained activity can qualify even without one 50 million bucket, but needs two comparator days',()=>{
+  const day='2026-12-28'
+  const measure=patch=>signalOf({pulseDay:day,slots:[{amount:25e6,multiple:2,total:1e8,pace:2,n:2,...patch}]},day)
+  const result=measure({})
+  assert.equal(result.peak,null)
+  assert.equal(result.strength,5e7)
+  assert.equal(result.sustained,true)
+  for(const patch of [{total:1e8-1},{pace:1.999},{n:1},{pace:null}])assert.equal(measure(patch).strength,0)
+})
+
+test('a cumulative surge that faded before the close stays visible without overstating the current pace',()=>{
+  const day='2026-12-28'
+  const high={time:'11:00',amount:9e6,n:4,multiple:1.1,total:4.2e8,pace:3.59}
+  const last={time:'15:00',amount:2e7,n:4,multiple:.49,total:5.22e8,pace:1.02}
+  const r=signalOf({pulseDay:day,slots:[high,last]},day)
+  assert.equal(r.sustained,false)
+  assert.equal(r.pace,1.02)
+  assert.equal(r.hitCount,0)
+  assert.equal(r.surge.time,'11:00')
+  assert.ok(r.strength>0)
+  const partial={...high,n:0,multiple:null,pace:null}
+  const fixed=mergePulse({date:day,rows:[high]},{date:day,rows:[partial,last]})
+  assert.deepEqual(fixed.rows,[high,last])
+})
+
+test('only completed checkpoints are due across opening, lunch and the closing auction',()=>{
+  const day='2026-12-28'
+  for(const [clock,want] of [['09:35:59',''],['09:36:00','09:35'],['10:00:12','09:55'],
+    ['11:30:59','11:25'],['11:31:00','11:30'],['13:05:59','11:30'],['13:06:00','13:05'],
+    ['15:00:29','14:55'],['15:00:30','15:00']])assert.equal(pulseClock(day+'T'+clock+'+08:00',day),want)
+  assert.equal(pulseClock(day+'T08:51:05+08:00','2026-12-25'),'15:00')
+})
+
+test('missing and out-of-order batches cannot remove a verified earlier checkpoint or mix dates',async()=>{
+  const day='2026-12-28',a={date:day,rows:[{time:'10:00',amount:1},{time:'14:30',amount:4}]}
+  const b={date:day,rows:[{time:'10:00',amount:2},{time:'11:00',amount:3}]}
+  assert.deepEqual(mergePulse(a,b).rows.map(x=>x.amount),[2,3,4])
+  assert.equal(mergePulse(a,null),a)
+  assert.equal(mergePulse(a,{date:'2026-12-25',rows:[]}),a)
+  const next={date:'2026-12-29',rows:[]}
+  assert.equal(mergePulse(a,next),next)
+  const seen=[],codes=Array.from({length:334},(_,k)=>k)
+  const missed=await readBatches(codes,64,async batch=>{
+    assert.ok(batch.length<=64)
+    if(batch[0]===64)throw Error('unavailable')
+    return batch
+  },packet=>seen.push(...(packet||[])),()=>true,2)
+  assert.equal(missed,64)
+  assert.equal(new Set(seen).size,270)
+  assert.ok(seen.includes(333))
+  let calls=0
+  await readBatches(codes,12,async batch=>batch,()=>calls++,()=>!calls)
+  assert.equal(calls,1)
+})
+
 test('fund sorting keeps missing cells last and never mutates the original order',()=>{
   const sample=[{delta:null},{delta:0},{delta:-7},{delta:3}]
   assert.deepEqual(orderedRows(sample,'delta',false).map(r=>r.delta),[3,0,-7,null])
@@ -84,7 +203,7 @@ test('fund sorting keeps missing cells last and never mutates the original order
 })
 
 test('point-in-time facts include original report pages and are internally consistent',()=>{
-  assert.equal(Object.keys(fundRecords).length,10)
+  assert.equal(Object.keys(fundRecords).length,11)
   for(const k of ['588170','159516','159995'])assert.equal(fundRecords[k],undefined)
   const valid=url=>{
     const u=new URL(url)
@@ -102,10 +221,15 @@ test('point-in-time facts include original report pages and are internally consi
   assert.match(plan.holder,/汇金资管单一/)
   assert.equal(plan.shares-plan.before,-74743302)
   assert.match(plan.prior,/\.szse\.cn.+#page=44$/)
+  const jiashi=fundRecords['159922']
+  assert.equal(jiashi.invest,2310720380)
+  assert.equal(jiashi.weight,.4432)
+  assert.equal(jiashi.asset,null)
   for(const r of Object.values(fundRecords)){
     valid(r.annual);valid(r.interim)
     assert.equal(r.begin+r.subs-r.redeems,r.end)
-    assert.ok(r.invest>0&&r.asset>0&&r.invest+r.asset<=r.begin)
+    assert.ok(r.invest>0&&r.invest<=r.begin)
+    if(r!==jiashi)assert.ok(r.asset>0&&r.invest+r.asset<=r.begin)
   }
   assert.ok(companies.some(c=>c.before===null))
   assert.ok(companies.some(c=>c.before===c.after))
@@ -156,9 +280,9 @@ test('rotation paths allow unique catalogue ETFs only; skipped periods export no
 test('desktop navigation restores only known observation and rotation links',async()=>{
   const {savedPage}=await import('../web/layout.js')
   const {quickResults}=await import('../web/quickfind.js')
-  for(const p of ['#national','#national/watch/510300','#national/159516','#national/flows','#national/reports',
+  for(const p of ['#national','#national/watch/510300','#national/watch/sh000905','#national/159516','#national/flows','#national/reports',
     '#national/positions','#test/rotation','#test/rotation/159516-588170-159995'])assert.equal(savedPage(p),p)
-  for(const p of ['#national/../settings','#national/601857','#test/rotation/159516-601857','#test/rotation/159516-'])assert.equal(savedPage(p),'')
+  for(const p of ['#national/../settings','#national/601857','#national/sh000905','#national/watch/../sh000905','#test/rotation/159516-601857','#test/rotation/159516-'])assert.equal(savedPage(p),'')
   assert.equal(quickResults('汇金',{})[0].key,'national')
   const methods={dual:'双动量',relative:'相对动量',scaled:'风险调整动量',inverse:'波动率倒数'}
   const hits=quickResults('动量',{mom63:'季度动量',momentum:'中期动量'},[],[],methods)

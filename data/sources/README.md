@@ -64,8 +64,9 @@
 ### ETF 份额与公开持仓
 
 - [上交所 ETF 份额](https://www.sse.com.cn/market/funddata/volumn/etfvolumn/)与[深交所 ETF 份额](https://www.szse.cn/market/fund/volume/etf/index.html)按交易日核对。份额以份为单位，单日或 5 日变化要求对应端点可用。场内价与 IOPV 按上交所同一快照或深交所同一分钟配对，折溢价为场内价除以 IOPV 再减一。价格配对时刻可能早于行情顶部的快照。
-- [成交监测](../../research/etf_monitor.py)按五分钟比较成交额与之前交易日同一时段的中位数。至少需要两个可用的往期值。当前时段金额达到 5,000 万元且达到中位数两倍时提示放量。交易活动和日终份额都不能确定持有人身份。单独提供的盘中累计申赎文件由[浏览器解析](../../web/fundflow.js)，仅支持已经取得使用授权的数据。
-- [持有人与政策事件索引](../../web/disclosures.js)逐条列出公告原文和日期。10 只宽基的具名份额对应 2025-12-31，2026-06-30 栏为整只基金份额。另收录 [159516 年报](https://static.cninfo.com.cn/finalpage/2026-03-30/1225039429.PDF#page=68)、[588170 年报](https://www.sse.com.cn/disclosure/fund/announcement/c/new/2026-03-31/588170_20260331_A4Q5.pdf#page=47) 和 [159995 年报](https://static.cninfo.com.cn/finalpage/2026-03-31/1225053744.PDF#page=60)。[公开消息](../../research/officials.py)按关键词查阅三家机构页面，可能漏报、重复或转引。
+- [成交监测](../../research/etf_monitor.py)用腾讯五日分时核对每个已完成的 5 分钟成交额和同期累计额。单段至少 5,000 万元或累计至少 1 亿元，且达到前 4 个可用交易日对应中位数的 2 倍时提示，至少需要两个有效对照日。统计口径与排序见[前端计算](../../web/fundflow.js)。交易活动和日终份额都不能确定持有人身份。单独提供的授权盘中累计申赎文件只在浏览器解析。
+- [宽基观察](../../web/national.js)合并基金目录中的宽基与主要宽基指数的直接跟踪产品，按[指数跟踪表](../index-etfs.csv)分组。盘中约每分钟分批检查报价，达到单段最低金额的基金按时段核对分时。当前页、选中基金及已收录持仓的 ETF 也可查看分时，交易所份额按需读取。报价与分时按交易日期匹配，分批失败会显示覆盖情况，临时结果只留在内存中。
+- [持有人与政策事件索引](../../web/disclosures.js)逐条列出公告原文和日期。11 只宽基的具名份额对应 2025-12-31，2026-06-30 栏为整只基金份额。[嘉实中证 500 ETF 年报第 71 页](https://static.cninfo.com.cn/finalpage/2026-03-30/1225041540.PDF#page=71)列明中央汇金投资持有 2,310,720,380 份，占上市总份额 44.32%。汇金资管未列入前十名，留空处理。[中报第 58 页](https://static.cninfo.com.cn/finalpage/2026-08-31/1225528258.PDF#page=58)披露的是全基金份额变动。另收录 [159516 年报](https://static.cninfo.com.cn/finalpage/2026-03-30/1225039429.PDF#page=68)、[588170 年报](https://www.sse.com.cn/disclosure/fund/announcement/c/new/2026-03-31/588170_20260331_A4Q5.pdf#page=47) 和 [159995 年报](https://static.cninfo.com.cn/finalpage/2026-03-31/1225053744.PDF#page=60)。[公开消息](../../research/officials.py)按关键词查阅三家机构页面，可能漏报、重复或转引。
 
 ### 公司名称和股票行情
 

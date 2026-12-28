@@ -9,6 +9,18 @@ export const chipReports={
     holder:'华夏基金 · 汇金资管单一资产管理计划',shares:280167071,weight:.0192,before:354910373,priorWeight:.0171}
 }
 export const fundRecords={
+  "159922": {
+    "order": 11,
+    "invest": 2310720380,
+    "asset": null,
+    "weight": 0.4432,
+    "begin": 5213676765,
+    "subs": 7708000000,
+    "redeems": 10680000000,
+    "end": 2241676765,
+    "annual": "https://static.cninfo.com.cn/finalpage/2026-03-30/1225041540.PDF#page=71",
+    "interim": "https://static.cninfo.com.cn/finalpage/2026-08-31/1225528258.PDF#page=58"
+  },
   "159845": {
     "order": 7,
     "invest": 4797801550,

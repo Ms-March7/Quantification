@@ -82,8 +82,7 @@ export function flowStatus(item,day,trading,now=Date.now()){
 export const isBurst=r=>r?.amount>=5e7&&r?.multiple>=2&&r.n>=2
 
 // Keep exchange dates independent. Exclude earlier rows instead of silently summing them.
-export function monitorStats(rows,expected){
-  const day=rows.reduce((d,r)=>r.day>d?r.day:d,'')
+export function monitorStats(rows,expected,day=rows.reduce((d,r)=>r.day>d?r.day:d,'')){
   const quotes=rows.filter(r=>r.day===day&&Number.isFinite(r.amount))
   const slots=rows.filter(r=>r.slot&&r.pulseDay===day)
   const time=slots.reduce((t,r)=>r.slot.time>t?r.slot.time:t,'')
@@ -110,4 +109,94 @@ export function burstHistory(rows,day,indices){
     breadth:new Set(trades.map(x=>indices.get(x.code)).filter(Boolean)).size,
     trades:trades.sort((a,b)=>b.amount-a.amount)
   })).sort((a,b)=>b.time.localeCompare(a.time))
+}
+
+// Disclosure is a tag, not the watch list. Use verified index membership instead of name matching.
+export function broadUniverse(funds,benchmarks,disclosed){
+  const codes=new Set(disclosed.filter(k=>Object.hasOwn(funds,k)))
+  for(const [k,f] of Object.entries(funds))if(f[1]==='宽基')codes.add(k)
+  const groups=new Map(),indices=new Map()
+  for(const index of benchmarks){
+    const broad=['主要指数','宽基'].includes(index.group)
+    const members=index.funds.map(f=>f.code).filter(k=>funds[k]?.[1]==='宽基'||
+      broad&&Object.hasOwn(funds,k)&&funds[k][1]!=='风格策略')
+    if(!members.length)continue
+    groups.set(index.symbol,{...index,members})
+    for(const k of members){
+      indices.set(k,index.symbol)
+      codes.add(k)
+    }
+  }
+  return {codes:[...codes],groups,indices}
+}
+
+// The quote is a cheap necessary condition, never evidence of a burst by itself.
+export function pulseCandidates(rows,day){
+  const score=r=>(r.amount||0)*Math.max(1,r.book?.ratio||1)
+  return rows.filter(r=>r.day===day&&r.amount>=5e7).sort((a,b)=>score(b)-score(a)).map(r=>r.code)
+}
+
+export function signalOf(r,day){
+  const slots=day&&r.pulseDay===day?r.slots:[]
+  const last=slots.at(-1)
+  const valid=x=>x.n>=2&&Number.isFinite(x.multiple)
+  const hits=slots.filter(isBurst)
+  const peak=hits.reduce((best,x)=>!best||x.amount>best.amount?x:best,null)
+  const pace=last?.n>=2&&Number.isFinite(last.pace)?last.pace:null
+  const sustained=pace>=2&&last.total>=1e8
+  const excess=x=>x.total-x.total/x.pace
+  const qualified=slots.filter(x=>x.n>=2&&Number.isFinite(x.pace)&&x.pace>=2&&x.total>=1e8)
+  const surge=qualified.reduce((best,x)=>!best||excess(x)>excess(best)?x:best,null)
+  const strength=hits.reduce((best,x)=>Math.max(best,x.amount-x.amount/x.multiple),surge?excess(surge):0)
+  return {pace,sustained,surge,peak,strength,hitCount:slots.some(valid)?hits.length:null}
+}
+
+export function rankSignals(rows,day){
+  return rows.map(r=>({...r,...signalOf(r,day)})).sort((a,b)=>
+    b.strength-a.strength||Number(b.day===day)-Number(a.day===day)||(b.amount||0)-(a.amount||0))
+}
+
+// Mirrors the server's completed 5-minute checkpoints, including lunch and the closing auction.
+export function pulseClock(received,day){
+  if(!day||!received)return ''
+  if(received.slice(0,10)>day)return '15:00'
+  const clock=received.slice(11,19)
+  if(clock>='15:00:30')return '15:00'
+  if(clock<'09:36:00')return ''
+  if(clock>='11:31:00'&&clock<'13:06:00')return '11:30'
+  const [h,m]=clock.split(':').map(Number)
+  const end=Math.floor((h*60+m-1)/5)*5
+  return String(Math.floor(end/60)).padStart(2,'0')+':'+String(end%60).padStart(2,'0')
+}
+
+// A retry may contain fewer checkpoints. Never splice two trading days or erase a verified slot.
+export function mergePulse(before,after){
+  if(!before||after?.date>before.date)return after
+  if(!after||after.date<before.date)return before
+  const slots=new Map(before.rows.map(x=>[x.time,x]))
+  for(const x of after.rows){
+    const old=slots.get(x.time)
+    if(!(old?.n>=2)||x.n>=2)slots.set(x.time,x)
+  }
+  return {...after,rows:[...slots.values()].sort((a,b)=>a.time.localeCompare(b.time))}
+}
+
+// Isolate failed batches. Stop queuing work on navigation, pause or cancellation.
+export async function readBatches(codes,limit,read,receive,valid,lanes=1){
+  let cursor=0,missed=0
+  async function worker(){
+    while(valid()&&cursor<codes.length){
+      const batch=codes.slice(cursor,cursor+limit)
+      cursor+=limit
+      let data
+      try{data=await read(batch)}
+      catch(e){
+        if(!valid()||e.name==='AbortError')return
+        missed+=batch.length
+      }
+      if(valid())receive(data,batch)
+    }
+  }
+  await Promise.all(Array.from({length:lanes},worker))
+  return missed
 }
