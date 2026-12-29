@@ -15,7 +15,7 @@ import {labels,readGrid,saveGrid,readPoll,pollKey,speeds,fields,nextSort,ordered
 import {HKMarket,marketHeading,marketFooter,marketEmpty,marketSearch,pageSize,scopes as hkScopes} from './hkmarket.js'
 
 import {indexStars,starButton,bindOrder,moveItem} from './stars.js'
-import {sections,sectionKey,sectionId,sectionGroup,sectionLabel,configuredGroups} from './sections.js'
+import {sections,sectionKey,sectionId,sectionGroup,sectionLabel,configuredGroups,quotePage,pageMenu} from './sections.js'
 import {IndexBoard,indexRoute,supportedPeriod,marketStrip,indexSummary} from './indexboard.js'
 
 import {CompanySearch,chooseIndices,readChoices,selectedIndices,choicesKey,lookUp} from './markettools.js'
@@ -58,19 +58,19 @@ export async function initializeWatch(){
 }
 const wide=()=>!globalThis.GuanlanMobile&&!L.detail
 const listing=()=>wide()||mobileList()
-const securityName=code=>L.known.get(code)||S.info.library?.funds[code]?.[0]||L.hkNames?.[code]?.[0]||L.hkCore?.[code]||name(code)
+const securityName=code=>L.known.get(code)||S.info.library?.funds[code]?.[0]||S.info.library?.lof?.[code]||L.hkNames?.[code]?.[0]||L.hkCore?.[code]||L.cnNames?.[code]?.[0]||S.assetNames?.get(code)||name(code)
 const inMarket=()=>L.group===hkGroup&&!L.hkCustom
 const readingMarket=()=>inMarket()&&!HK.ready&&!HK.failure
 function viewGrid(){
   if(!inMarket())return L.grid
-  const grid={...L.grid,...HK.sort}
+  const grid={...L.grid,...HK.sort,hkOnly:true}
   if(!wide()){
     if(L.hkSide)return L.hkSide
     if(grid.order!=='price'&&Object.hasOwn(labels,grid.order))grid.metric=grid.order
   }
   return grid
 }
-const posKey=()=>L.group+'/'+(activeFolder()?.id||'')+'/'+L.grid.market+(inMarket()?'/'+HK.key:'')
+const posKey=()=>L.group+'/'+(activeFolder()?.id||'')+'/'+L.grid.market+(inMarket()?'/'+HK.key:L.paged?'/'+L.paged.page:'')
 function savePosition(){
   const box=$('#quoteScroll')
   if(box)L.positions.set(posKey(),[box.scrollLeft,box.scrollTop,window.scrollY])
@@ -95,7 +95,18 @@ const selectedHK=()=>primary()?L.index.mode==='hk':hk(L.selected)
 const own=()=>L.group==='我的自选'
 const includeHK=()=>!globalThis.GuanlanMobile&&L.grid.market!=='cn'
 const groups=(show=includeHK())=>!L.sections?liveGroups(S.info.groups||{},S.info.hkStocks,show):configuredGroups(S.info,L.sections,show)
-const groupRow=k=>groups()[L.group]?.find(r=>r.code===k)
+function groupRow(k){
+  if(!L.sections)return groups()[L.group]?.find(r=>r.code===k)
+  if(own()||L.lookup||L.index)return
+  // The compact board renders one row per quote. Build the member map once
+  // per column revision instead of rebuilding every saved column for each row.
+  const cached=L.groupMembers,show=includeHK()
+  if(!cached||cached.sections!==L.sections||cached.name!==L.group||cached.show!==show){
+    const values=groups(show)[L.group]||[]
+    L.groupMembers={sections:L.sections,name:L.group,show,byCode:new Map(values.map(r=>[r.code,r]))}
+  }
+  return L.groupMembers.byCode.get(k)
+}
 export function activeFolder(){
   return own()&&!L.lookup&&!L.index?personal.folders.find(g=>g.id===L.folder):null
 }
@@ -112,8 +123,24 @@ function setMarket(mode){
   L.grid.market=mode
   saveGrid(L.grid)
 }
-function rebuildWatch(k){
+export function showAddedStocks(){
+  if(L.grid.market==='hk')setMarket('all')
+  L.paged=null
+}
+function hydratePagedNames(){
+  if(!S.info.stockTree||L.cnNames||L.localNames||!L.watch.some(k=>!hk(k)&&!starName(k)))return
+  // Restoring a saved column offline should still show company names. This is
+  // a local fallback only. CompanySearch keeps its normal refresh schedule.
+  L.localNames=api('stock-tree').then(data=>{
+    if(L.cnNames)return
+    L.cnNames=Object.fromEntries(data.stocks.map(([code,name])=>[code,[name]]))
+    L.cnPartial=true
+    if(!L.stopped&&L.paged&&S.page==='live'&&$('.watchlist'))watchRows()
+  }).catch(()=>{}).finally(()=>{L.localNames=null})
+}
+function rebuildWatch(k,page){
   if(inMarket()){
+    L.paged=null
     if(!includeHK())setMarket('all')
     HK.arrange(k)
     L.total=L.hkCount=HK.count
@@ -126,7 +153,11 @@ function rebuildWatch(k){
   setMarket(visibleMode(L.grid.market,L.group,codes,k||(!own()&&codes.length&&codes.every(hk)?codes[0]:'')))
   L.hkCount=codes.filter(hk).length
   L.total=codes.length
-  L.watch=marketCodes(codes,L.grid.market)
+  const visible=marketCodes(codes,L.grid.market)
+  const scope=L.group+'/'+(activeFolder()?.id||'')+'/'+L.grid.market
+  L.paged=globalThis.GuanlanMobile?null:quotePage(visible,scope,L.paged,k,page)
+  L.watch=L.paged?.visible||visible
+  if(L.paged)hydratePagedNames()
 }
 function redrawNav(){
   const bar=$('.groupline')
@@ -191,7 +222,8 @@ function groupNav(){
     }).join('')
     const edit=button('sections',L.index?'index':sectionId(L.group)||'my',icon('edit',15)+'<span>编辑栏目</span>','edit-sections','编辑行情栏目和成员')
     const facts=L.index||L.lookup?'':button('groupInfo','',icon('book',15),'iconbtn','查看预选依据')
-    return '<div class="groupline"><div class="groupnav">'+nav+'</div><div class="section-actions">'+control+facts+edit+'</div></div>'
+    const tree=S.info.stockTree?button('sections','tree-'+(sectionId(L.group)||'my'),icon('layers',15)+'<span>分类选股</span>','edit-sections stock-tree-open','分类选股'):''
+    return '<div class="groupline"><div class="groupnav">'+nav+'</div><div class="section-actions">'+control+facts+edit+tree+'</div></div>'
   }
   const title=g=>g===hkGroup?'港股市场':ix&&g==='上证综指'?'沪指权重':ix&&g==='上证50'?'上证50权重':esc(g)
   const nav=gs.map((g,i)=>button('group',g,title(g),!L.index&&L.group===g?'chosen':'')+
@@ -207,13 +239,13 @@ function groupStats(){
   if(!globalThis.GuanlanMobile)return breadth(up,list.length-up-down,down)
   return `<span class="up">涨 ${up}</span><span>平 ${list.length-up-down}</span><span class="down">跌 ${down}</span>`
 }
-function setGroup(g,k,marketChanged=false){
+function setGroup(g,k,marketChanged=false,page){
   if(g!=='我的自选'&&!groups(true)[g])return
   if(!marketChanged)savePosition()
   HK.cancel();clearTimeout(L.hkInput)
   if(g===hkGroup&&L.group!==hkGroup)L.previousGroup=L.group
   if(g!=='我的自选')L.folder=''
-  L.lookup=false;L.group=g;L.edit=false;L.hkSide=null;rebuildWatch(k)
+  L.lookup=false;L.group=g;L.edit=false;L.hkSide=null;rebuildWatch(k,page)
   L.selected=L.watch.includes(k)?k:L.watch[0]
   L.skip=0;L.packet=null;L.error=''
   L.books.clear()
@@ -239,7 +271,7 @@ function describeGroup(){
 }
 export function isFavorite(k){return L.personal.includes(k)}
 export function starName(k){
-  return L.known.get(k)||S.info.library?.funds[k]?.[0]||L.cnNames?.[k]?.[0]||S.assetNames?.get(k)||L.hkNames?.[k]?.[0]||S.info.hkStocks?.find(r=>r.code===k)?.name||S.info.symbols[k]
+  return L.known.get(k)||S.info.library?.funds[k]?.[0]||S.info.library?.lof?.[k]||L.cnNames?.[k]?.[0]||S.assetNames?.get(k)||L.hkNames?.[k]?.[0]||S.info.hkStocks?.find(r=>r.code===k)?.name||S.info.symbols[k]
 }
 export async function memberDirectory(market){
   const hongkong=market==='hk'
@@ -260,7 +292,7 @@ export function loadStarNames(codes=L.personal){
 export function studyContext(){
   const live=S.page==='live'&&!L.stopped
   const codes=live?watchOrder().filter(valid):personal.codes.slice()
-  return {title:live?(activeFolder()?.name||sectionLabel(L.sections,L.group))+(inMarket()?'第 '+HK.page+' 页':''):'我的自选',
+  return {title:live?(activeFolder()?.name||sectionLabel(L.sections,L.group))+(inMarket()?'第 '+HK.page+' 页':L.paged?'第 '+L.paged.page+' 页':''):'我的自选',
     selected:live&&L.detail?L.selected:codes[0],codes}
 }
 export function matchSecurity(){
@@ -513,9 +545,19 @@ function searchInput(){
   return `<form id="addStock" class="search">${icon('search',16)}<input id="watchInput" type="search" aria-label="输入沪深六位代码、港股五位代码或名称" placeholder="代码或名称" maxlength="24" autocomplete="off">
     <button aria-label="查找或添加自选" title="查找或添加自选" type="submit">${icon('plus',17)}</button><div id="suggest" hidden></div></form>`
 }
+function pageButtons(){
+  const {page,pages}=L.paged
+  return `<span class="stock-page" title="行情、排序及涨跌统计范围为当前页">
+    <span>本页排序</span>
+    <button class="iconbtn" data-a="stockPage" data-v="-1" aria-label="上一页行情" ${page<=1?'disabled':''}>${icon('left',15)}</button>
+    ${pageMenu('stockPage',page,pages,'跳转行情页码')}
+    <button class="iconbtn" data-a="stockPage" data-v="1" aria-label="下一页行情" ${page>=pages?'disabled':''}>${icon('right',15)}</button>
+  </span>`
+}
 function watchHTML(){
   if(L.index)return I.sidebar()
-  const count=L.watch.length===L.total?L.total:L.watch.length+' / '+L.total
+  const shown=L.paged?.codes.length??L.watch.length
+  const count=shown===L.total?L.total:shown+' / '+L.total
   const market=inMarket(),title=activeFolder()?.name||sectionLabel(L.sections,L.group)
   if(wide())return `<aside class="panel watchlist watch-wide${market?' hk-market':''}">
     ${gridBar(title,count,viewGrid(),market?marketSearch(HK):searchInput(),L.edit,own(),market?marketHeading(HK):'')}
@@ -526,7 +568,7 @@ function watchHTML(){
     <div class="watch-tools">${button('refresh','',icon('refresh',16),'iconbtn watch-reload','刷新行情')+ (own()?globalThis.GuanlanMobile?button('manage','',L.edit?'完成':'管理','link'):watchTools(L.edit):L.lookup?'':market?button('watchHome','','列表','link'):button('sections',sectionId(L.group),'编辑','link'))}</div></div>
     ${searchInput()}
     <div class="groupstats" id="groupStats"></div><div class="watchcapt"></div>
-    <div id="watchRows"></div><div class="watch-foot">${icon('database',14)} ${L.lookup?'仅保留本次浏览记录':market?(hkScopes[HK.filter]+' · 第 '+HK.page+' / '+HK.pages+' 页 · 侧栏仅排本页'):own()?(personal.error?'自选文件暂不可用':'自选保存在本机'):groupRow(L.selected)?.weight?"2026.11.30 指数权重":L.sections?.find(r=>r.id===sectionId(L.group))?.codes?"自定义栏目":"按业务环节分组"}</div>
+    <div id="watchRows"></div><div class="watch-foot">${L.paged?pageButtons():icon('database',14)} ${L.paged?'':L.lookup?'仅保留本次浏览记录':market?(hkScopes[HK.filter]+' · 第 '+HK.page+' / '+HK.pages+' 页 · 侧栏仅排本页'):own()?(personal.error?'自选文件暂不可用':'自选保存在本机'):groupRow(L.selected)?.weight?"2026.11.30 指数权重":L.sections?.find(r=>r.id===sectionId(L.group))?.codes?"自定义栏目":"按业务环节分组"}</div>
     </aside>`
 }
 function watchOrder(){
@@ -561,7 +603,8 @@ function watchRows(){
     box.scrollLeft=x;box.scrollTop=y
     mini.sync(spark?box:null,L.books,L.auto&&!L.error)
     if(inMarket())paintHKFooter()
-    else css($('#gridFoot'),gridFooter(grid,L.watch.some(hk),Object.keys(issues).length,L.days?.brief))
+    else if(document.activeElement?.id!=='stockPage')
+      css($('#gridFoot'),gridFooter(grid,L.watch.some(hk),Object.keys(issues).length,L.days?.brief)+(L.paged?pageButtons():''))
     return
   }
   const grid=viewGrid(),valuation=valueSide(grid),cell=valuation?'pb':grid.metric
@@ -594,9 +637,10 @@ const assetType=b=>/^(sh5|sz1)/.test(b.code)?'funds':'stocks'
 function extraStats(b){
   if(globalThis.GuanlanMobile)return ''
   const type=assetType(b)
-  return extraFields(L.grid,type).map(key=>{
+  return extraFields(L.grid,type,selectedHK()).map(key=>{
     const value=reading(b,key),label=fieldLabel(key,type,selectedHK())
-    const tip=key==='pe'?'滚动市盈率 · 最近四个季度':key==='pb'?'市净率'+(b.valuation_at?' · 东方财富 '+b.valuation_at.slice(0,10):''):
+    const tip=key==='pe'?'滚动市盈率 · 最近四个季度':key==='pe_dynamic'?'动态市盈率 · 行情源动态口径':key==='pe_static'?'静态市盈率 · 最近年报':
+      key==='pb'?'市净率'+(b.valuation_at?' · 东方财富 '+b.valuation_at.slice(0,10):''):
       key==='shares'||key==='float_shares'?type==='funds'?'行情源份额可能滞后，查看净值与份额核对日终数据':'单位 · 股':
       ['outer','inner','order_diff'].includes(key)?'单位 · 手':label
     const hint=value==='亏损'?' · '+num(b[key]):value==='—'?' · 暂无数据':''
@@ -618,7 +662,9 @@ function quote(b){
   const saved=L.personal.includes(L.selected)
   const star=starButton('watchStar',L.selected,b.name,saved,'title-star')
   const parent=!L.index&&/^[15]/.test(L.selected)&&I.parent(L.selected)
-  const bridge=S.info.library?.funds[L.selected]?button('page','etf/'+L.selected,'ETF 库'+(parent?' · '+esc(parent.name):'')+icon('right',13),'index-parent','查看基金概况与成分股'):parent?button('openIndex',parent.symbol,'跟踪 '+esc(parent.name)+icon('right',13),'index-parent','查看'+parent.name+'及对应 ETF'):''
+  const cycle=S.info.library?.trading?.[L.selected]
+  const bridge=S.info.library?.lof?.[L.selected]?button('page','funds/lof/'+L.selected,'场内 LOF · 净值走势'+icon('right',13),'index-parent','查看上市基金净值与收益走势'):
+    S.info.library?.funds[L.selected]?button('page','etf/'+L.selected,'ETF 库'+(cycle?' · '+cycle:'')+(parent?' · '+esc(parent.name):'')+icon('right',13),'index-parent','查看基金概况与成分股'):parent?button('openIndex',parent.symbol,'跟踪 '+esc(parent.name)+icon('right',13),'index-parent','查看'+parent.name+'及对应 ETF'):''
   return `<div class="quote-top"><div>
       <div class="quote-name"><h2>${esc(b.name)}</h2>${tag(b.code.slice(0,2).toUpperCase(),'soft')}<span>${b.code.slice(2)}${hkStock?' · 港元':''}</span>${!own()?star:""}</div>
       ${bridge||(entry?'<div class="industry">'+(entry.weight?esc(L.group)+" 第 "+entry.rank+" 位 · "+entry.weight+"%":esc(entry.role))+"</div>":'')}<div class="last ${tone(diff)}"><b>${b.last?num(b.last,d):'—'}</b><div><span>${signed(diff,d)}</span><span>${ok?signed(100*diff/b.prev)+'%':'—'}</span></div></div>
@@ -843,10 +889,13 @@ function display(){
   if(trading&&b.flags.includes('非当日'))msg.push('非当日快照')
   const replay=S.info.available?.replay&&S.info.symbols[L.selected]?button('stock',L.selected+':'+S.info.end,icon('bars',14)+'历史复盘','replay-link','打开'+b.name+'的历史复盘'):''
   const paused=b.offline?'内置日线':L.error?'上次快照':!L.auto?'已暂停':trading?'每 '+L.delay+' 秒刷新':'仅显示快照'
-  const detail=S.info.quoteDetails&&!globalThis.GuanlanMobile?button('quoteDetail',L.selected,'更多数据'+icon('right',13),'link quote-more',assetType(b)==='funds'?'更多数据 · 参考净值、份额与盘口':'更多数据 · 估值、股本、盘口和财务摘要'):''
+  const stock=assetType(b)==='stocks'&&!globalThis.GuanlanMobile
+  const finance=stock&&S.info.quoteDetails?button('quoteDetail',L.selected+':report','财务分析','link quote-finance','查看财报、历年趋势和盈利质量'):''
+  const flow=stock&&S.info.capitalFlow&&/^[036]\d{5}$/.test(L.selected)?button('page','strategies/flow/'+L.selected,'资金流向','link quote-flow','查看'+b.name+'资金流向'):''
+  const detail=S.info.quoteDetails&&!globalThis.GuanlanMobile?button('quoteDetail',L.selected,'更多数据'+icon('right',13),'link quote-more',assetType(b)==='funds'?'更多数据 · 参考净值、份额与盘口':'更多数据 · 估值、股本、盘口和财务分析'):''
   if(panel&&panel.dataset.code===L.selected)panel.dispatchEvent(new CustomEvent('snapshot',{detail:{book:b,paused}}))
   css($('#stamp'),`<span>${b.offline?'数据日期':S.info.mobile?'来源时间':'腾讯行情'} <strong>${b.offline?b.quote_at.slice(0,10):b.quote_at.slice(0,19).replace('T',' ')}</strong></span>
-   <span class="status-wrap">${paused}${quickSpeed("detailDelay")}</span>${clockMark(b)}${msg.length?'<span class="warntext">'+esc(msg.join(' · '))+'</span>':''}${replay||detail?'<div class="quote-links">'+replay+detail+'</div>':''}`)
+   <span class="status-wrap">${paused}${quickSpeed("detailDelay")}</span>${clockMark(b)}${msg.length?'<span class="warntext">'+esc(msg.join(' · '))+'</span>':''}${replay||detail||flow?'<div class="quote-links">'+replay+finance+flow+detail+'</div>':''}`)
 }
 const fund=()=>primary()?(L.index.closeOnly?'close-index':selectedHK()?'hk-index':'index'):selectedHK()||/^[15]/.test(L.selected)
 function configure(trial=null){
@@ -1238,6 +1287,11 @@ function turnMarketPage(page){
   L.positions.delete(posKey())
   updateMarket()
 }
+function turnStockPage(page){
+  const p=L.paged
+  if(!p||!Number.isInteger(page)||page===p.page||page<1||page>p.pages)return
+  setGroup(L.group,L.detail?p.codes[(page-1)*p.size]:'',false,page)
+}
 async function sortMarket(key,force=false){
   if(!inMarket()||!wide()||!HK.count)return
   const grid=viewGrid()
@@ -1278,6 +1332,7 @@ function openResult(k){
   if(input&&L.index)I.change(L,'resetIndex','')
   closeResults()
   if(!L.index&&L.watch.includes(k)){select(k);return}
+  if(L.paged?.codes.includes(k)){setGroup(L.group,k);return}
   if(!L.lookup){
     savePosition()
     if(!L.index||!I.back.startsWith('#live/quote/'))L.lookupBack=liveOrigin()
@@ -1346,6 +1401,7 @@ export async function addTicker(k){
   $('#suggest').hidden=true
   input.value=''
   if(L.watch.includes(k)){select(k);return}
+  if(L.paged?.codes.includes(k)){setGroup(L.group,k);return}
   if(inMarket()&&hk(k)){
     if(HK.ready&&!Object.hasOwn(HK.names,k)){notify('港元股票名单中未找到 '+k);return}
     setGroup(hkGroup,k);return
@@ -1443,6 +1499,7 @@ export function liveChange(key,v){
   }
   if(key==='showHK'){changeMarket(v?'all':'cn');return}
   if(key==='hkPage'){turnMarketPage(+v);return}
+  if(key==='stockPage'){turnStockPage(+v);return}
   if(key==='hkQuery'){
     clearTimeout(L.hkInput)
     L.hkInput=setTimeout(()=>filterMarket(v),220)
@@ -1508,6 +1565,7 @@ export function liveAction(action,v){
     case 'hkReload':
       if(inMarket()){L.namesRetry=0;HK.failure=false;loadHKNames();paintHKFooter()}
       break
+    case 'stockPage':if(L.paged)turnStockPage(L.paged.page+Number(v));break
     case 'hkStep':turnMarketPage(HK.page+Number(v));break
     case 'hkCancel':HK.cancel();paintHKFooter();break
     case 'hkRerank':return sortMarket(HK.sort.order,true)
@@ -1522,6 +1580,11 @@ export function liveAction(action,v){
         break
       }
       const xs=inMarket()&&!L.hkSide&&HK.count>pageSize?HK.rows:watchOrder(),i=xs.indexOf(L.selected)
+      if(L.paged&&(i+Number(v)<0||i+Number(v)>=xs.length)){
+        const p=L.paged,next=(p.page-1+Number(v)+p.pages)%p.pages
+        const at=Number(v)>0?next*p.size:Math.min((next+1)*p.size,p.codes.length)-1
+        setGroup(L.group,p.codes[at]);break
+      }
       const target=xs[(i+Number(v)+xs.length)%xs.length]
       if(inMarket()&&!L.watch.includes(target))updateMarket(target)
       else select(target)
@@ -1563,8 +1626,9 @@ export function liveAction(action,v){
       return import('./quotedetail.js').then(({showDetails})=>{
         if(epoch!==S.epoch||code!==L.selected||!liveBook())return
         const b=liveBook(),type=assetType(b)
-        showDetails(b,type,extraFields(L.grid,type),selected=>{
-          L.grid[type]=selected
+        showDetails(b,type,extraFields(L.grid,type,selectedHK()),selected=>{
+          if(selected)L.grid[type]=selected
+          else delete L.grid[type]
           saveGrid(L.grid);display()
         },$('#stamp .status-wrap')?.firstChild?.textContent||'',history,()=>watchOrder().map(k=>L.books.get(k)))
       })
@@ -1669,6 +1733,7 @@ export function renderLive(){
   const reset=!!L.index||!!next||!!L.lookup||lookup
   L.index=next
   L.lookup=lookup
+  if(lookup||next)L.paged=null
   finder.rows=[];finder.active=-1
   if(lookup){
     L.group='最近查看';L.detail=true;L.selected=p

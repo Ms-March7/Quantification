@@ -3,7 +3,7 @@ import {defaults,folderKey,personal} from './watchlist.js'
 import {KEY} from './presets.js'
 import {gridKey,pollKey,readPoll} from './watchgrid.js'
 import {choicesKey} from './markettools.js'
-import {starKeys} from './stars.js'
+import {starKeys,fundMarkKey} from './stars.js'
 import {sectionKey,sectionGroup,sectionLabel} from './sections.js'
 import {layoutKey} from './layout.js'
 import {chartLayouts} from './chartprefs.js'
@@ -12,7 +12,7 @@ const scopes=chartLayouts.map(layout=>layout.id)
 const rootKey=k=>'gl.view.'+k
 const blendKey='gl.blend.v1'
 const markets=['cn','hk'],regionKey=k=>blendKey+'.'+k
-const controls=[blendKey,...markets.map(regionKey),sectionKey,'gl.watch',folderKey,'gl.group','gl.period','gl.theme',layoutKey,pollKey,'gl.price',KEY,gridKey,choicesKey,...Object.values(starKeys),...scopes.map(rootKey)]
+const controls=[fundMarkKey,blendKey,...markets.map(regionKey),sectionKey,'gl.watch',folderKey,'gl.group','gl.period','gl.theme',layoutKey,pollKey,'gl.price',KEY,gridKey,choicesKey,...Object.values(starKeys),...scopes.map(rootKey)]
 
 // Read only the named keys that belong to the research desk, never the whole browser profile.
 export function preferences(store){
@@ -28,6 +28,7 @@ export function preferences(store){
   const grid=read(gridKey,null),indices=read(choicesKey,null)
   const stars=Object.fromEntries(Object.entries(starKeys).map(([k,key])=>[k,read(key,[])]))
   const breadth=Object.fromEntries(markets.map(k=>[k,read(regionKey(k),null)]).filter(([,p])=>p))
+  const fundMarks=read(fundMarkKey,null)
   const layout=read(layoutKey,null),sections=read(sectionKey,null),blend=read(blendKey,null)
   if(blend?.full===false)delete blend.full
   let group=store.getItem('gl.group')||'我的自选'
@@ -35,7 +36,7 @@ export function preferences(store){
     const first=sections?.find(r=>r.show&&sectionGroup(r.id))
     group=first?sectionGroup(first.id):'我的自选'
   }
-  return {stars,...(Object.keys(breadth).length?{breadth}:{}),...(blend?{blend}:{}),...(sections?{sections}:{}),...(layout?{layout}:{}),folders:read(folderKey,[]),poll:readPoll(store),...(indices?{indices}:{}),...(grid?{grid}:{}),watch:read('gl.watch',[...defaults]),group,
+  return {stars,...(fundMarks?{fundMarks}:{}),...(Object.keys(breadth).length?{breadth}:{}),...(blend?{blend}:{}),...(sections?{sections}:{}),...(layout?{layout}:{}),folders:read(folderKey,[]),poll:readPoll(store),...(indices?{indices}:{}),...(grid?{grid}:{}),watch:read('gl.watch',[...defaults]),group,
     period:store.getItem('gl.period')||'line',theme:store.getItem('gl.theme')||'light',
     price:read('gl.price',{basis:'raw',marks:true}),plans:read(KEY,[]),charts}
 }
@@ -53,6 +54,7 @@ export function restore(store,next){
     const key=regionKey(k)
     after.set(key,next.breadth?.[k]?JSON.stringify(next.breadth[k]):before.get(key))
   }
+  after.set(fundMarkKey,next.fundMarks?JSON.stringify(next.fundMarks):before.get(fundMarkKey))
   after.set(sectionKey,next.sections?JSON.stringify(next.sections):before.get(sectionKey))
   after.set(layoutKey,next.layout?JSON.stringify(next.layout):before.get(layoutKey))
   after.set(pollKey,next.poll?JSON.stringify(next.poll):before.get(pollKey))
@@ -90,7 +92,7 @@ export async function restoreAll(store,values,watch){
 
 const mib=n=>num(n/1048576,2)+' MiB'
 const size=n=>n>=1048576?mib(n):n>=1024?num(n/1024,1)+' KiB':n+' B'
-const summary=v=>esc(v.watch.length+' 只自选 · '+(v.sections?v.sections.filter(r=>r.show).length+' 个可见栏目 · ':'')+(v.folders?.length?v.folders.length+' 个分组 · ':'')+(v.stars?v.stars.indices.length+' 个星标指数 · '+v.stars.strategies.length+' 个星标策略 · ':'')+(v.indices?v.indices.length+' 个顶部指数 · ':'')+Object.keys(v.charts).length+' 个图表布局 · '+v.plans.length+' 套策略'+(v.blend?' · 多因子配置':''))
+const summary=v=>esc(v.watch.length+' 只自选 · '+(v.sections?v.sections.filter(r=>r.show).length+' 个可见栏目 · ':'')+(v.folders?.length?v.folders.length+' 个分组 · ':'')+(v.fundMarks?.length?v.fundMarks.length+' 个基金收藏 · ':'')+(v.stars?v.stars.indices.length+' 个星标指数 · '+v.stars.strategies.length+' 个星标策略 · ':'')+(v.indices?v.indices.length+' 个顶部指数 · ':'')+Object.keys(v.charts).length+' 个图表布局 · '+v.plans.length+' 套策略'+(v.blend?' · 多因子配置':''))
 const op=(value,label,cls='btn',title='')=>button('storage',value,label,cls,title)
 const line=(name,file,amount)=>`<div class="storage-item"><b>${name}</b><code>${file}</code><span>${amount}</span></div>`
 const post=(action,fields={})=>api('storage',{action,...fields})

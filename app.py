@@ -40,7 +40,7 @@ ASSETS={"/":("index.html","text/html"),"/style.css":("style.css","text/css"),
         "/app.js":("app.js","text/javascript"),"/charts.js":("charts.js","text/javascript"),
         "/mark.svg":("mark.svg","image/svg+xml")}
 for script in ("ui","dashboard","cases","live","settings","livechart","pool","strategies","presets","rights","plots","technicals","panels","chartprefs","viewport","storage","watchlist","watchgrid","hkmarket","indexboard","markettools","stars","starred","matcher","quickfind","preferences","folders","studies","layout","quoteclock","sparkline","alerts","alertpanel","sections","library","single","diagnostics",
-               "national","fundflow","disclosures","rotation","stability","factorlab","volume","quotedetail","valuation","valuegroup","blend","blendview","breadth"):
+               "national","fundflow","disclosures","rotation","stability","factorlab","volume","quotedetail","valuation","valuegroup","blend","blendview","breadth","stocktree","seats","fundroom","capital","insight"):
     ASSETS[f"/{script}.js"]=(script+".js","text/javascript")
 ASSETS["/strategies.css"]=("strategies.css","text/css")
 ASSETS["/workspace.css"]=("workspace.css","text/css")
@@ -53,6 +53,8 @@ ASSETS["/invest.css"]=("invest.css","text/css")
 ASSETS["/desktools.css"]=("desktools.css","text/css")
 ASSETS["/research.css"]=("research.css","text/css")
 ASSETS["/blend.css"]=("blend.css","text/css")
+for sheet in ("stocktree","finance","seats","discovery"):
+    ASSETS[f"/{sheet}.css"]=(sheet+".css","text/css")
 APP="guanlan-local-1"
 work=threading.RLock()  # Historical calculations and publication of a new daily snapshot.
 settings_lock=threading.RLock()  # Watchlists and preferences never wait for portfolio calculations.
@@ -90,6 +92,7 @@ def info():
                    pool=not bool(pools & missing),cases=not missing,replay=not missing,live=True)
     return dict(app=APP,start=FIRST,end=end,referenceEnd=ASOF,settings=Settings(end=end).dump(),available=available,missing=len(missing),historyIssue=issue,
                 models=MODELS | FACTORS,volumeFactors=factor_lab.RULES,blend=blend.info(),breadth={k:breadth.info(k) for k in breadth.MARKETS},quoteDetails=True,valuationHistory=True,disclosedPB=True,shortSeries=short_series,replayRanges=replay_ranges,allocations=rotation.METHODS,trends=MODELS,factors=FACTORS,filters=FILTERS,flows=FLOWS,scopes=SCOPES,
+                fundCenter=True,capitalFlow=True,stockTree=True,seatWatch=True,reportDepth=financials.DETAIL_PERIODS,
                 symbols=symbols,universe=universe(),groups=watchlists(),hkStocks=hk_stocks(),
                 library=instruments.directory(),benchmarks=list(benchmarks.catalog().values()),fundsAsOf=benchmarks.ASOF,series=count,bars=bars,storage=usage())
 
@@ -212,7 +215,7 @@ class LocalHTTP(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version="Guanlan/5"
+    server_version="Guanlan/6"
     sys_version=""
     def log_message(self,*args):
         pass
@@ -277,6 +280,32 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"app":APP,"end":ASOF})
             if path=="/api/info":
                 return self.reply(info())
+            if path=="/api/stock-tree":
+                from research import stocktree
+                if q:
+                    raise ValueError("分类目录无查询参数")
+                return self.reply(stocktree.directory())
+            if path in {"/api/funds","/api/fund-changes","/api/fund-history","/api/capital-flow","/api/seats"}:
+                keys={"/api/funds":{"kind"},"/api/fund-changes":set(),"/api/fund-history":{"code"},
+                      "/api/capital-flow":{"code"},"/api/seats":{"date","code"}}
+                if set(q)-keys[path] or any(len(row)!=1 for row in q.values()):
+                    raise ValueError("查询参数有误")
+                code=q.get("code",[""])[0]
+                try:
+                    if path=="/api/seats":
+                        from research import seats
+                        return self.reply(seats.board(q.get("date",[""])[0],code))
+                    if path=="/api/capital-flow":
+                        from research import capital
+                        return self.reply(capital.history(code))
+                    from research import fundroom
+                    if path=="/api/funds":
+                        return self.reply(fundroom.directory(q.get("kind",["otc"])[0]))
+                    if path=="/api/fund-changes":
+                        return self.reply(fundroom.changes())
+                    return self.reply(fundroom.history(code))
+                except (LookupError,OSError):
+                    return self.reply({"error":"暂时无法取得公开数据，请稍后重试"},502)
             if path=="/api/fundamentals":
                 return self.reply(fundamentals.update.status())
             if path=="/api/breadth":
@@ -303,12 +332,15 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply({"error":"暂时无法核对这个指标的交易日与估值，请稍后再试"},502)
             if path=="/api/financials":
                 params=parse_qs(url.query,keep_blank_values=True,max_num_fields=2)
-                if set(params)!={"code"} or len(params["code"])!=1:
+                if (set(params)-{"code","depth"} or len(params.get("code",[]))!=1 or
+                        "depth" in params and params["depth"]!=["long"]):
                     raise ValueError("请选择一只股票")
                 code=params["code"][0]
                 if not financials.valid(code):
-                    raise ValueError("财务报表仅支持沪深股票和港股")
+                    raise ValueError("财务报表仅支持沪深北股票和港股")
                 try:
+                    if "depth" in params:
+                        return self.reply(financials.financials(code,expanded=True))
                     return self.reply(financials.financials(code))
                 except (OSError,ValueError,TypeError,LookupError,ArithmeticError):
                     return self.reply({"error":"暂时无法核对已披露报表，请稍后再试"},502)
@@ -595,12 +627,12 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port",type=int,help="指定本机端口，默认 8765")
     parser.add_argument("--open",action="store_true",help="打开本地研究界面")
-    parser.add_argument("--view",choices=("live","etf","national","strategies","factors","blend","pool","test","replay","cases"))
+    parser.add_argument("--view",choices=("live","etf","funds","flow","seats","national","strategies","factors","blend","pool","test","replay","cases"))
     args=parser.parse_args()
-    view={"factors":"strategies/factors/relvol","blend":"strategies/blend"}.get(args.view,args.view)
+    view={"flow":"strategies/flow","seats":"strategies/seats","factors":"strategies/factors/relvol","blend":"strategies/blend"}.get(args.view,args.view)
     # A desktop upgrade must not stop an older session or drop a pending backtest.
     # Bind the alternate port only when the previous version owns the default one.
-    ports=(8765,8766) if args.port is None and args.open else (8765 if args.port is None else args.port,)
+    ports=(8765,8766,8767) if args.port is None and args.open else (8765 if args.port is None else args.port,)
     for port in ports:
         try:
             http=LocalHTTP(port)
@@ -612,8 +644,8 @@ def main():
                 if args.open:
                     webbrowser.open(f"http://127.0.0.1:{port}/"+("#"+view if view else ""))
                 return
-            if version in ("Guanlan/1","Guanlan/2","Guanlan/3","Guanlan/4") and port!=ports[-1]:
-                print("旧版研究台仍在运行，保留原会话。新版使用本机端口 8766。")
+            if version in ("Guanlan/1","Guanlan/2","Guanlan/3","Guanlan/4","Guanlan/5") and port!=ports[-1]:
+                print(f"端口 {port} 的旧版研究台仍在运行，保留原会话。")
                 continue
             raise SystemExit(f"端口 {port} 已被占用。请指定其他 --port 或保存回测后关闭旧服务。")
     launch=address+("#"+view if view else "")

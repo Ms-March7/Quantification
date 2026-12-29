@@ -17,6 +17,40 @@ export function moveItem(list,id,step){
   return copy
 }
 export const starKeys={indices:'gl.stars.indices',strategies:'gl.stars.strategies'}
+// Fund share codes can match a stock code. Store market-qualified IDs and a
+// short display label so opening the star drawer does not download a NAV file.
+export const fundMarkKey='gl.funds.stars.v1'
+export function readFundMarks(store){
+  let rows
+  try{rows=JSON.parse((store||localStorage).getItem(fundMarkKey)||'[]')}
+  catch{return []}
+  const names=new Map()
+  if(Array.isArray(rows))for(const pair of rows){
+    if(!Array.isArray(pair)||pair.length!==2)continue
+    const [key,name]=pair
+    if(typeof key==='string'&&/^(?:otc|lof)\/\d{6}$/.test(key)&&typeof name==='string'&&name.trim()&&name.length<=120)names.set(key,name)
+  }
+  return [...names]
+}
+export function saveFundMarks(rows,store){
+  try{(store||localStorage).setItem(fundMarkKey,JSON.stringify(rows))}
+  catch{throw Error('基金收藏未保存，请检查本地存储')}
+  if(!store)window.dispatchEvent(new Event('gl-fund-marks'))
+}
+export function markFund(key,name,active,at,store){
+  if(!/^(?:otc|lof)\/\d{6}$/.test(key)||!name)return
+  const rows=readFundMarks(store),i=rows.findIndex(([id])=>id===key)
+  if(i<0&&active)rows.splice(at??rows.length,0,[key,name.slice(0,120)])
+  else if(i>=0&&!active)rows.splice(i,1)
+  else return
+  saveFundMarks(rows,store)
+}
+export function orderFundMarks(next,store){
+  const current=new Map(readFundMarks(store))
+  const ids=mergeOrder([...current.keys()],next)
+  saveFundMarks(ids.map(id=>[id,current.get(id)]),store)
+}
+
 export class StarList{
   constructor(key,store){
     this.key=key

@@ -35,7 +35,7 @@ def classify(code, name, ref, category="", active=False):
     if category.startswith("F12") or code.startswith("1") and "债" in name:
         return "债券"
     if category in {"F113", "F131"} or re.search(
-            "恒生|恒指|港股|沪港深|沪深港|中概|中韩|港通|纳指|纳斯|日经|沙特|德国|巴西|亚太|美股|美国|海外|标普(?!红利)", name):
+            "恒生|恒指|香港|港股|沪港深|沪深港|中概|中韩|港通|纳指|纳斯|日经|沙特|德国|巴西|亚太|美股|美国|海外|标普(?!红利|A股)", name):
         return "跨境"
     if re.search("红利|股息|低波|质量|现金流|价值|成长|基本面|增强策略|等权|低估|高息|回购", name):
         return "风格策略"
@@ -116,10 +116,11 @@ def publish(filename, header, rows):
     draft.replace(p)
 
 
-def save(library, stocks):
+def save(library, stocks, products):
     if not stocks or any(r[0] > library[0][0] for r in stocks):
         raise ValueError("成分日期晚于基金目录，请核对来源")
-    publish("etf-library.csv", "date,code,name,kind,manager,reference", library)
+    from tools.refresh_funds import save as save_funds
+    save_funds(library, products)
     names, groups = {}, {}
     for date, symbol, code, name in stocks:
         names.setdefault(code, name)
@@ -143,10 +144,12 @@ def main():
     parser.add_argument("--write", action="store_true", help="核对通过后更新目录")
     args = parser.parse_args()
     meta = json.loads(fetch(META, referer=SZ_PAGE, compressed=True))[0]["metadata"]
-    library = funds(json.loads(fetch(SH, referer=SH_PAGE, compressed=True))["result"],
-                    fetch(SZ, referer=SZ_PAGE), meta["subname"])
+    sh = json.loads(fetch(SH, referer=SH_PAGE, compressed=True))["result"]
+    library = funds(sh, fetch(SZ, referer=SZ_PAGE), meta["subname"])
     if int(meta["recordcount"]) != sum(r[1].startswith("1") for r in library):
         raise ValueError("深市产品数与目录不符")
+    from tools.refresh_funds import listing
+    products = listing(sh, library)
     targets = set(json.loads((DATA/"index-members.json").read_bytes())["indices"])
     stocks = []
     with (DATA/"indices.csv").open(encoding="utf-8-sig") as fp:
@@ -163,7 +166,7 @@ def main():
         raise ValueError("成分覆盖缺失")
     print(library[0][0], "ETF", len(library), "指数", len(targets), "成分记录", len(stocks))
     if args.write:
-        save(library, stocks)
+        save(library, stocks, products)
 
 
 if __name__ == "__main__":

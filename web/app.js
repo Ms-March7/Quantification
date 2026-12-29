@@ -7,7 +7,7 @@ import {showQuickFind} from './quickfind.js'
 import {initializeWatch,syncWatch,matchSecurity,activeFolder,starName,renderLive,liveAction,liveChange,addTicker,suggestions,preferredPeriod,matchNames,loadMatchNames} from './live.js'
 import {renderTest,renderTab,renderOrders,redrawEquity,shiftScan} from './dashboard.js'
 
-const pages={national:['target','国家队动向'],etf:['funds','ETF 库'],live:['pulse','行情看板'],pool:['filter','预选池'],strategies:['layers','策略库'],test:['chart','策略回测'],replay:['bars','个股复盘'],cases:['book','案例核验']}
+const pages={funds:['book','基金库'],national:['target','国家队动向'],etf:['funds','ETF 库'],live:['pulse','行情看板'],pool:['filter','预选池'],strategies:['layers','策略库'],test:['chart','策略回测'],replay:['bars','个股复盘'],cases:['book','案例核验']}
 const theme=document.documentElement.classList
 if(!globalThis.GuanlanMobile)theme.add('desktop')
 const systemTheme=window.matchMedia('(prefers-color-scheme: dark)')
@@ -24,15 +24,17 @@ S.theme=theme.contains('dark')?'dark':'light'
 try{setTheme(localStorage.getItem('gl.theme'),false)}catch{}
 systemTheme.addEventListener?.('change',()=>{if(S.theme==='system')setTheme('system',false)})
 function headers(){
-  const primary={live:'行情',...S.info.mobile?{}:{etf:'ETF 库',national:'国家队动向'},pool:'预选池',strategies:'策略库',test:'回测'}
-  if(!S.info.mobile&&!Object.hasOwn(primary,S.page))primary[S.page]=pages[S.page][1]
-  css($('#nav'),Object.entries(primary).map(([key,label])=>`<button data-a="page" data-v="${key}" class="${S.page===key?'active':''}" ${S.page===key?'aria-current="page"':''}>${icon(pages[key][0],19)}${label}</button>`).join(''))
+  const primary={live:'行情',...S.info.mobile?{}:{etf:'ETF 库',...S.info.fundCenter?{funds:'基金库'}:{}},pool:'预选池',strategies:'策略库',test:'回测'}
+  const current=S.page==='national'?'strategies':S.page
+  if(!S.info.mobile&&!Object.hasOwn(primary,current))primary[current]=pages[current][1]
+  css($('#nav'),Object.entries(primary).map(([key,label])=>`<button data-a="page" data-v="${key}" class="${current===key?'active':''}" ${current===key?'aria-current="page"':''}>${icon(pages[key][0],19)}${label}</button>`).join(''))
   const starred=S.info.mobile?'':button('starred','',icon('star',17)+'<span>已标星</span>','star-hub','已标星 · 查看与排序')
   const find=S.info.mobile?'':button('quickFind','',icon('search',16)+'<span>全局搜索</span><kbd>Ctrl K</kbd>','find-open','搜索证券、指数、策略或功能 · Ctrl K 或 /')
   const settings=S.info.mobile?'':button('preferences','',icon('gear',17)+'<span>设置</span>','settings-open','设置 · Ctrl + ,')
   css($('#tools'),find+starred+button('theme','',icon(theme.contains('dark')?'sun':'moon',19),'iconbtn','切换明暗主题')+
     settings+button('more','',icon('menu',20),'iconbtn more-btn','更多功能'))
-  document.title=pages[S.page][1]+' · 观澜'
+  const sub=S.page==='strategies'&&({flow:'主力资金流向',seats:'游资观察'})[location.hash.split('/')[1]]
+  document.title=(sub||pages[S.page][1])+' · 观澜'
   document.body.dataset.page=S.page
 }
 export function more(){
@@ -57,7 +59,7 @@ function showError(e){
   main().innerHTML=`<section class="loading"><h2>暂时不能显示本页</h2><p>${esc(e.message)}</p>${button('reload','','重新加载','btn')}</section>`
 }
 function clear(){
-  S.disposePage?.();S.disposePage=S.refreshLibrary=S.refreshSingle=S.refreshPoolStars=null
+  S.disposePage?.();S.disposePage=S.refreshLibrary=S.refreshSingle=S.refreshPoolStars=S.refreshFundStars=null
   S.stopViewer?.();S.stopPlot?.();S.stopLive?.();S.stopViewer=S.stopPlot=S.stopLive=null
   S.epoch=(S.epoch||0)+1
 }
@@ -86,11 +88,28 @@ async function paint(){
     if(S.page==='live'){renderLive();return}
     if(!S.info.mobile){
       const [,route,code,model,window]=location.hash.split('/')
-      if((S.page==='national'||S.page==='test'&&route==='rotation')&&!S.info.allocations||
+      if(S.page==='funds'&&!S.info.fundCenter||
+          S.page==='strategies'&&(route==='flow'&&!S.info.capitalFlow||route==='seats'&&!S.info.seatWatch)||
+          (S.page==='national'||S.page==='test'&&route==='rotation')&&!S.info.allocations||
           S.page==='strategies'&&route==='blend'&&!S.info.blend||
           S.page==='strategies'&&route==='factors'&&!S.info.volumeFactors){
         main().innerHTML='<section class="panel fresh-setup"><h2>当前服务仍是旧版</h2><p>双击「启动研究台」即可另开新版，当前回测会保留。如需关闭旧服务，请先导出回测。</p>'+
           button('stop','','停止旧服务','btn')+button('page','live','返回行情','link')+'</section>'
+        return
+      }
+      if(S.page==='funds'){
+        const view=await import('./fundroom.js')
+        if(epoch===S.epoch)await view.renderFunds(route,code,go)
+        return
+      }
+      if(S.page==='strategies'&&route==='flow'){
+        const view=await import('./capital.js')
+        if(epoch===S.epoch)await view.renderCapital(code,go)
+        return
+      }
+      if(S.page==='strategies'&&route==='seats'){
+        const view=await import('./seats.js')
+        if(epoch===S.epoch)await view.renderSeats(code,go)
         return
       }
       if(S.page==='strategies'&&route==='blend'){
@@ -179,7 +198,7 @@ function navigate(event){
     handle(tools[tab],['settings','compare','alerts'].includes(tab)?code:'').catch(e=>notify(e.message))
     return
   }
-  const page=Object.hasOwn(pages,tab)&&(!S.info.mobile||!['etf','national'].includes(tab))?tab:'live'
+  const page=Object.hasOwn(pages,tab)&&(!S.info.mobile||!['etf','national','funds'].includes(tab))?tab:'live'
   if($('#drawer').open)$('#drawer').close()
   if(page==='replay'&&S.info.symbols[code]&&code!=='hs300'){
     S.code=code;S.date=/^\d{4}-\d{2}-\d{2}$/.test(day||'')?day:S.info.end
@@ -285,7 +304,7 @@ async function handle(a,v,b){
     return go(v+'/one/'+code+'/'+model)
   }
   if(a==='starred')return showStars(v)
-  if(['indexStar','strategyStar','watchStar'].includes(a)||a==='saveResult'&&!activeFolder()&&personal.codes.includes(v))
+  if(['indexStar','strategyStar','watchStar','fundStar'].includes(a)||a==='saveResult'&&!activeFolder()&&personal.codes.includes(v))
     return toggleStar(a,v)
   if(a==='more'){more();return}
   if(a==='storage')return (await import('./storage.js')).storageAction(v,b)
@@ -295,7 +314,7 @@ async function handle(a,v,b){
       const focus=S.page==='live'?matchSecurity()?.code:
         ['etf','national'].includes(S.page)||location.hash.startsWith('#pool/industry')||location.hash.includes('/one/')?S.assetCode:null
       if(v==='etf'&&S.info.library?.funds[focus])return go('etf/'+focus)
-      if((v==='strategies'||v==='test')&&valid(focus)){
+      if(v==='test'&&valid(focus)){
         const model=S.assetCode===focus?S.assetModel:null
         return go(v+'/one/'+focus+(model?'/'+model:''))
       }
@@ -406,7 +425,7 @@ document.addEventListener('change',async e=>{
   const {id,value:v}=e.target
   if(id==='planImport')return (await import('./presets.js')).importPlan(e.target.files?.[0])
   if(id==='showHK'&&S.page==='live')return liveChange(id,e.target.checked)
-  if(id==='hkPage'&&S.page==='live')return liveChange(id,v)
+  if(['hkPage','stockPage'].includes(id)&&S.page==='live')return liveChange(id,v)
   if(id==='poolSort'&&S.page==='pool')(await import('./pool.js')).poolAction('poolSort',v)
   else if(['quickDelay','detailDelay','delay','basis','minute','compactMetric','idxSection','etfOrder'].includes(id)&&S.page==='live')liveChange(id,v)
   else if(id==='result'){S.filter=v;S.tablePage=0;renderOrders()}
@@ -439,6 +458,10 @@ async function boot(){
     const [info]=await Promise.all([api('info'),initializeWatch()])
     S.info=info
     if(info.allocations&&$('#researchStyle'))$('#researchStyle').href='/research.css'
+    if(info.fundCenter)for(const key of ['discovery','finance','stocktree','seats']){
+      const sheet=$('#'+key+'Style')
+      if(sheet)sheet.href='/'+key+'.css'
+    }
     if(!info.mobile){setupStars(info);initLayout()}
     S.params=S.info.settings;S.lastStudy=S.params
     S.info.available??={live:true,strategies:true,pool:true,replay:true,test:true,cases:true}

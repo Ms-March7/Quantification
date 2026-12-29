@@ -51,7 +51,9 @@
 
 ### ETF 库与行业选股
 
-[场内基金名录](../etf-library.csv)由[上交所基金列表](https://etf.sse.com.cn/fundlist/)与[深交所 ETF 列表](https://www.szse.cn/market/product/list/etfList/index.html)整理。截至 2026-12-25 共 1,762 只，沪市 976 只，深市 786 只。保留代码、名称、管理人和来源中的参考信息。类型标签根据目录和名称归纳，部分产品可能同时具有多个特征。名录可以包含增强和主动产品。基金与指数的直接跳转只使用上面的 498 条对照关系，不从简称或参考字段自动推断。
+[场内基金名录](../etf-library.csv)由[上交所基金列表](https://etf.sse.com.cn/fundlist/)与[深交所 ETF 列表](https://www.szse.cn/market/product/list/etfList/index.html)整理。截至 2026-12-29 共 1,766 只，沪市 979 只，深市 787 只。保留代码、名称、管理人和来源中的参考信息。类型标签根据目录和名称归纳，部分产品可能同时具有多个特征。名录可以包含增强和主动产品。基金与指数的直接跳转只使用上面的 498 条对照关系，不从简称或参考字段自动推断。
+
+[场内交易标记](../fund-products.json)与 ETF 目录使用相同日期。T+0 / T+1 仅表示当天在二级市场买入后最早可卖时间。归类参考[上交所交易规则](https://www.sse.com.cn/lawandrules/sselawsrules2025/trade/universal/c/c_20260424_10816492.shtml)、[上交所 ETF 问答](https://www.sse.com.cn/assortment/fund/etf/question/c/c_20240118_5734755.shtml)与[深交所交易规则第 3.1.5 条](https://docs.static.szse.cn/www/lawrules/rule/trade/current/W020260424690713155663.pdf#page=8)。沪市按交易所产品类别区分，深市名录缺少逐只回转字段，使用[核对过的代码表](../../tools/refresh_funds.py)。含港股的沪港深股票组合不能仅凭名称归为跨境 T+0。交易前请核对当期公告。
 
 [指数成分](../index-members.json)按指数分别记录日期和代码，证券名称只存一份。2026-12-25 版本覆盖 64 个指数、23,934 条成分关系、5,460 个不同代码。暂不含北证 50、恒生指数、恒生科技和恒生国企。成分中的北交所、B 股等未支持行情的代码只展示名单。成分变更、指数权重、基金实际持仓与权重需另查相应日期的披露。
 
@@ -59,7 +61,13 @@
 - [588170 产品资料](https://www.chinaamc.com/upload/resources/file/2026/03/23/2f7ea2d1d4ce40cab8c16c9d7882063d.pdf#page=1)与[950125 样本表](https://oss-ch.csindex.com.cn/static/html/csindex/public/uploads/file/autofile/cons/950125cons.xls)
 - [159995 所跟踪的国证芯片指数样本](https://www.cnindex.com.cn/sample-detail/download?indexcode=980017&date=)
 
-样本下载链接通常返回最新一期。运行应用直接使用仓库中的日期版本，打开选股页时按指数读取。维护者可在备有 `openpyxl` 和 `xlrd` 的环境中执行 `python -B -m tools.refresh_library` 联网核对，确认后追加 `--write` 更新两份名录。直接跟踪关系需另行核对。桌面应用本身不依赖这些表格解析包。
+样本下载链接通常返回最新一期。运行应用直接使用仓库中的日期版本，打开选股页时按指数读取。维护者可在备有 `openpyxl` 和 `xlrd` 的环境中执行 `python -B -m tools.refresh_library` 联网核对，确认后追加 `--write` 更新 ETF、LOF、交易标记和指数成分。若只更新基金名录，可运行 `python -B -m tools.refresh_funds` 核对后追加 `--write`，仅需 `openpyxl`。直接跟踪关系需另行核对。桌面应用本身不依赖这些表格解析包。
+
+### 基金净值与场内 LOF
+
+[基金库](../../research/fundroom.py)使用[天天基金开放式基金净值](https://fund.eastmoney.com/fund.html)和[货币基金数据](https://fund.eastmoney.com/data/hbxfundranking.html)，按份额代码统计。先剔除 ETF，再按沪深交易所名录单列 403 只 LOF。场外列表包括符合条件的 ETF 联接基金。货币类按实际披露方式区分万份收益、七日年化和浮动净值。行情价格和披露净值可能分属不同日期。每日目录切换时，若超过四分之一的记录缺少日涨幅，列表显示后会按需读取[开放式基金排行](https://fund.eastmoney.com/data/fundranking.html)。仅在份额代码、净值日、单位净值和已有累计净值一致时补入日涨幅。历史详情也按同样的条件核对。
+
+历史曲线结合基金详情与近期净值表，样例见[招商中证白酒指数 A](https://fund.eastmoney.com/161725.html)及[天弘余额宝](https://fund.eastmoney.com/000198.html)。[收益计算](../../web/fundroom.js)在普通日期使用相邻净值比，遇分红、折算或比值与披露涨幅不符时优先采用披露涨幅。数据不足时不计算区间收益和回撤。净值表、走势及分单明细使用有容量上限的内存缓存，未作为历史因子入库。
 
 ### ETF 份额与公开持仓
 
@@ -69,6 +77,8 @@
 - [持有人与政策事件索引](../../web/disclosures.js)逐条列出公告原文和日期。11 只宽基的具名份额对应 2025-12-31，2026-06-30 栏为整只基金份额。[嘉实中证 500 ETF 年报第 71 页](https://static.cninfo.com.cn/finalpage/2026-03-30/1225041540.PDF#page=71)列明中央汇金投资持有 2,310,720,380 份，占上市总份额 44.32%。汇金资管未列入前十名，留空处理。[中报第 58 页](https://static.cninfo.com.cn/finalpage/2026-08-31/1225528258.PDF#page=58)披露的是全基金份额变动。另收录 [159516 年报](https://static.cninfo.com.cn/finalpage/2026-03-30/1225039429.PDF#page=68)、[588170 年报](https://www.sse.com.cn/disclosure/fund/announcement/c/new/2026-03-31/588170_20260331_A4Q5.pdf#page=47) 和 [159995 年报](https://static.cninfo.com.cn/finalpage/2026-03-31/1225053744.PDF#page=60)。[公开消息](../../research/officials.py)按关键词查阅三家机构页面，可能漏报、重复或转引。
 
 ### 公司名称和股票行情
+
+[分类选股](../../research/stocktree.py)如本地全 A 名单完整且晚于内置快照，则优先使用本地名单。[内置名单](../stock-tree.json)截至 2026-12-25 共 5,585 只，按东方财富板块名称分为 128 个细分行业，再归入 31 个浏览大类。指数分支只保留可匹配的 A 股。沪深注册地区来自 2026-12-29 的交易所名单，北交所和未匹配记录留空。维护者完成全 A 更新后，使用 [沪深上市公司目录](../../research/cn_directory.py)对应的文件运行 `python -B -m tools.refresh_stocktree --sh SSE.json --sz SZSE.xlsx --date YYYY-MM-DD`。传入日期为地区名单采集日，行业与证券名单日期从本地库读取。
 
 **沪深名称**　按需读取[上交所股票名单](https://www.sse.com.cn/assortment/stock/list/share/)、[深交所股票列表](https://www.szse.cn/market/product/stock/list/index.html)的简称与公司全称，使用[巨潮资讯股票表](https://www.cninfo.com.cn/new/data/szse_stock.json)补充简称及拼音首字母。拼音表独立加载，沪深中文名单可先返回。独立读取两市数据，缺失时优先沿用本次服务中该市场的上次名单。部分别名、拼音或全称可能缺失。搜索在浏览器内匹配，不把输入的文字发往行情源。当前未纳入北交所个股。
 
@@ -99,11 +109,16 @@
 - [百度股市通港股指标趋势](https://gushitong.baidu.com/stock/hk-02513)按指标读取近三年的市盈率（TTM）、静态市盈率、市净率或市现率。核对代码、指标名称和窗口，仅与腾讯港股不复权日 K 线有成交的日期配对。行情日缺值保留空白，剔除周末和休市日的重复读数。抽查中五年序列存在隔日采样，暂不采用。港股市现率沿用来源定义。
 - 当[港股行情](https://quote.eastmoney.com/hk/02513.html)与历史口径不一致时，两者保留各自来源、日期和数值，盘中数值不进入历史分位。图表与当前列表的统计口径见[计算方法](../../docs/method.md#个股估值走势)。
 
-[财务摘要](../../research/financials.py)按需读取东方财富 [沪深财务分析](https://emweb.securities.eastmoney.com/PC_HSF10/NewFinanceAnalysis/Index?code=SH688825&type=web) 和[港股资料](https://quote.eastmoney.com/hk/00700.html)。最多展示最近 13 期，按证券代码、报告起止日和币种核对。沪深使用 `RPT_F10_FINANCE_MAINFINADATA`，以公告日期排除未发布记录。归母利润、扣非归母利润、收入与经营现金流按各自的累计报表计算近十二个月合计。分母为正且报价日期不早于最新报告的公告日期时，才显示对应的滚动 PE、扣非 PE、PS 或 PCF。同期对比复用这些报表，按起止日期精确匹配。
+[财务分析](../../research/financials.py)按需读取东方财富 [沪深财务分析](https://emweb.securities.eastmoney.com/PC_HSF10/NewFinanceAnalysis/Index?code=SH688825&type=web) 和[港股资料](https://quote.eastmoney.com/hk/00700.html)。个股详情最多请求最近 52 期，多股对比最多请求最近 13 期。按证券代码、报告起止日和币种核对。沪深使用 `RPT_F10_FINANCE_MAINFINADATA`，以公告日期排除未发布记录。归母利润、扣非归母利润、收入与经营现金流按各自的累计报表计算近十二个月合计。分母为正且报价日期不早于最新报告的公告日期时，才显示对应的滚动 PE、扣非 PE、PS 或 PCF。同期对比复用这些报表，按起止日期精确匹配。
 
 港股指标源 `RPT_HKF10_FN_MAININDICATOR` 的交易币种不能代替报表原币。收入、归母利润及基本每股收益使用 `RPT_HKF10_FN_INCOME` 对应期间原币数值。缺失币种只显示比率。无法核对的每股数据和现金流省略。财务信息仅供当下阅读，可能发生追溯修订。近期股本、股息率、阶段涨幅和 52 周高低点来自腾讯行情，历史不足且能从本地日线或已打开的日 K 核实时，缺失的回报窗口留空。
 
 [量价研究](../../research/price_volume.py)基于行情日线，无需同花顺账号。公开产品示例来自同花顺网页，项目未接入需账号授权的 [iFinD 接口](https://quantapi.51ifind.com/gwstatic/static/ds_web/quantapi-web/help-center/manual.html)。方法背景可查阅 [Amihud 的价格冲击研究](https://www.cis.upenn.edu/~mkearns/finread/amihud.pdf)、[Lee 与 Swaminathan 的量价研究](https://onlinelibrary.wiley.com/doi/10.1111/0022-1082.00280)以及 [Alphalens 的截面检验说明](https://alphalens.ml4trading.io/api-reference)。实际窗口、交易限制与排序方向按[本项目方法](../../docs/method.md)执行。
+
+### 分单资金和龙虎榜
+
+- [分单资金](../../research/capital.py)读取[东方财富个股资金流向](https://data.eastmoney.com/zjlx/603986.html)的沪深 A 股日数据。主力净额按超大单与大单净额合计核对。若主源不可用，尝试[证券之星](https://stock.quote.stockstar.com/capital_603986.shtml)的最近 10 日，按交易日匹配本地或腾讯不复权收盘价。备源展示精度有限，净额与占比相加可能有舍入差。整段使用同一资金来源。
+- [游资观察](../../research/seats.py)使用[东方财富龙虎榜](https://data.eastmoney.com/stock/tradedetail.html)的上榜明细和买卖席位。单日与多日记录分开统计。活跃营业部按披露的单日覆盖股票数排序，剔除非营业部席位及金额口径冲突的记录。公开榜单只覆盖触发披露条件的交易，无法据此推定交易者身份。上述数据不参与历史回测。
 
 ### 多因子历史数据
 

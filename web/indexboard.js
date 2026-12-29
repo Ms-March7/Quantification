@@ -72,6 +72,13 @@ function reveal(box,row){
   if(a.top<b.top||a.bottom>b.bottom)box.scrollTop+=a.top-b.top-(b.height-a.height)/2
   if(a.left<b.left||a.right>b.right)box.scrollLeft+=a.left-b.left-(b.width-a.width)/2
 }
+// Same-snapshot position inside today's high/low. Never infer an intraday path.
+export function sessionRange(book){
+  if(!book||book.delayed||![book.high,book.low,book.last].every(Number.isFinite))return null
+  const {high,low,last}=book
+  if(low<=0||high<=low||last<low||last>high)return null
+  return Math.round((last-low)/(high-low)*100)
+}
 export function marketStrip(el,rows,quotes,selected,closes,revealId){
   const map=new Map(quotes.map(b=>[b.code,b]))
   const n=rows.length
@@ -92,10 +99,13 @@ export function marketStrip(el,rows,quotes,selected,closes,revealId){
   update(el,rows.map(i=>{
     const b=map.get(i.symbol)||closes.get(i.symbol)?.book,move=pct(b)
     const unavailable=!b&&closes.get(i.symbol)?.failed
-    const hint=i.name+' '+symbolText(i)+titleAt(b)+(unavailable?' · 收盘数据暂缺':'')+' · 查看走势和对应 ETF'
     const dated=i.mode==='daily'||b?.quote_at&&b.quote_at.slice(0,10)!==newest
+    const level=dated||quoteIssue(b)||i.name.length>6?null:sessionRange(b)
+    const gauge=level==null?'':`<i aria-hidden="true" class="ix-range ${tone(move)}" style="--level:${level}%"></i>`
+    const description=level==null?'':` · 日内低点 ${num(b.low)}　高点 ${num(b.high)} · 圆点表示最新点位在高低区间的位置`
+    const hint=i.name+' '+symbolText(i)+titleAt(b)+(unavailable?' · 收盘数据暂缺':'')+description+' · 查看走势和对应 ETF'
     return `<button class="ix-tile" data-a="openIndex" data-v="${i.symbol}" aria-current="${selected===i.symbol}" title="${esc(hint)}">
-      <span><span>${esc(i.name)}</span>${dated?'<em class="daily-label">'+(b?.quote_at?.slice(5,10)||(unavailable?'暂缺':'收盘'))+'</em>':quoteIssue(b)||b?.delayed?'<em>待核</em>':''}</span>
+      <span><span>${esc(i.name)}</span>${gauge}${dated?'<em class="daily-label">'+(b?.quote_at?.slice(5,10)||(unavailable?'暂缺':'收盘'))+'</em>':quoteIssue(b)||b?.delayed?'<em>待核</em>':''}</span>
       <b class="${tone(move)}">${priceText(b)}</b><small class="${tone(move)}">${pctText(move)}</small></button>`
   }).join(''))
   if(focus)reveal(el,el.querySelector('[data-v="'+focus+'"]'))

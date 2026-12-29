@@ -25,7 +25,7 @@ export const labels={
   ret5:'5 日涨幅',ret10:'10 日涨幅',ret20:'20 日涨幅',ret60:'60 日涨幅',ret180:'180 日涨幅',ytd:'今年以来'
 }
 const tips={
-  pe:'滚动市盈率 · 最近四个季度',pb:'市净率',pe_dynamic:'动态市盈率 · 沪深',pe_static:'静态市盈率',
+  pe:'滚动市盈率 · 最近四个季度',pb:'市净率',pe_dynamic:'动态市盈率 · 行情源动态口径',pe_static:'静态市盈率 · 最近年报',
   volume:'成交股数或基金份数，沪深每手按 100 股或份折算',amount:'沪深为人民币，港股为港元',
   market_cap:'股票总市值，场内基金显示份额市值',float_cap:'流通市值，港股以港元计',
   quote_at:'来源时间 · 东八区',shares:'总股本，ETF 显示基金份数',float_shares:'沪深流通股本，港股指港股股数',
@@ -33,9 +33,9 @@ const tips={
   imbalance:'五档买卖委托量差额占比',order_diff:'五档委买手数减委卖手数',spread:'卖一价减买一价'
 }
 const presets={
-  overview:['price','change','move','amount','volume','turnover','pe','pb','market_cap','ratio','amplitude'],
+  overview:['price','change','amount','turnover','pe_dynamic','pe','pb','market_cap','volume','move','ratio','amplitude'],
   activity:['price','change','amount','volume','turnover','ratio','amplitude','open','high','low','prev','average'],
-  value:['price','change','pe','pb','market_cap','float_cap','dividend_yield','pe_dynamic','pe_static','shares','float_shares','turnover','amount']
+  value:['price','change','pe_dynamic','pe','pe_static','pb','market_cap','float_cap','dividend_yield','shares','float_shares','turnover','amount']
 }
 const modes={overview:'综合',activity:'量价',value:'估值',custom:'自定义'}
 const sets={
@@ -49,15 +49,15 @@ const ratios=['pe','pe_dynamic','pe_static']
 export const returns=['ret5','ret10','ret20','ret60','ret180','ytd']
 export const valueSide=grid=>grid.metric==='pe'||grid.metric==='pb'
 export const extraDefaults={
-  stocks:['pe','pb','market_cap','float_cap'],
+  stocks:['pe','pe_dynamic','pb','market_cap'],
   funds:['average','ratio','high52','low52']
 }
 export const extraOptions=type=>[...(type==='funds'?['shares','market_cap']:sets['估值与规模']),
   'average','ratio','upper','lower',...sets['盘口与委托'],...sets['阶段涨跌']]
-export function extraFields(grid,type){
+export function extraFields(grid,type,hk=false){
   const keys=grid?.[type],allow=extraOptions(type)
   return Array.isArray(keys)&&keys.length===4&&new Set(keys).size===4&&keys.every(k=>allow.includes(k))?
-    [...keys]:[...extraDefaults[type]]
+    [...keys]:hk&&type==='stocks'?['pe','pb','market_cap','float_cap']:[...extraDefaults[type]]
 }
 export function fieldLabel(k,type,hk=false){
   const alias=type==='funds'?{shares:'行情份额',market_cap:'份额市值'}:hk?{float_shares:'港股股数',float_cap:'港股市值'}:{}
@@ -84,6 +84,11 @@ export function saveGrid(grid){
 }
 export function fields(grid){
   const keys=grid.mode==='custom'?['price',...grid.custom]:[...presets[grid.mode]]
+  if((grid.hkOnly||grid.market==='hk')&&grid.mode!=='custom'&&keys.includes('pe_dynamic')){
+    const i=keys.indexOf('pe_dynamic')
+    if(keys.includes('pe_static'))keys.splice(i,1)
+    else keys[i]='pe_static'
+  }
   if(grid.order&&grid.order!=='name'&&grid.order!=='code'&&!keys.includes(grid.order))keys.splice(1,0,grid.order)
   return keys
 }

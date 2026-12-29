@@ -236,6 +236,16 @@ function title(){
   return pageTitle('策略库'+tag(Object.keys(S.info.models).length+' 套 · 历史模拟','soft')+researchLink('strategies'),
    `<span>${date(p.start)} – ${date(p.end)}</span><em>·</em><span>${S.info.scopes[p.scope]}</span><em>·</em><span>${p.slots} 仓</span><em>·</em><span>单边滑点 ${p.slip} bp</span>`,controls)
 }
+function marketViews(){
+  if(S.info.mobile||!S.info.allocations)return ''
+  const views=[
+    ['national','target','国家队动向','宽基 ETF 异动与披露'],
+    S.info.capitalFlow&&['strategies/flow','pulse','主力资金流向','股价与分单净额'],
+    S.info.seatWatch&&['strategies/seats','layers','游资观察','龙虎榜与活跃营业部']
+  ].filter(Boolean)
+  return `<div class="gl-observe" role="navigation" aria-label="市场观察">${views.map(([key,pic,name,desc])=>
+    button('page',key,`<i>${icon(pic,18)}</i><span><b>${name}</b><small>${desc}</small></span>${icon('right',15)}`,'gl-view')).join('')}</div>`
+}
 function selector(){
   const p=S.lab
   const cat=category(p.model),choices=Object.fromEntries(Object.entries(categories).map(([k,f])=>[k,f.name+(S.info.mobile?'':'<small class="category-number">'+f.keys.length+'</small>')]))
@@ -370,7 +380,7 @@ function compareRows(){
 function draw(){
   if(S.page!=='strategies')return
   S.stopPlot?.()
-  main().innerHTML=title()+selector()+`<div class="grid lab-body">${list()}${detail()}</div>`+compareRows()+
+  main().innerHTML=title()+marketViews()+selector()+`<div class="grid lab-body">${list()}${detail()}</div>`+compareRows()+
     `<div class="hint-line">${icon('info',15)}<span>${isFactor(S.lab.model)?'公开方法的 A 股多头版本，使用固定历史股票池，调仓频率依策略而定。':category(S.lab.model)==='pioneer'?'复现规则参考了区间内的公开案例，仍需独立验证。':'经典策略采用同一股票池、筛选条件和费用假设。'}曲线已扣除估算交易成本，沪深 300 为价格指数。历史表现不代表未来收益。</span></div>`
   if(current())S.stopPlot=watchPlot($('#race'),(el,w,h)=>raceChart(el,w,h,S.labStats,S.labPins))
 }

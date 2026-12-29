@@ -174,10 +174,11 @@ export function makeCompanies(info,mainland={},hongkong={},initials={}){
   for(const {code,name,aliases} of info.hkStocks||[])add(code,name,...(aliases||'').split(' '))
   for(const [code,names] of Object.entries(hongkong))add(code,...names)
   for(const [code,[name]] of Object.entries(info.library?.funds||{}))add(code,name)
+  for(const [code,name] of Object.entries(info.library?.lof||{}))add(code,name)
   for(const i of info.benchmarks||[])for(const f of i.funds)add(f.code,f.name)
   return [...pool].map(([code,names])=>{
     const [name]=names
-    return {code,name,aliases:[...names].map(normalize),fund:/^[15]/.test(code)&&!hk(code)}
+    return {code,name,aliases:[...names].map(normalize),lof:!!info.library?.lof?.[code],fund:/^[15]/.test(code)&&!hk(code)}
   })
 }
 export function lookUp(text,companies,indices=[],known=new Map(),preferred=new Set(),preferHK=false,starred=new Set()){
@@ -185,14 +186,14 @@ export function lookUp(text,companies,indices=[],known=new Map(),preferred=new S
   if(!q)return []
   const explicit=raw!==q
   const found=[],seen=new Set()
-  const add=({code,name,aliases,fund})=>{
+  const add=({code,name,aliases,fund,lof})=>{
     if(seen.has(code)||explicit&&symbol(code)!==raw)return
     const numeric=code.startsWith(q)
     if(!numeric&&!aliases.some(a=>a.includes(q)))return
     const rank=code===q?0:aliases.includes(q)?1:numeric||aliases[0].startsWith(q)?3:
       aliases[0].includes(q)?4:aliases.some(a=>a.startsWith(q))?5:6
     seen.add(code)
-    found.push({code,name,rank,fund,fav:preferred.has(code),market:symbol(code).slice(0,2).toUpperCase()})
+    found.push({code,name,rank,fund,lof,fav:preferred.has(code),market:symbol(code).slice(0,2).toUpperCase()})
   }
   for(const x of companies)add(x)
   for(const [code,name] of known)if(valid(code)&&name)add({code,name,aliases:[normalize(name)],fund:/^[15]/.test(code)&&!hk(code)})
@@ -212,12 +213,12 @@ export function lookUp(text,companies,indices=[],known=new Map(),preferred=new S
 }
 export function searchMenu(rows,pending,failed,active=-1,folder=null){
   const note=pending?'正在补全市场名单…':failed?'部分名称暂不可用，可输入代码':!rows.length?'未找到匹配项，试试股票简称或代码':''
-  return rows.map(({name,market,code,index,fund,fav},i)=>{
+  return rows.map(({name,market,code,index,fund,lof,fav},i)=>{
     const title=market+' '+(index?code.slice(2):code)
     const id=esc(code)
     return `<div class="lookup-hit" data-place="${i}" data-active="${active===i}">
       <button type="button" data-a="${index?'openIndex':'openResult'}" data-v="${id}" title="${esc(name+' · '+title)}">
-        <span class="lookup-market ${index?'is-index':market==='HK'?'is-hk':''}">${index?'指数':fund?'ETF':market==='HK'?'港股':market==='SH'?'沪市':market==='BJ'?'北交所':'深市'}</span>
+        <span class="lookup-market ${index?'is-index':market==='HK'?'is-hk':''}">${index?'指数':lof?'LOF':fund?'ETF':market==='HK'?'港股':market==='SH'?'沪市':market==='BJ'?'北交所':'深市'}</span>
         <span class="lookup-name">${esc(name)}</span><small>${index?code.slice(2):id}</small></button>
       ${index?starButton('indexStar',code,name,indexStars.has(code)):folder?button('saveResult',code,icon(folder.codes.includes(code)?'check':'plus',16),'iconbtn',folder.codes.includes(code)?'已在分组中':'加入「'+folder.name+'」'):starButton('saveResult',code,name,fav)}</div>`
   }).join('')+(note?'<div class="search-note">'+note+'</div>':'')

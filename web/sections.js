@@ -57,6 +57,21 @@ export function configuredGroups(info,rows,show=true){
   return out
 }
 export const sectionLabel=(rows,g)=>rows?.find(r=>r.id===sectionId(g))?.name||g
+// A large saved column remains one list. Only quote and sort a bounded page
+// at a time, as the quote endpoint accepts 48 securities per request.
+export function quotePage(codes,scope,previous,target,requested){
+  const size=144
+  if(codes.length<=size)return null
+  const pages=Math.ceil(codes.length/size),i=target?codes.indexOf(target):-1
+  const wanted=requested||(scope===previous?.scope?previous.page:1)
+  const page=i>=0?Math.floor(i/size)+1:Math.max(1,Math.min(wanted,pages))
+  const start=(page-1)*size
+  return {scope,page,pages,size,start,codes,visible:codes.slice(start,start+size)}
+}
+export function pageMenu(id,page,pages,label){
+  const options=Object.fromEntries(Array.from({length:pages},(_,i)=>[i+1,(i+1)+' / '+pages]))
+  return `<select class="stock-page-menu" id="${id}" aria-label="${label}" ${pages===1?'disabled':''}>${opts(options,String(page))}</select>`
+}
 export function sectionRoute(section){
   const id=section.id
   if(id==='index')return 'live/index/'+(section.codes?.[0]||'sh000001')+'/day'
@@ -78,14 +93,19 @@ function arrows(key,i,n,name){
 const grip='<span aria-hidden="true" class="tab-grip">⠿</span>'
 
 export async function editSections(current,go,seed=null){
-  const {matchNames,loadMatchNames,starName,loadStarNames,memberDirectory,editWatch,useMemberOrder,watchPreferences}=await import('./live.js')
+  const {matchNames,loadMatchNames,starName,loadStarNames,memberDirectory,editWatch,useMemberOrder,watchPreferences,showAddedStocks}=await import('./live.js')
   const info=S.info,defaults=defaultSections(info)
+  const direct=info.stockTree&&current?.startsWith('tree-')
+  if(direct)current=current.slice(5)
   let rows=seed?.draft||sections(info),selected=rows.find(r=>r.id===current)||rows[0]
   const before=localStorage.getItem(sectionKey),revision=personal.revision
   const names=new Map([...Object.values(info.groups).flat(),...(info.hkStocks||[]),...(seed?.items||[])].map(r=>[r.code,r.name]))
   const indexMap=new Map((info.benchmarks||[]).map(i=>[i.symbol,i]))
   let watch=personal.codes.slice(),draft=seed?.items?.map(r=>r.code).filter(valid)||[]
   const reordered=new Set()
+  const fromTree=new Set()
+  let memberPage=0
+  const memberSize=100
   const symbols=()=>selected.id==='my'?watch:initialCodes(selected,info)
   const canEdit=()=>!Object.hasOwn(shortcuts,selected.id)
   function setCodes(codes){
@@ -94,11 +114,12 @@ export async function editSections(current,go,seed=null){
   }
   function moveMember(k,step){
     setCodes(moveItem(symbols(),k,step))
+    memberPage=Math.max(0,Math.floor(symbols().indexOf(k)/memberSize))
     reordered.add(selected.id)
     list()
   }
   function create(label='新栏目',codes=[]){
-    let name=label.slice(0,16),i=1
+    let name=label.slice(0,20),i=1
     while(rows.some(r=>r.name===name))name=label.slice(0,16)+' '+(++i)
     selected={id:'u'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),show:true,name,codes:[...new Set(codes)]}
     rows.splice(Math.max(1,rows.findLastIndex(r=>r.show)+1),0,selected)
@@ -121,13 +142,20 @@ export async function editSections(current,go,seed=null){
   function list(){
     const codes=symbols(),host=$('#tabMembers',panel)
     if(!host)return
+    memberPage=Math.min(memberPage,Math.max(0,Math.ceil(codes.length/memberSize)-1))
+    const start=memberPage*memberSize
     $('#tabSize',panel).textContent=selected.id==='hk'&&!selected.codes?'全市场':codes.length+' 项'
+    const pager=$('.tab-member-pages',panel)
+    pager.hidden=codes.length<=memberSize
+    pager.innerHTML=pager.hidden?'':ctrl('page','-1',icon('left',14),'iconbtn','上一页成员',!start)+
+      pageMenu('memberPage',memberPage+1,Math.ceil(codes.length/memberSize),'跳转成员页码')+
+      ctrl('page','1',icon('right',14),'iconbtn','下一页成员',start+memberSize>=codes.length)
     const old=host.scrollTop
-    host.innerHTML=codes.map((k,i)=>{
+    host.innerHTML=codes.slice(start,start+memberSize).map((k,i)=>{
       const name=titleFor(k)
       return `<div class="section-row" draggable="true" data-rank="${k}">${grip}
         <b>${esc(name)}</b><small>${esc(indexMap.has(k)?k.slice(2):k)}</small>
-        ${arrows(k,i,codes.length,name)}${ctrl('remove',k,icon('minus',15),'iconbtn','移除'+name)}</div>`
+        ${arrows(k,start+i,codes.length,name)}${ctrl('remove',k,icon('minus',15),'iconbtn','移除'+name)}</div>`
     }).join('')||`<p class="section-hint">${selected.id==='hk'&&!selected.codes?'显示港股市场全表。加入港股后只显示所选名单，可随时恢复。':'用上方搜索添加成员'}</p>`
     host.scrollTop=old
   }
@@ -144,6 +172,8 @@ export async function editSections(current,go,seed=null){
     results.hidden=!q
     results.innerHTML=items.slice(0,7).map(({code:k,name})=>{
       if(name!=='按代码查看')names.set(k,name)
+      if(picked.has(k)&&picked.size>memberSize)
+        return ctrl('locate',k,`<b>${esc(titleFor(k))}</b><small>${esc(k)}</small>定位成员`,'link')
       return ctrl('add',k,`<b>${esc(name)}</b><small>${esc(k)}</small>${picked.has(k)?'已加入':icon('plus',15)}`,'','',picked.has(k))
     }).join('')||'<p>未匹配，可输入完整代码</p>'
   }
@@ -192,7 +222,53 @@ export async function editSections(current,go,seed=null){
     if(select)select.onchange=load
     size();load()
   }
+  async function openTree(){
+    const dialog=$('#drawer')
+    if($('.stocktree',dialog))return
+    const host=document.createElement('div')
+    host.className='stocktree'
+    dialog.append(host)
+    $('#drawerTitle',dialog).textContent='分类选股'
+    const close=()=>{
+      host.remove()
+      if(direct){dialog.close();return}
+      $('#drawerTitle',dialog).textContent='编辑行情栏目'
+      $('[data-edit="tree"]',panel)?.focus()
+    }
+    const targets=rows.filter(r=>stockTab(r)&&r.id!=='hk').map(r=>({
+      id:r.id,name:r.name,codes:r.id==='my'?watch:initialCodes(r,info)
+    }))
+    async function apply(id,label,codes,stocks){
+      if(!host.isConnected||!dialog.open)return
+      const prior=selected,priorRows=rows.slice(),priorWatch=watch
+      const dest=rows.find(r=>r.id===id),snapshot=dest&&{...dest}
+      if(id==='new')create(label,codes)
+      else{selected=dest;selected.show=true;setCodes(codes)}
+      fromTree.add(selected.id)
+      for(const code of codes)if(stocks.has(code))names.set(code,stocks.get(code).name)
+      if(!direct){
+        close();draw()
+        tip('已加入「'+selected.name+'」草稿，点击保存后生效')
+        return
+      }
+      try{await save()}
+      catch(error){
+        fromTree.delete(selected.id)
+        if(dest){delete dest.codes;Object.assign(dest,snapshot)}
+        rows=priorRows;watch=priorWatch;selected=prior
+        throw error
+      }
+    }
+    try{
+      const {mountTree}=await import('./stocktree.js')
+      if(host.isConnected&&dialog.open)await mountTree(host,{info,targets,initial:selected.id,direct,apply,cancel:close})
+    }catch(err){
+      close()
+      notify('分类目录暂不可用 · '+err.message)
+    }
+  }
   function draw(){
+    memberPage=0
     nav()
     const r=selected,idx=r.id==='index'
     panel.innerHTML=`<div class="section-toolbar"><label>栏目名称 <input id="tabLabel" maxlength="20" value="${esc(r.name)}"></label>
@@ -200,10 +276,12 @@ export async function editSections(current,go,seed=null){
       ${seed&&r===created?`<label class="to-tab">${draft.length} 只证券加入
       <select id="appendTo"><option value="">新栏目</option>${rows.filter(o=>o!==r&&stockTab(o)&&o.id!=='hk').map(o=>'<option value="'+o.id+'">'+esc(o.name)+'</option>').join('')}</select></label>`:''}
       ${canEdit()?`<div class="section-toolbar"><b>${idx?'指数列表':'栏目成员'} <small id="tabSize"></small></b>
-        <div class="tab-links">${ctrl('browse','',idx?'批量选择':'批量选股','link')}
+        <div class="tab-links">${info.stockTree&&!idx&&r.id!=='hk'?ctrl('tree','',icon('layers',14)+'分类选股','link'):''}
+        ${ctrl('browse','',idx?'批量选择':'批量选股','link')}
         ${r.id!=='my'?ctrl('clear','','清空','link'):''}</div></div>
         <div class="member-query"><label class="search">${icon('search',16)}<input id="sectionQuery" type="search" autocomplete="off" placeholder="${idx?'搜索指数名称或代码':r.id==='hk'?'港股名称或代码':'股票、ETF 名称或代码'}" aria-label="搜索添加栏目成员"></label>
         <div id="sectionFound" hidden></div></div><div id="tabMembers"></div>
+        <small class="tab-member-pages" hidden></small>
         <small class="member-note">${r.id==='my'?'同步修改我的自选，移除后也会退出相应自选分组。':idx?'编辑左侧指数列表。顶部指数条和星标保持独立。':'只调整本栏目，不改变我的自选或回测样本。'}</small>`:
         '<p class="section-hint">这是独立目录的快捷入口。可在目录内筛选并保存为行情栏目。</p>'}`
     if(!canEdit())return
@@ -230,6 +308,10 @@ export async function editSections(current,go,seed=null){
   bindOrder(box,moveTab)
   root.oninput=e=>{
     const el=e.target
+    if(el.id==='memberPage'){
+      memberPage=Number(el.value)-1;list()
+      $('#tabMembers',panel).scrollTop=0
+    }
     if(el.id==='tabLabel'){selected.name=el.value;nav()}
     if(el.dataset.show)rows.find(r=>r.id===el.dataset.show).show=el.checked
     if(el.id==='appendTo'&&el.value){
@@ -265,6 +347,11 @@ export async function editSections(current,go,seed=null){
     }
     if(!root.isConnected)return
     const target=selected.show?selected:rows.find(r=>r.show&&stockTab(r))
+    if(fromTree.size){
+      S.assetNames??=new Map()
+      for(const [code,name] of names)S.assetNames.set(code,name)
+      if(fromTree.has(target.id))showAddedStocks()
+    }
     let note='已保存栏目和顺序'
     if(stockTab(target)){
       remember('gl.group',sectionGroup(target.id))
@@ -293,6 +380,20 @@ export async function editSections(current,go,seed=null){
       return
     }
     if(op==='browse'){bulk();return}
+    if(op==='tree'){await openTree();return}
+    if(op==='page'){
+      memberPage+=Number(id);list()
+      $('#tabMembers',panel).scrollTop=0
+      return
+    }
+    if(op==='locate'){
+      memberPage=Math.floor(symbols().indexOf(id)/memberSize)
+      $('#sectionQuery',panel).value='';search();list()
+      const moved=$('[data-rank="'+id+'"]',$('#tabMembers',panel))
+      moved?.scrollIntoView({block:'center'})
+      if(moved){moved.tabIndex=-1;moved.focus({preventScroll:true})}
+      return
+    }
     if(op==='back'){draw();return}
     if(op==='new'){
       create();draw();$('#tabLabel').select()
@@ -319,6 +420,7 @@ export async function editSections(current,go,seed=null){
     }else if(op==='remove'){setCodes(symbols().filter(k=>k!==id));list();search()}
     else if(op==='add'){
       setCodes([...new Set([...symbols(),id])])
+      memberPage=Math.floor((symbols().length-1)/memberSize)
       list()
       const el=$('#sectionQuery',panel)
       el.value='';el.focus();search()
@@ -327,6 +429,7 @@ export async function editSections(current,go,seed=null){
   }
   root.onclick=handle
   $('#drawer .drawer-foot').onclick=handle
+  if(direct)return openTree()
   draw()
   if(seed)$('#tabLabel').select()
 }

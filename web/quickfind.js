@@ -1,5 +1,6 @@
 // Desktop shortcut. Only names and codes from the existing local catalogue are searched.
 // Each result uses the same action as its original screen, without adding to the watchlist.
+import { readFundMarks } from './stars.js'
 import { $, categories, category, esc, families, family, groupIds, icon, notify } from './ui.js'
 
 const shortcuts=[
@@ -7,8 +8,12 @@ const shortcuts=[
   ['指数与 ETF','live/index/sh000001/day','chart','基金 宽基 指数'],
   ['策略优选','matchPick','target','个股优选 自动选策略'],
   ['走势对比','compareQuotes','chart','多股对比 叠加 指数比较'],
-  ['ETF 库','etf','funds','场内基金 行业主题 筛选'],
-  ['国家队动向','national','target','汇金 宽基 放量 国家队 成交 证金'],
+  ['ETF 库','etf','funds','场内基金 行业主题 筛选 T+0 T+1'],
+  ['场外公募','funds/otc','book','基金库 基金净值 开放式 货币基金 指数联接'],
+  ['场内 LOF','funds/lof','funds','基金库 LOF 上市开放式 场内基金 净值'],
+  ['主力资金流向','strategies/flow','pulse','大单 超大单 净流入 净流出 主力资金'],
+  ['游资观察','strategies/seats','layers','龙虎榜 营业部 席位 游资'],
+  ['国家队动向','national','target','汇金 宽基异动 放量 国家队 成交 证金'],
   ['公开披露','national/reports','book','国家队 汇金公告 稳市 政策'],
   ['个股持仓','national/positions','layers','国新 诚通 证金 国家队持股 股东'],
   ['ETF 申赎','national/flows','funds','申购 赎回 折溢价 iopv 份额 ETF申购'],
@@ -45,10 +50,15 @@ export function quickResults(query,models,quotes=[],tabs=[],allocations={}){
   }))
   if(!q)return routes.slice(0,4)
   const rows=quotes.map(r=>({
-    name:r.name,kind:r.index?'指数':r.fund?'ETF':r.market==='HK'?'港股':r.market==='SH'?'沪市':r.market==='BJ'?'北交所':'深市',
+    name:r.name,kind:r.index?'指数':r.lof?'LOF':r.fund?'ETF':r.market==='HK'?'港股':r.market==='SH'?'沪市':r.market==='BJ'?'北交所':'深市',
     key:r.code,action:r.index?'openIndex':'openResult',detail:r.index?r.code.slice(2):r.code,
     rank:r.rank,pic:r.index?'chart':'pulse',fav:r.fav
   }))
+  for(const [id,name] of readFundMarks()){
+    const code=id.slice(4),kind=id.startsWith('lof/')?'LOF':'基金'
+    if(code.includes(q)||normalize(name).includes(q))rows.push({name,kind,key:'funds/'+id,
+      action:'route',detail:code,rank:code===q?0:normalize(name).startsWith(q)?2:4,pic:'book',fav:true})
+  }
   for(const [id,name] of Object.entries(models)){
     const group=families[family(id)]?.name||categories[category(id)]?.name||'策略库'
     routes.push({name,kind:'策略',detail:group,key:'strategies/'+id,action:'route',words:id+' '+group,pic:'layers'})

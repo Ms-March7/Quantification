@@ -8,6 +8,7 @@ import {gridModes,gridOptions,readPoll,pollKey} from '../web/watchgrid.js'
 import {initializeWatch,setWatchPreference,watchPreferences} from '../web/live.js'
 import {personal} from '../web/watchlist.js'
 import {S} from '../web/ui.js'
+import {fundMarkKey,readFundMarks,markFund,orderFundMarks} from '../web/stars.js'
 
 class Store{
   constructor(){
@@ -139,6 +140,27 @@ test('Partial storage write is rolled back without clearing other settings',()=>
   assert.throws(()=>restore(s,example(s)),/已恢复原设置/)
   assert.deepEqual(s.content,before)
 })
+test('fund share stars keep a separate namespace, move only selected IDs and survive export',()=>{
+  const s=new Store(),legacy=example(s)
+  markFund('otc/000001','华夏成长',true,undefined,s)
+  markFund('lof/161725','白酒 LOF',true,undefined,s)
+  markFund('otc/000198','示例货币',true,undefined,s)
+  markFund('otc/000001','重复加入',true,undefined,s)
+  orderFundMarks(['otc/000198','otc/000001'],s)
+  const expected=[['otc/000198','示例货币'],['lof/161725','白酒 LOF'],['otc/000001','华夏成长']]
+  assert.deepEqual(readFundMarks(s),expected)
+  const copy=preferences(s)
+  assert.deepEqual(copy.fundMarks,expected)
+  restore(s,legacy)
+  assert.deepEqual(preferences(s).fundMarks,expected)
+  restore(s,{...copy,fundMarks:[]})
+  assert.deepEqual(readFundMarks(s),[])
+  restore(s,copy)
+  s.failOnce=fundMarkKey
+  assert.throws(()=>markFund('otc/000001','华夏成长',false,undefined,s),/未保存/)
+  assert.deepEqual(readFundMarks(s),expected)
+})
+
 test('Unknown layout names cannot set new browser keys',()=>{
   const s=new Store(),p=example(s)
   p.charts['future']={count:808}

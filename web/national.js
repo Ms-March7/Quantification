@@ -5,12 +5,12 @@ import {readPoll} from './watchgrid.js'
 import {starButton} from './stars.js'
 import {fundRecords,chipReports,policy,companies,reviewed} from './disclosures.js'
 import {broadUniverse,burstHistory,flowLimit,flowStatus,isBurst,mergePulse,monitorStats,parseFlows,
-  pulseCandidates,pulseClock,rankSignals,readBatches} from './fundflow.js'
+  completedPulse,pulseCandidates,pulseClock,pulseInterval,pulseSeries,rankSignals,readBatches,signalOf} from './fundflow.js'
 
 const core=Object.keys(fundRecords).sort((a,b)=>fundRecords[a].order-fundRecords[b].order)
 const themes=['159516','588170','159995']
 const marketURL=k=>k[0]==='5'?'https://www.sse.com.cn/market/funddata/volumn/etfvolumn/':'https://www.szse.cn/market/fund/volume/etf/index.html'
-const routes={watch:'宽基观察',positions:'个股持仓',reports:'公开披露',flows:'ETF 申赎'}
+const routes={watch:'宽基 ETF 异动',positions:'个股持仓',reports:'公开披露',flows:'ETF 申赎'}
 const btn=(key,value,label,cls='',attrs='')=>`<button type="button" class="${cls}" data-nat="${key}" data-id="${esc(value)}" ${attrs}>${label}</button>`
 const anchor=(path,label,cls='link')=>button('page',path,label,cls)
 const onK=k=>anchor('live/quote/'+k+'/day',icon('bars',15)+'日 K')
@@ -34,6 +34,7 @@ function explain(){
     <p>覆盖基金目录中的宽基 ETF 及主要宽基指数的直接跟踪产品。标有「披露」的 ${core.length} 只在 2025 年年报前十名持有人中列有汇金投资或汇金资管。其余基金可能尚未核对。仅记录期末具名持有，不推算当前仓位。个股持仓另按两期股东名单核对。</p>
     <h3>同段放量</h3>
     <p>将当日每个完整的 5 分钟时段与前 4 个可用交易日的同段成交额中位数比较。至少 2 个有效对照日、倍数 ≥ 2 且成交额 ≥ 5,000 万元时标记。开盘段包含集合竞价。成交可能来自套利、调仓或不同投资者，无法由此识别交易方向和机构。</p>
+    <p>横轴按上午和下午分别排列，午休处断开。灰色竖条表示已过时段的数据缺失，不按零处理。悬停预览，点击固定时段。可用左右方向键逐段查看，Home / End 跳至首尾，Esc 回到放量峰值。</p>
     <h3>累计放量</h3>
     <p>当日开盘至最近完整时段的累计成交额至少 1 亿元，且达到前 4 个交易日同期中位数的 2 倍，至少 2 个对照日。当日任意单段或累计达标就进入全天放量列表，每只只计一次。累计放量数只统计最新时段仍达标的 ETF。按累计或单段超出中位数的最大金额排序。</p>
     <p>先查报价，累计成交不足 5,000 万元的 ETF 暂不逐只核对分时。切换到对应页或点选即可查看。表中「—」表示尚无可比数据。指数成交额、跟踪 ETF 成交额分开统计。</p>
@@ -161,28 +162,87 @@ function positions(root){
   draw()
 }
 
-function seriesView(r,mode){
-  const levels=mode==='daily'
-  const data=levels?r.history.slice().reverse().filter(x=>x.delta!=null):r.slots
-  const label=x=>levels?short(x.date):x.time
-  const id=levels?'份额':'同段成交'
-  if(!data.length)return `<div class="nt-blank">${levels?'暂无相邻日期的份额数据':'暂无已完成的五分钟时段'}</div>`
-  const max=Math.max(1,...data.flatMap(x=>levels?[Math.abs(x.delta)]:[x.amount,x.baseline||0]))
-  const n=data.length,bar=x=>Math.min(100,Math.abs(x)/max*100)
-  const title=x=>levels?`${x.date}　${size(x.delta,true,'份')}（${pct(x.pct)}）`:
-    `${x.time}　${cash(x.amount)}元　${x.n} 日同段中位数 ${cash(x.baseline)}　${times(x.multiple)}`
-  const b=(x,i)=>{
-    const height=bar(levels?x.delta:x.amount)*(levels ? .5 : 1)
-    const base=levels?x.delta>=0?50:50-height:0
+function shareSeries(r){
+  const data=r.history.slice().reverse().filter(x=>x.delta!=null)
+  if(!data.length)return '<div class="nt-blank">暂无相邻日期的份额数据</div>'
+  const max=Math.max(1,...data.map(x=>Math.abs(x.delta)))
+  const title=x=>`${x.date}　${size(x.delta,true,'份')}（${pct(x.pct)}）`
+  const bars=data.map((x,i)=>{
+    const height=Math.abs(x.delta)/max*50
     return `<button data-bar="${i}" aria-label="${esc(title(x))}" title="${esc(title(x))}">
-      <i class="${levels?tone(x.delta):isBurst(x)?'burst':''}" style="height:${height}%;bottom:${base}%"></i>
-      ${levels||x.baseline==null?'':`<em style="bottom:${bar(x.baseline)}%"></em>`}</button>`
+      <i class="${tone(x.delta)}" style="height:${height}%;bottom:${x.delta>=0?50:50-height}%"></i></button>`
+  })
+  return `<div class="nt-mini daily" aria-label="份额变化">
+    <div class="nt-readout" data-id="readout">${title(data.at(-1))}</div>
+    <div class="nt-bars">${bars.join('')}</div>
+    <div class="nt-axis">${data.map(x=>`<span>${short(x.date)}</span>`).join('')}</div></div>`
+}
+
+const chartX=i=>(i+(i>=24?2:0))*10
+const chartTime=(chart,s)=>chart.cumulative?'截至 '+s.time:pulseInterval(s.time)
+const chartValue=(n)=>n>=1e8?num(n/1e8,1)+'亿':n>=1e4?num(n/1e4,0)+'万':num(n,0)
+function chartReadout(chart,s){
+  const range=chartTime(chart,s)
+  if(s.state!=='known')return `<b>${range}</b><span>该时段数据暂缺</span>`
+  const metric=chart.cumulative?'累计':'同段'
+  const base=s.base!=null?`${s.n} 日${metric}中位 ${cash(s.base)}`:'历史同期样本不足'
+  return `<b>${range}</b><strong>${cash(s.value)}</strong>
+    <b class="${s.hot?'nt-peak':'nt-multiple'}">${times(s.multiple)}</b>
+    <small>${base}</small>${s.hot?'<small class="nt-peak">'+(chart.cumulative?'累计':'单段')+'放量</small>':''}`
+}
+
+function chartMarkup(chart,day){
+  const {slots,cumulative,max,count,peak,first,last,missing,comparable}=chart
+  const y=v=>(128-v/max*121).toFixed(2)
+  const valid=slots.filter(s=>s.state==='known')
+  // Split paths at lunch and missing samples. Neither a missing value nor recess is a trade.
+  function lines(field,cls){
+    const segments=[]
+    let run=[]
+    for(const s of slots){
+      if(s.i===24||s[field]==null)run=[]
+      if(s[field]==null)continue
+      if(!run.length)segments.push(run)
+      run.push(s)
+    }
+    return segments.map(points=>{
+      const a=chartX(points[0].i)+5,b=chartX(points.at(-1).i)+5
+      const d=points.length===1?`M${a-3},${y(points[0][field])}h6`:
+        'M'+points.map(s=>(chartX(s.i)+5)+','+y(s[field])).join('L')
+      const area=field==='value'?`<path class="nt-area" d="${d}L${b},128H${a}Z"/>`:''
+      return area+`<path class="${cls}" d="${d}"/>`
+    }).join('')
   }
-  const axis=data.map((x,i)=>`<span>${levels||!i||i===n-1||n>18&&i===Math.floor(n/2)?label(x):''}</span>`).join('')
-  return `<div class="nt-mini ${levels?'daily':'pulse'}" aria-label="${id}">
-    <div class="nt-readout" data-id="readout">${title(data[n-1])}</div>
-    <div class="nt-bars" data-id="bars">${data.map(b).join('')}</div>
-    <div class="nt-axis ${!levels&&n<8?'few':''}">${axis}</div></div>`
+  const gaps=slots.filter(s=>s.state!=='known').map(s=>
+    `<rect class="nt-${s.state}" x="${chartX(s.i)+1}" y="7" width="8" height="121"/>`).join('')
+  const bars=valid.map(s=>{
+    const x=chartX(s.i),v=y(s.value)
+    if(cumulative)return s.hot?`<circle class="nt-qualify" cx="${x+5}" cy="${v}" r="2.7"/>`:''
+    return `<rect class="${s.hot?'nt-qualify':'nt-volume'}" x="${x+1.3}" y="${v}" width="7.4" height="${128-v}" rx="1.2"/>`
+  }).join('')
+  const targets=slots.filter(s=>s.state!=='future').map(s=>{
+    const label=chartTime(chart,s)+(s.state==='known'?` 成交额 ${cash(s.value)}元，中位数 ${cash(s.base)}，${times(s.multiple)}`:' 数据暂缺')
+    return `<button type="button" data-bar="${s.i}" data-time="${s.time}" tabindex="-1" style="left:${chartX(s.i)/5}%" aria-label="${esc(label)}"></button>`
+  }).join('')
+  const jump=(slot,label)=>btn('jump',slot.time,label+' '+slot.time,'link')
+  const quick=peak?jump(peak,cumulative?'累计超额峰值':'放量峰值'):''
+  return `<div class="nt-pulse">
+    <div class="nt-readout" data-id="readout" role="status"></div>
+    <div class="nt-pulse-legend"><span>${cumulative?'累计成交额':'5 分钟成交额'}</span><span>同期中位</span><span>${comparable?'放量 '+count+(cumulative?' 次':' 段'):'暂无对照'}</span></div>
+    <div class="nt-plot" role="group" aria-label="${date(day)} 成交额，左右方向键切换时段，Home 和 End 跳至首尾">
+      <span class="nt-scale">${chartValue(max)}</span><span class="nt-scale mid">${chartValue(max/2)}</span>
+      <svg viewBox="0 0 500 130" aria-hidden="true" preserveAspectRatio="none">
+        <path class="nt-gridline" d="M0 7H500M0 67.5H500M0 128H500"/>
+        <rect x="240" y="7" width="20" height="121" class="nt-lunch"/>
+        ${gaps}${cumulative?lines('value','nt-total'):''}${bars}${lines('base','nt-normal')}
+      </svg>
+      <div class="nt-targets">${targets}</div>
+    </div>
+    <div class="nt-clocks"><span>09:30</span><span>10:30</span><span>11:30 / 13:00</span><span>14:00</span><span>15:00</span></div>
+    <div class="nt-jumps">${first&&first!==peak?jump(first,'首次'):''}${quick}
+      ${last&&last!==peak?jump(last,'最新'):''}</div>
+    <div class="nt-meta">${date(day)} · ${comparable} 段可比${missing?' · 缺 '+missing+' 段':''}${cumulative?' · 按 5 分钟核对':''}</div>
+  </div>`
 }
 
 function referenceView(snapshot,waiting){
@@ -252,6 +312,7 @@ function watchMetrics(rows,day,group){
 }
 
 function focusNote(r,group,universe,tape,index,day,loading){
+  let overview=''
   if(group){
     const link=anchor('live/index/'+group.symbol+'/day',esc(group.name)+icon('right',14))
     const bars=tape?.code===group.symbol?tape.rows:[]
@@ -264,16 +325,18 @@ function focusNote(r,group,universe,tape,index,day,loading){
       `<span>指数成交额 <b>${cash(now.a)}</b></span><span>${comparison(now.a,prev?.a)}</span>
         <span>成交量${comparison(now.v,prev?.v)}</span>`:
       `<span>${loading?'正在核对指数成交…':'当日指数成交暂缺'}</span>`
-    return `<div class="nt-spot index">${link}${detail}${btn('group','','全部宽基','link')}</div>`
+    overview=`<div class="nt-spot index">${link}${detail}${btn('group','','全部宽基','link')}</div>`
   }
-  if(!r?.strength)return `<div class="nt-spot">${icon('pulse',16)}${loading?'正在核对各只 ETF 的历史同期成交额…':'已核对的 ETF 暂无放量信号'}${btn('help','','放量规则','link')}</div>`
+  if(!r?.strength)return overview+`<div class="nt-spot">${icon('pulse',16)}${loading?'正在核对各只 ETF 的历史同期成交额…':'可比时段内暂无放量记录'}${btn('help','','放量规则','link')}</div>`
   const item=universe.groups.get(universe.indices.get(r.code))
-  return `<div class="nt-spot">
+  const point=r.peak||r.surge,period=r.peak?pulseInterval(point.time):'累计超额峰值 '+point.time
+  const target=`data-t="${point.time}" data-mode="${r.peak?'pulse':'cumulative'}"`
+  return overview+`<div class="nt-spot">
     <span class="nt-label">${icon('pulse',16)}放量焦点</span>
-    ${btn('select',r.code,esc(fundName(r.code)),'nt-spot-name')}
-    <span>${r.sustained?'累计 <b>'+times(r.pace)+'</b>':r.peak?'单段 <b>'+times(r.peak.multiple)+'</b>':r.surge.time+' 累计 <b>'+times(r.surge.pace)+'</b>'}</span>
-    ${r.hitCount?'<span>'+r.hitCount+' 段放量</span>':''}
-    ${item?btn('group',item.symbol,esc(item.name)+' · '+item.members.length+' 只'+icon('right',13),'link'):btn('events','','看记录'+icon('right',13),'link')}
+    ${btn('point',r.code,esc(fundName(r.code)),'nt-spot-name',target)}
+    ${btn('point',r.code,period+' · '+cash(r.peak?point.amount:point.total)+
+      ' <b class="nt-peak">'+times(r.peak?point.multiple:point.pace)+'</b>','nt-focus-clock',target)}
+    ${!group&&item?btn('group',item.symbol,esc(item.name)+' · '+item.members.length+' 只'+icon('right',13),'link'):btn('events','','看记录'+icon('right',13),'link')}
   </div>`
 }
 
@@ -291,7 +354,8 @@ function watchRow(r,selected,stats,expected,group){
     <td title="${num(r.amount,0)} 元">${cash(r.amount)}</td>
     <td class="nt-ratio" title="${ref}"><span class="${r.sustained?'nt-hot':''}">${times(r.pace)}</span>${lag&&same?' <small>'+lag+'</small>':''}</td>
     <td title="${peak?'最大放量时段 '+peak.time+' · '+cash(peak.amount)+'元 · '+times(peak.multiple):surge?surge.time+' 累计达标 · '+cash(surge.total)+'元 · '+times(surge.pace):''}">
-      ${peak?`<b class="nt-peak">${r.hitCount} 段</b><small>峰值 ${peak.time}</small>`:surge?`<b class="nt-peak">累计达标</b><small>${surge.time}</small>`:r.hitCount==null?'—':'0 段'}</td>
+      ${peak?btn('point',k,`<b class="nt-peak">${r.hitCount} 段</b><small>${pulseInterval(peak.time)}</small>`,'nt-at',`data-t="${peak.time}" data-mode="pulse"`):
+        surge?btn('point',k,`<b class="nt-peak">累计达标</b><small>截至 ${surge.time}</small>`,'nt-at',`data-t="${surge.time}" data-mode="cumulative"`):r.hitCount==null?'—':'0 段'}</td>
     <td class="nt-more-col" title="${t?date(r.pulseDay)+' '+t.time+' · '+t.n+' 日同段中位数 '+cash(t.baseline):'暂无分时'}">
       <span class="${latest&&isBurst(t)?'nt-peak':''}">${times(r.multiple)}</span><small>${lag||cash(r.minute)}</small></td>
     <td title="${date(r.share?.date)} · 单位为份">${colour(r.delta,size(r.delta,true))}${age?'<small>'+age+'</small>':''}</td></tr>`
@@ -328,7 +392,7 @@ function tableRow(r,selected,stats,expected){
 function infoRows(codes,store){
   return codes.map(code=>{
     const book=store.books.get(code),pulse=store.pulse?.table[code],entry=store.shares?.table[code]
-    const history=entry?.rows||[],share=history[0],slots=pulse?.rows||[],slot=slots.at(-1)
+    const history=entry?.rows||[],share=history[0],slots=completedPulse(pulse,store.packet?.received),slot=slots.at(-1)
     return {code,book,change:ratio(book?.last,book?.prev),amount:book?.amount,day:book?.quote_at?.slice(0,10)||'',
       history,share,delta:share?.delta,five:entry?.five,pulseDay:pulse?.date,slots,slot,minute:slot?.amount,
       multiple:slot?.multiple,raw:store.raw?.get(code)}
@@ -378,7 +442,7 @@ export function renderNational(path,focus){
   const universe=broadUniverse(funds,S.info.benchmarks,core)
   const all=flow?[...new Set([...themes,...personal.codes,'510300','510500','159915'])].filter(k=>Object.hasOwn(funds,k)).slice(0,16):universe.codes
   let group=flow?null:universe.groups.get(current),scope='all',query='',page=0
-  let pinned=flow||all.includes(current)
+  let pinned=flow||all.includes(current),reveal=!flow&&pinned
   let selected=flow?(Object.hasOwn(funds,current)?current:themes[0]):pinned?current:group?.members[0]||all[0]
   if(flow&&!all.includes(selected)){all.unshift(selected);all.splice(16)}
   let visible=[selected],tape,idxRequest,scanDate='',scanAt=0
@@ -388,6 +452,7 @@ export function renderNational(path,focus){
   const pending=new Set(),failures=new Set(),schedule=new Map(),timers=new Map()
   const settings=readPoll()
   let mode=flow?'daily':'pulse',order='',asc=false,quoteCycle=0,fileCycle=0,refCycle=0,refRequest,market,source,fileError=''
+  let plot,chartCode='',pinnedTime='',manualMode=flow,chartDate=''
   const intro={watch:`跟踪 ${all.length} 只宽基 ETF · 成交放量无法识别买方，汇金持仓以定期披露为准`,
     flows:'可查询任意沪深 ETF · 自选与主题样本不代表机构持有',
     positions:'国新、诚通等具名股东 · 两期报告逐项核对',reports:'年报持有人、机构公告与政策表态 · 各项均可查看原文'}
@@ -395,7 +460,8 @@ export function renderNational(path,focus){
   S.assetCode=observation?selected:null
   S.assetModel=null
   main().innerHTML=`<div class="invest nt">
-    ${pageTitle('国家队动向',intro[route],`<div class="inv-chips nt-nav">${menu}</div>${btn('help','',icon('help',17),'iconbtn','title="数据口径" aria-label="数据口径"')}`)}
+    ${pageTitle('国家队动向',intro[route],`<a href="#strategies" class="btn">${icon('left',15)}策略库</a>
+      <div class="inv-chips nt-nav">${menu}</div>${btn('help','',icon('help',17),'iconbtn','title="数据口径" aria-label="数据口径"')}`)}
     <div id="ntBody"></div></div>`
   const root=$('#ntBody')
   S.disposePage=()=>{
@@ -417,10 +483,10 @@ export function renderNational(path,focus){
       </select>
       <label class="search">${icon('search',15)}<input type="search" id="ntFilter" autocomplete="off" placeholder="代码、基金或指数" aria-label="筛选宽基 ETF"></label>
     </div>`
-  root.innerHTML=`<div class="nt-columns">
+  root.innerHTML=`<div class="nt-columns ${flow?'':'nt-watch'}">
     <section class="panel nt-board">
       <div class="nt-top">
-        <div class="nt-line"><h2>${flow?'ETF 观察组':'宽基成交与份额'}</h2>
+        <div class="nt-line"><h2>${flow?'ETF 观察组':'宽基成交异动'}</h2>
           ${flow?pickETF:''}
           <div class="nt-tools"><small id="ntStatus">读取行情…</small>
            ${btn('pause','','','iconbtn')+btn('reload','',icon('refresh',16),'iconbtn','aria-label="刷新" title="刷新"')+btn('csv','',icon('download',16),'iconbtn','aria-label="导出当前表格" title="导出当前表格"')}</div></div>
@@ -439,12 +505,13 @@ export function renderNational(path,focus){
     <aside class="panel nt-side">
       <div class="nt-section">
         <div id="ntHeading"></div><div id="ntQuote"></div>
-        <div id="ntRef"></div>
+        ${flow?'<div id="ntRef"></div>':''}
       </div>
-      <div id="ntRaw"></div>
-      <section class="nt-section"><div class="nt-line" id="ntModes"></div><div id="ntChart"></div>
+      ${flow?'<div id="ntRaw"></div>':''}
+      <section class="nt-section nt-measures"><div class="nt-line" id="ntModes"></div><div id="ntChart"></div>
         <div id="ntShare"></div>
       </section>
+      ${flow?'':'<div class="nt-section" id="ntRef"></div><div id="ntRaw"></div>'}
       <section class="nt-section nt-record" id="ntRecord"></section>
     </aside>
   </div>`
@@ -470,15 +537,56 @@ export function renderNational(path,focus){
   }
   function header(){
     S.assetCode=selected
+    if(chartCode!==selected){
+      chartCode=selected;pinnedTime='';manualMode=flow||mode==='daily'
+    }
     $('#ntHeading').innerHTML=`<div class="inv-name"><h2>${esc(fundName(selected))}</h2><span>${selected}</span>${mark(selected)}</div>
       <div class="nt-links">${onK(selected)}${S.info.volumeFactors?button('volumeProfile',selected,'量价','link'):''}${anchor('etf/'+selected,'ETF 库')}${anchor('test/one/'+selected+'/cross','回测')}
       ${flow?btn('import','','接入申赎','link'):anchor('national/'+selected,'申赎详情')}</div>`
     $('#ntRecord').innerHTML=recordView(selected)
-    $('#ntModes').innerHTML=tabs('mode',{pulse:'同段成交',daily:'份额变化'},mode)+ext(marketURL(selected),'交易所')
   }
   const place=(q,content)=>{
     const el=$(q,root)
     if(el._nt!==content){el.innerHTML=content;el._nt=content}
+  }
+  function pointAt(time,focus=false){
+    if(!plot)return
+    const target=$('[data-time="'+time+'"]',side)
+    if(!target)return
+    const current=$('.nt-targets .on',side)
+    if(current!==target){
+      if(current){current.classList.remove('on');current.tabIndex=-1;current.removeAttribute('aria-current')}
+      target.classList.add('on');target.tabIndex=0;target.setAttribute('aria-current','true')
+      $('[data-id=readout]',side).innerHTML=chartReadout(plot,plot.slots[+target.dataset.bar])
+      for(const b of $$('[data-nat=jump]',side))b.classList.toggle('on',b.dataset.id===time)
+    }
+    if(focus)target.focus({preventScroll:true})
+  }
+  function defaultTime(){
+    return pinnedTime||plot?.peak?.time||plot?.last?.time
+  }
+  function chartView(r,day){
+    if(chartDate!==day){pinnedTime='';chartDate=day}
+    if(!manualMode){
+      const signal=signalOf(r,day)
+      mode=signal.surge&&!signal.peak?'cumulative':'pulse'
+    }
+    place('#ntModes',tabs('mode',{pulse:'5 分钟',cumulative:'累计成交',daily:'份额变化'},mode)+ext(marketURL(selected),'交易所'))
+    if(mode==='daily'){plot=null;place('#ntChart',shareSeries(r));return}
+    const through=pulseClock(store.packet?.received,day)
+    plot=pulseSeries(r,day,through,mode)
+    if(!plot?.last){
+      const notice=r.pulseDay&&day&&day!==r.pulseDay?'最新交易日分时暂缺':
+        !through?'等待首个完整的 5 分钟时段':pending.has('p')?'正在核对同期成交额…':'分时数据暂缺，未按零成交处理'
+      place('#ntChart','<div class="nt-blank">'+notice+'</div>')
+      return
+    }
+    const chart=$('#ntChart'),content=chartMarkup(plot,day)
+    if(chart._nt===content)return
+    const focused=chart.contains(document.activeElement)&&document.activeElement.hasAttribute('data-time')
+    place('#ntChart',content)
+    if(pinnedTime&&!$('[data-time="'+pinnedTime+'"]',chart))pinnedTime=''
+    pointAt(defaultTime(),focused)
   }
   function rawRows(stats,trading){
     if(!store.raw?.size)return ''
@@ -506,6 +614,10 @@ export function renderNational(path,focus){
     const stats=monitorStats(records,expected,quoteDay),trading=!!store.packet?.trading
     const overview=scope==='known'?filterList(base):base
     const pages=Math.max(1,Math.ceil(sorted.length/pageSize))
+    if(reveal){
+      const index=sorted.findIndex(r=>r.code===selected)
+      if(index>=0)page=Math.floor(index/pageSize)
+    }
     page=Math.min(pages-1,Math.max(0,page))
     const targets=flow?sorted:sorted.slice(page*pageSize,(page+1)*pageSize)
     visible=targets.map(r=>r.code)
@@ -582,12 +694,14 @@ export function renderNational(path,focus){
     place('#ntRef',referenceView(store.ref,pending.has('ref')))
     place('#ntConnected',rawRows(stats,trading))
     place('#ntRaw',flowView(r,!!source,!!source?.getFile,trading,fileError))
-    place('#ntChart',seriesView(r,mode))
+    chartView(r,quoteDay)
     const day=r.share?.date,title=day?date(day)+(day!==expected?' · 上期':''):'暂缺'
-    const {peak,surge,sustained}=base.find(x=>x.code===selected)||{}
-    const past=surge&&!sustained?`<div class="nt-highlight"><b>盘中累计 ${surge.time}</b> ${cash(surge.total)}元 · ${times(surge.pace)}</div>`:''
-    const peakNote=peak?`<div class="nt-highlight"><b>放量峰值 ${peak.time}</b> ${cash(peak.amount)}元 · ${times(peak.multiple)}</div>`:''
-    const note=mode==='pulse'?peakNote+past+`<p class="nt-meta">${date(r.pulseDay)} · 线标为同段中位数 · 累计 ${times(r.slot?.pace)}</p>`:''
+    const {peak,surge,pace}=signalOf(r,quoteDay)
+    const note=mode!=='daily'&&plot?.last?`<div class="nt-cross">
+      ${mode==='cumulative'?
+        peak?btn('point',r.code,`单段峰值 ${peak.time}　${times(peak.multiple)}`+icon('right',12),'link',`data-mode="pulse" data-t="${peak.time}"`):'':
+        surge?btn('point',r.code,`累计超额峰值 ${surge.time}　${times(surge.pace)}`+icon('right',12),'link',`data-mode="cumulative" data-t="${surge.time}"`):''}
+      <span>截至 ${plot.last.time}　累计 ${times(pace)}</span></div>`:''
     place('#ntShare',`${note}<div class="nt-line nt-daily"><b>场内份额</b><small>${title}</small><b>${size(r.share?.shares)}</b></div>
       <div class="nt-line"><span>日增减　${colour(r.delta,size(r.delta,true))}</span><span>5 日　${colour(r.five,size(r.five,true))}</span></div>`)
   }
@@ -693,7 +807,7 @@ export function renderNational(path,focus){
       const wanted=[...new Set([selected,...pulseCandidates(records,day),...core,...visible])]
       const due=k=>{
         const before=store.pulse?.table[k]
-        if(before?.date===day&&before.rows.at(-1)?.time>=end)return false
+        if(before?.date===day&&before.rows.at(-1)?.time>=end&&lastPulse.has(k))return false
         return Date.now()-(lastPulse.get(k)||0)>=55000
       }
       const codes=wanted.filter(due)
@@ -805,7 +919,7 @@ export function renderNational(path,focus){
     refresh()
     notify('已读取 '+map.size+' 只 ETF · '+(h.getFile?'跟随文件':'单次快照'))
   }
-  function select(k){
+  function select(k,metric='',time=''){
     if(!Object.hasOwn(funds,k)||!flow&&!all.includes(k))return
     pinned=true
     if(!all.includes(k)){
@@ -813,9 +927,14 @@ export function renderNational(path,focus){
       if(all.length>16)all.pop()
       watch()
     }
-    selected=k
+    const changed=selected!==k
+    selected=k;reveal=!flow
     history.replaceState(null,'','#national/'+(flow?'':'watch/')+k)
-    header();reference();refresh()
+    header()
+    if(metric){manualMode=true;mode=metric;pinnedTime=time}
+    if(changed)reference()
+    refresh()
+    if(time)pointAt(time)
     requestDetails()
     if(window.matchMedia('(max-width: 940px)').matches)side.scrollIntoView({block:'start'})
   }
@@ -836,7 +955,7 @@ export function renderNational(path,focus){
     const input=$('#ntFilter')
     if(reset){input.value='';scope='all'}
     query=normalize(input.value)
-    pinned=false
+    pinned=false;reveal=false
     page=0
     if(group!==prev){store.index=null;indexTape()}
     history.replaceState(null,'','#national'+(group?'/watch/'+group.symbol:''))
@@ -859,21 +978,21 @@ export function renderNational(path,focus){
     const multiple=periods.filter(p=>p.breadth>=2).length
     drawer('全天放量记录',`<div class="drawer-body nt-help">
       ${cumulative.length?`<article class="nt-burst"><h3>累计放量 <small>${cumulative.length} 只 · 超出同期中位数金额最大时</small></h3>
-        ${cumulative.map(({code,surge})=>btn('pulsePick',code,`<b>${esc(fundName(code))}</b><span>${surge.time} · ${cash(surge.total)}</span><strong>${times(surge.pace)}</strong>`,'',`data-t="${surge.time}"`)).join('')}</article>`:''}
+        ${cumulative.map(({code,surge})=>btn('pulsePick',code,`<b>${esc(fundName(code))}</b><span>${surge.time} · ${cash(surge.total)}</span><strong>${times(surge.pace)}</strong>`,'',`data-mode="cumulative" data-t="${surge.time}"`)).join('')}</article>`:''}
       <p>${periods.length} 个时段触发，${multiple} 个时段涉及多个已匹配的跟踪指数。仅统计当前筛选中有完整同段对照的 ETF。</p>
       <p>5 分钟至少 5,000 万元或累计至少 1 亿元，且达到同期中位数的 2 倍。倍数基于交易额，无法确定买方或申赎方向。</p>
       ${periods.map(p=>`<article class="nt-burst">
-        <h3>${p.time} <small>${p.trades.length} 只 · 放量标的合计 ${cash(p.amount)}元</small></h3>
+        <h3>${pulseInterval(p.time)} <small>${p.trades.length} 只 · 放量标的合计 ${cash(p.amount)}元</small></h3>
         ${p.trades.map(t=>btn('pulsePick',t.code,`<b>${esc(fundName(t.code))}</b><span>${cash(t.amount)}</span><strong>${times(t.multiple)}</strong>`,'',`data-t="${p.time}"`)).join('')}
       </article>`).join('')||(cumulative.length?'':empty(day?'暂未匹配到放量记录':'等待行情与分时数据'))}</div>`,date(day)+' · 点击基金查看该时段')
     for(const el of $$('[data-nat=pulsePick]',$('#drawer')))el.onclick=()=>{
       $('#drawer').close()
-      mode='pulse';select(el.dataset.id)
-      const bar=$$('[data-bar]',side).find(t=>t.title.startsWith(el.dataset.t))
-      if(bar)bar.focus()
+      select(el.dataset.id,el.dataset.mode||'pulse',el.dataset.t)
+      pointAt(el.dataset.t,true)
     }
   }
   function pickSort(k){
+    reveal=false
     if(order===k&&asc){order='';asc=false}
     else{asc=order===k;order=k}
     for(const el of $$('[data-nat=sort]',root)){
@@ -908,15 +1027,23 @@ export function renderNational(path,focus){
     if(nat==='group'||nat==='reset')filter(id,true)
     if(nat==='page'){
       page+=Number(id)
-      pinned=true
+      pinned=true;reveal=false
       refresh()
       requestDetails()
     }
     if(nat==='flowOrder'){flowUp=flowOrder===id&&!flowUp;flowOrder=id;flowPage=0;refresh()}
     if(nat==='flowPage'){flowPage+=Number(id);refresh()}
     if(nat==='select')select(id)
+    if(nat==='point')select(id,b.dataset.mode,b.dataset.t)
+    if(nat==='jump'){pinnedTime=id;pointAt(id,true)}
     if(nat==='choose'){closeSearch();select(id)}
-    if(nat==='mode'){mode=id;header();refresh()}
+    if(nat==='mode'){
+      manualMode=true
+      if(mode!==id){
+        mode=id;pinnedTime='';refresh()
+        $('[data-nat=mode][data-id="'+id+'"]',side)?.focus({preventScroll:true})
+      }
+    }
     if(nat==='reload')manual()
     if(nat==='pause'){
       settings.auto=!settings.auto
@@ -934,10 +1061,30 @@ export function renderNational(path,focus){
   },{signal})
   function chartTip(e){
     const t=e.target.closest('[data-bar]'),target=$('[data-id=readout]',root)
+    if(t?.dataset.time){pointAt(t.dataset.time);return}
     if(target&&t)target.textContent=t.title
   }
   root.addEventListener('pointerover',chartTip,{signal})
   root.addEventListener('focusin',chartTip,{signal})
+  $('#ntChart').addEventListener('pointerleave',()=>{
+    const t=document.activeElement
+    pointAt(side.contains(t)&&t.dataset.time||defaultTime())
+  },{signal})
+  $('#ntChart').addEventListener('click',e=>{
+    const b=e.target.closest('[data-time]')
+    if(b){pinnedTime=b.dataset.time;pointAt(pinnedTime,true)}
+  },{signal})
+  $('#ntChart').addEventListener('keydown',e=>{
+    const b=e.target.closest('[data-time]')
+    if(!b||!plot||e.altKey||e.ctrlKey||e.metaKey)return
+    const cells=$$('.nt-targets button',side),i=+b.dataset.bar
+    const to={ArrowLeft:i-1,ArrowRight:i+1,Home:0,End:cells.length-1}
+    if(e.key==='Escape')pinnedTime=''
+    else if(Object.hasOwn(to,e.key))pinnedTime=cells[Math.min(cells.length-1,Math.max(0,to[e.key]))].dataset.time
+    else return
+    e.preventDefault();e.stopPropagation()
+    pointAt(defaultTime(),true)
+  },{signal})
   const input=$('#ntQuery'),menuEl=$('#ntChoices')
   function closeSearch(){
     if(!input)return

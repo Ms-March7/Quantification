@@ -11,6 +11,7 @@ from urllib.parse import urlencode
 from . import quotes
 from .hongkong import optional
 
+DETAIL_PERIODS = 52
 BASE = "https://datacenter.eastmoney.com/securities/api/data/v1/get?"
 CN = dict(revenue="TOTALOPERATEREVE", revenue_yoy="TOTALOPERATEREVETZ",
           profit="PARENTNETPROFIT", profit_yoy="PARENTNETPROFITTZ",
@@ -58,11 +59,11 @@ def _query(ticker, report, columns, extra="", limit=13):
     return [x for x in data[:limit] if isinstance(x, dict) and x.get("SECUCODE")==ticker]
 
 
-def _hk_income(ticker):
+def _hk_income(ticker, limit=13):
     items = ",".join('"'+k+'"' for k in HK_ITEMS)
     rows = _query(ticker, "RPT_HKF10_FN_INCOME",
                   ["SECUCODE", "REPORT_DATE", "START_DATE", "CURRENCY_CODE",
-                   "STD_ITEM_CODE", "AMOUNT", "YOY_RATIO"], f'(STD_ITEM_CODE in ({items}))', 45)
+                   "STD_ITEM_CODE", "AMOUNT", "YOY_RATIO"], f'(STD_ITEM_CODE in ({items}))', 3 * limit + 6)
     income = {}
     for row in rows:
         key = (_date(row.get("START_DATE")), _date(row.get("REPORT_DATE")))
@@ -99,7 +100,7 @@ def _trailing(reports):
                 row[key+"_ttm"] = total
 
 
-def parse(ticker, data, income, today):
+def parse(ticker, data, income, today, limit=13):
     hk = ticker.endswith(".HK")
     schema = HK if hk else CN
     records = {}
@@ -138,28 +139,28 @@ def parse(ticker, data, income, today):
         row = dict(start=start, end=end, announced=notice, label=label, currency=currency, **values)
         if end not in records or (notice or "") > (records[end]["announced"] or ""):
             records[end] = row
-    reports = [records[k] for k in sorted(records,reverse=True)][:13]
+    reports = [records[k] for k in sorted(records,reverse=True)][:limit]
     if not hk:
         _trailing(reports)
     return reports
 
 
 @lru_cache(maxsize=32)
-def _load(ticker, today, hour):
+def _load(ticker, today, hour, limit=13):
     hk = ticker.endswith(".HK")
     fields = ["SECUCODE","REPORT_DATE","REPORT_TYPE"]
     if hk:
         fields += ["START_DATE", *HK.values()]
     else:
         fields += ["NOTICE_DATE","CURRENCY",*CN.values()]
-    data = _query(ticker, "RPT_HKF10_FN_MAININDICATOR" if hk else "RPT_F10_FINANCE_MAINFINADATA", fields)
+    data = _query(ticker, "RPT_HKF10_FN_MAININDICATOR" if hk else "RPT_F10_FINANCE_MAINFINADATA", fields, limit=limit)
     income = {}
     if hk and data:
         try:
-            income = _hk_income(ticker)
+            income = _hk_income(ticker, limit)
         except (OSError, ValueError, LookupError, TypeError):
             pass  # Only ratios are usable without a confirmed statement currency.
-    reports = parse(ticker, data, income, today)
+    reports = parse(ticker, data, income, today, limit)
     if not reports:
         raise ValueError("没有可核对的已披露报表")
     return dict(code=ticker.split(".")[0], ticker=ticker, reports=reports,
@@ -170,9 +171,9 @@ def valid(code):
     return isinstance(code,str) and re.fullmatch(r"(?:[036][0-9]{5}|920[0-9]{3}|[0-9]{5})",code) is not None
 
 
-def financials(code):
+def financials(code, *, expanded=False):
     if not valid(code):
         raise ValueError("财务报表仅支持沪深北股票和港股")
     ticker = code+"."+quotes.normalize(code)[:2].upper()
     now = quotes.now()
-    return _load(ticker, now.date().isoformat(), now.hour)
+    return _load(ticker, now.date().isoformat(), now.hour, DETAIL_PERIODS if expanded else 13)

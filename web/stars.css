@@ -21,7 +21,7 @@
 #drawer[open]:has(.star-sheet){display:flex;flex-direction:column;width:min(458px,100vw);overflow:hidden}
 .star-sheet{flex:1;display:flex;flex-direction:column;min-height:0}
 #drawer:has(.star-sheet) .drawer-top{padding:22px 22px 16px;border:0}
-.star-sections{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px;border-radius:10px;padding:4px;background:var(--sunken);margin:0 21px}
+.star-sections{display:grid;grid-auto-columns:minmax(0,1fr);grid-auto-flow:column;gap:3px;border-radius:10px;padding:4px;background:var(--sunken);margin:0 21px}
 .star-sections button{border-radius:7px;height:31px;font-size:13px;font-weight:550;color:var(--mid);gap:6px}
 .star-sections small{font:500 12px var(--num);color:var(--muted)}
 .star-sections button:is(:hover,[aria-pressed=true]),.star-sections [aria-pressed=true] small{color:var(--blue)}

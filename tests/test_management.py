@@ -42,6 +42,16 @@ class ManagementTest(unittest.TestCase):
                 if hasattr(mod,name):
                     self.stack.enter_context(patch.object(mod,name,value))
 
+    def test_fund_favorites_use_a_separate_market_key_and_preserve_order(self):
+        marks=[["lof/161725","白酒基金"],["otc/000001","华夏成长混合"]]
+        values=dict(example(),fundMarks=marks)
+        self.assertEqual(preferences.validate(values)["fundMarks"],marks)
+        self.assertIn("000001",values["watch"])
+        for bad in [marks*2,[["stock/000001","公司"]],[["lof/../001","基金"]],
+                    [["otc/000001",""]],[["otc/000001",False]],{"a":"b"}]:
+            with self.assertRaises(ValueError):
+                preferences.validate(dict(values,fundMarks=bad))
+
     def test_backup_preserves_blend_rules_without_an_extra_list_of_codes(self):
         profile=dict(pool="custom",weights={"pb":2,"turn20":3},basis="lagged",slots=2,preferred=8,
                      start="2023-01-04",end="2024-12-31",latest=True,capital=100000,coverage=70,

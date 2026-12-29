@@ -1,0 +1,106 @@
+/* The quote stays compact. Only an open statement needs extra chart width. */
+.desktop #stamp .quote-links:has(.quote-finance){gap:12px;flex-wrap:wrap;row-gap:4px}
+.desktop #stamp:has(.quote-finance){container:finance-links / inline-size}
+.desktop #stamp .quote-links :is(.quote-finance,.quote-flow){font-size:12px;font-weight:560;line-height:1.5}
+.desktop #stamp .quote-links :is(.quote-finance,.quote-flow):is(:hover,:focus-visible){text-decoration:underline}
+.desktop #stamp .quote-links:has(.quote-finance) .quote-more{padding-left:11px;border-left:1px solid var(--line);font-weight:500}
+#drawer:has(#quoteDetails[data-finance=true]){width:min(642px,100vw)}
+#quoteDetails .qd-stats .qd-metric{
+  text-align:left;justify-content:stretch;color:var(--text);border:1px solid transparent;position:relative;
+}
+#quoteDetails .qd-metric:disabled{opacity:1;color:var(--muted)}
+#quoteDetails .qd-metric:not(:disabled):hover{border-color:color-mix(in srgb,var(--blue) 32%,var(--line))}
+#quoteDetails .qd-metric[aria-pressed=true]{background:var(--accent)}
+#quoteDetails .qd-metric[aria-pressed=true]>span{color:var(--blue);font-weight:600}
+#quoteDetails .qd-metric[aria-pressed=true]::after{
+  content:"";position:absolute;right:12px;top:17px;border-radius:50%;background:var(--blue);width:6px;height:6px;
+}
+#quoteDetails .qd-metric b{font-size:clamp(15px,3vw,20px);font-variant-numeric:tabular-nums}
+#quoteDetails .qd-metric small{white-space:normal}
+#quoteDetails .fin-trend{padding:17px 0 11px;border-color:var(--grid)}
+.fin-controls,.fin-controls>div,.fin-readout{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.fin-controls{flex-wrap:wrap}
+#quoteDetails .fin-controls select{font-size:13px;width:auto;height:32px;padding:4px 8px;font-weight:600}
+.fin-controls>div{padding:3px;background:var(--sunken);border-radius:8px;gap:2px}
+.fin-controls button{font-size:12px;border-radius:6px;height:26px;padding-inline:10px;color:var(--mid)}
+.fin-controls button:is(:hover,:focus-visible){color:var(--blue)}
+.fin-controls button[aria-pressed=true]{background:var(--paper);color:var(--blue);box-shadow:0 1px 4px #11244014;font-weight:620}
+.fin-readout{font-size:12px;line-height:1.45;margin:12px 0 0;color:var(--muted);min-height:24px}
+.fin-readout b{font-size:16px;display:inline-block;margin:0 14px;color:var(--text);font-weight:650}
+.fin-readout small{font-size:12px;white-space:nowrap}
+.fin-plot{height:154px;position:relative;display:flex;margin:30px 0 49px 77px;isolation:isolate}
+.fin-tick{position:absolute;inset-inline:0;border-top:1px dashed var(--grid);pointer-events:none}
+.fin-tick.baseline{border-top:1px solid var(--line)}
+.fin-tick i{position:absolute;right:calc(100% + 10px);transform:translateY(-55%);font:11px var(--font);color:var(--muted);white-space:nowrap}
+.fin-point{position:relative;flex:1;min-width:0;height:100%;padding:0;font:11.5px/1.3 var(--font);color:var(--muted)}
+.fin-point:focus-visible{outline-offset:2px}
+.fin-point i,.fin-point span,.fin-point b{position:absolute;left:50%;transform:translateX(-50%);pointer-events:none}
+.fin-point i{
+  top:var(--start);height:var(--size);min-height:1px;width:min(54%,43px);
+  background:color-mix(in srgb,var(--blue) 50%,var(--accent));border-radius:4px 4px 0 0;transition:background-color .15s;
+}
+.fin-point.negative i{background:color-mix(in srgb,var(--down) 52%,var(--paper));border-radius:0 0 4px 4px}
+.fin-point.missing i{display:none}
+.fin-point b{bottom:calc(100% - var(--start) + 5px);color:var(--mid);font-weight:540}
+.fin-point.negative b{bottom:auto;top:calc(var(--start) + var(--size) + 5px)}
+.fin-point span{top:calc(100% + 28px);font-size:11px}
+.fin-point[aria-pressed=true] i{background:var(--blue)}
+.fin-point.negative[aria-pressed=true] i{background:var(--down)}
+.fin-point[aria-pressed=true] :is(span,b){color:var(--blue);font-weight:650}
+.fin-point.negative[aria-pressed=true] b{color:var(--down)}
+.fin-plot.dense{margin-block:19px 31px}
+.fin-plot.dense .fin-point span{top:calc(100% + 9px)}
+.fin-history summary,.fin-history summary span{display:flex;align-items:center;gap:4px}
+.fin-history summary{cursor:pointer;justify-content:space-between;gap:12px;font-size:12px;padding-block:3px}
+.fin-history summary span{color:var(--blue);white-space:nowrap}
+.fin-history summary small{font-size:11.5px;color:var(--muted);text-align:right}
+.fin-history[open] summary svg{transform:rotate(180deg)}
+.fin-history>div{overflow:auto;margin:7px 0 4px;max-height:266px}
+.fin-history table{width:100%;font-size:12px;white-space:nowrap;border-collapse:collapse;min-width:0}
+.fin-history :is(td,th){text-align:right;border:0;border-bottom:1px solid var(--grid);padding:7px 8px;font-weight:500}
+.fin-history th{color:var(--muted);font-size:11.5px}
+.fin-history th:first-child{text-align:left}
+.fin-history thead th{position:sticky;top:0;background:var(--sunken)}
+.fin-history .current{color:var(--blue);font-weight:620}
+#quoteDetails .fin-empty{padding:28px 12px;background:var(--sunken);text-align:center;border-radius:8px}
+.fin-quality small{font-size:11.5px;color:var(--muted)}
+.fin-quality b{font-size:16px;font-weight:635}
+@container finance-links (max-width:560px){
+  .desktop #stamp .quote-links:has(.quote-finance){column-gap:7px}
+  .desktop #stamp .quote-links:has(.quote-finance) button{font-size:11px}
+  .desktop #stamp .quote-links:has(.quote-finance) .quote-more{padding-left:6px}
+  .desktop #stamp .quote-links .replay-link svg{display:none}
+}
+@media(max-height:810px){
+  #quoteDetails .fin-trend{padding-block:12px 8px}
+  .fin-plot{height:127px}
+  #quoteDetails .qd-stats .qd-metric{padding-block:7px;gap:2px}
+}
+@media(max-width:1160px){
+  .desktop #stamp .quote-links:has(.quote-finance){column-gap:8px}
+  .desktop #stamp .quote-links :is(.quote-finance,.quote-flow){font-size:11px}
+}
+@media(max-width:560px){
+  #quoteDetails[data-finance=true]{padding-inline:14px}
+  #quoteDetails .qd-stats .qd-metric{padding:8px 6px;gap:2px}
+  #quoteDetails .qd-metric[aria-pressed=true]::after{display:none}
+  #quoteDetails .qd-metric b{font-size:clamp(11px,3.35vw,16px);letter-spacing:-.3px;white-space:normal;overflow-wrap:anywhere}
+  #quoteDetails .qd-metric small,#quoteDetails .qd-metric span{font-size:11px}
+  #quoteDetails .qd-times{gap:3px;flex-wrap:wrap}
+  #quoteDetails .fin-controls select{width:100%;font-size:12px}
+  .fin-controls>div{width:100%}
+  .fin-controls button{padding-inline:4px;flex:1;font-size:11.5px}
+  .fin-readout b{font-size:14px;margin-inline:7px}
+  .fin-readout small{display:none}
+  .fin-plot{margin-left:64px}
+  .fin-plot .fin-tick i{font-size:10px;right:calc(100% + 5px)}
+  .fin-point{font-size:10px}
+  .fin-plot.dense .fin-point:not(:nth-last-child(3n+1)) span{display:none}
+  #quoteDetails .fin-quality{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:435px){
+  .fin-plot .fin-point b{display:none}
+  .fin-plot:not(.dense){margin-block:19px 31px}
+  .fin-plot:not(.dense) .fin-point span{top:calc(100% + 9px)}
+  .fin-plot.dense .fin-point span{font-size:10px}
+}

@@ -1,6 +1,7 @@
 """Synthetic reports. No network or personal files."""
 import json
 import unittest
+from datetime import datetime
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -88,6 +89,21 @@ class ReportsTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     f.financials(code)
             self.assertEqual(fetch.call_count,1)
+
+    def test_detail_depth_does_not_replace_lightweight_comparison_cache(self):
+        rows = [cn(f"{year}-{end}") for year in range(2025, 2011, -1)
+                for end in ("12-31", "09-30", "06-30", "03-31")]
+        payload = json.dumps({"success": True, "result": {"data": rows}}).encode()
+        with patch.object(f.quotes, "fetch", return_value=payload) as fetch, \
+                patch.object(f.quotes, "now", return_value=datetime.fromisoformat(TODAY)):
+            short = f.financials("600000")
+            detail = f.financials("600000", expanded=True)
+            self.assertEqual(len(short["reports"]), 13)
+            self.assertEqual(len(detail["reports"]), 52)
+            self.assertEqual(short["reports"][:5], detail["reports"][:5])
+            self.assertIs(short, f.financials("600000"))
+            self.assertEqual([parse_qs(urlsplit(call.args[0]).query)["pageSize"]
+                              for call in fetch.call_args_list], [["13"], ["52"]])
 
     def test_extra_fields_round_trip_and_validate(self):
         grid=dict(mode="custom",custom=["dividend_yield","pe","ytd","imbalance"],order="ret20",metric="ret20",asc=True)

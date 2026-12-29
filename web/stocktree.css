@@ -1,0 +1,113 @@
+/* The quote board keeps a single classification entry. Sorting and live
+   quotes in very large columns are explicitly scoped to the visible page. */
+.desktop .section-actions .stock-tree-open{color:var(--blue);font-weight:560}
+.desktop .section-actions .stock-tree-open:hover{background:var(--accent)}
+.stock-page,.tab-member-pages{display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap;font-size:12px;color:var(--mid)}
+.stock-page .iconbtn,.tab-member-pages .iconbtn{width:27px;height:27px;border-radius:6px}
+.stock-page .iconbtn:not(:disabled):hover,.tab-member-pages .iconbtn:not(:disabled):hover{background:var(--accent);color:var(--blue)}
+.stock-page .iconbtn:disabled,.tab-member-pages .iconbtn:disabled{opacity:.35}
+.desktop .q-note:has(.stock-page){padding-block:8px;gap:4px 12px}
+.desktop .watchlist .watch-foot:has(.stock-page){padding-block:5px;display:flex}
+.tab-member-pages{border-top:1px solid var(--grid);padding-block:3px}
+.stock-page-menu{font-size:12px;padding:3px 5px;color:var(--mid);border-color:transparent;background-color:var(--sunken);border-radius:6px;box-shadow:none;max-width:108px}
+.stock-page-menu:not(:disabled):hover{color:var(--blue);background-color:var(--accent)}
+#tabMembers .section-row:focus{background:var(--accent);outline:none}
+#drawer[open]:has(>.stocktree){
+  width:min(896px,100vw);display:grid;grid-template-rows:auto minmax(0,1fr);overflow:hidden
+}
+#drawer:has(>.stocktree)>.section-edit,#drawer:has(>.stocktree)>.drawer-foot{display:none}
+#drawer:has(>.stocktree)>.drawer-top{border:0;padding-bottom:13px}
+.stocktree{display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;min-height:0;color:var(--text);font-size:14px}
+.stocktree :is(.gl-tree-toolbar,.gl-tree-destination,.gl-tree-destination label,.gl-tree-title,.gl-tree-page,.gl-tree-page div,.drawer-foot>div,
+  .gl-tree-source,.gl-tree-branch,.gl-tree-columns label,.gl-tree-stock>span:first-child){display:flex;align-items:center}
+.stocktree .gl-tree-toolbar{gap:12px;padding:0 24px 18px}
+.stocktree .search{flex:1;min-width:0;height:39px;max-width:none}
+.stocktree .search input{min-width:0}
+.stocktree .gl-tree-filter{border:1px solid var(--line);border-radius:8px;padding:8px 13px;color:var(--mid);font-size:13px;height:38px}
+.stocktree .gl-tree-filter b{color:var(--blue);min-width:10px}
+.stocktree .gl-tree-filter:is(:hover,[aria-pressed=true]){background:var(--accent);color:var(--blue);border-color:transparent}
+.stocktree .gl-tree-clear{padding:8px 0 8px 4px;font-size:13px}
+.stocktree .gl-tree-main{display:grid;grid-template-columns:minmax(245px,32%) minmax(0,1fr);min-height:0;border-block:1px solid var(--line)}
+.stocktree .gl-tree-main>aside,.stocktree .gl-tree-main>section{display:flex;flex-direction:column;min-width:0;min-height:0}
+.stocktree .gl-tree-main>aside{background:var(--sunken);border-right:1px solid var(--line)}
+.stocktree .gl-tree-nav,.stocktree .gl-tree-stocks{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.stocktree .gl-tree-title{padding:14px 20px;justify-content:space-between;min-height:52px;gap:8px}
+.stocktree .gl-tree-title strong{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stocktree .gl-tree-title b{font-size:13px;margin-left:6px;font-weight:520;color:var(--blue)}
+.stocktree .gl-tree-title small{white-space:nowrap}
+.stocktree aside .gl-tree-title small{font-size:11.5px}
+.stocktree .gl-tree-nav{padding:0 10px 12px}
+.stocktree .gl-tree-branch{height:37px;padding:0 10px 0 calc(3px + 14px * var(--level));border-radius:7px;color:var(--mid)}
+.stocktree .gl-tree-branch:is(:hover,:focus-within){background:var(--paper)}
+.stocktree .gl-tree-branch:is(.active,.active:hover){background:var(--accent);color:var(--blue)}
+.stocktree .gl-tree-branch:is(.active,.matched) .gl-tree-name,.stocktree .gl-tree-branch[data-node=all]{color:var(--blue);font-weight:620}
+.stocktree .gl-tree-branch :is(i,[data-expand]){width:23px;flex:none;height:26px;color:var(--muted)}
+.stocktree .gl-tree-branch [data-expand]:hover{color:var(--blue)}
+.stocktree .gl-tree-name{justify-content:space-between;height:100%;flex:1;min-width:0;overflow:hidden;margin-left:10px;text-align:left}
+.stocktree .gl-tree-name>span{overflow:hidden;text-overflow:ellipsis}
+.stocktree .gl-tree-name small{font:12px var(--num);font-variant-numeric:tabular-nums}
+.stocktree .gl-tree-branch.active small{color:inherit}
+.stocktree input[type=checkbox]{flex:none;width:15px;height:15px;accent-color:var(--blue);margin:0;cursor:pointer;box-shadow:none}
+.stocktree .gl-tree-source,.stocktree .gl-tree-page{height:41px;flex:none;padding:0 20px;gap:7px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+.stocktree .gl-tree-source{font-size:11.5px}
+.stocktree .gl-tree-columns,.stocktree .gl-tree-stock{
+  display:grid;grid-template-columns:minmax(120px,1.35fr) minmax(67px,.78fr) minmax(96px,1fr) minmax(54px,.5fr);
+  gap:8px;align-items:center;padding:0 20px
+}
+.stocktree .gl-tree-columns{font-size:12.5px;color:var(--muted);height:36px;flex:none;background:var(--sunken)}
+.stocktree .gl-tree-columns label,.stocktree .gl-tree-stock>span:first-child{gap:12px;cursor:pointer}
+.stocktree .gl-tree-stock{min-height:55px;color:var(--mid);font-size:13px;border-bottom:1px solid var(--grid);cursor:pointer}
+.stocktree .gl-tree-stock:is(:hover,:focus-within){background:var(--sunken)}
+.stocktree .gl-tree-stock:has(input:checked){background:color-mix(in srgb,var(--accent) 57%,var(--paper))}
+.stocktree .gl-tree-stock:has(input:checked) strong{color:var(--blue)}
+.stocktree .gl-tree-stock>span,.stocktree .gl-tree-stock>span>span{min-width:0;white-space:nowrap}
+.stocktree .gl-tree-stock strong,.stocktree .gl-tree-stock small{display:block;overflow:hidden;text-overflow:ellipsis}
+.stocktree .gl-tree-stock strong{font-size:14px;color:var(--text)}
+.stocktree .gl-tree-stock small{font-size:12px}
+.stocktree .gl-tree-stock:last-child{border-bottom:0}
+.stocktree .gl-tree-page{justify-content:space-between}
+.stocktree .gl-tree-page div{gap:10px;white-space:nowrap}
+.stocktree .iconbtn{width:28px;height:28px;border-radius:6px}
+.stocktree .iconbtn:not(:disabled):hover{background:var(--accent)}
+.stocktree .gl-tree-destination{padding:15px 24px;gap:10px}
+.stocktree .gl-tree-destination label{gap:11px;white-space:nowrap;font-size:13px;color:var(--mid)}
+.stocktree .gl-tree-destination select{width:170px;text-overflow:ellipsis}
+.stocktree .gl-tree-destination input{width:180px}
+.stocktree .gl-tree-result{margin-left:auto;text-align:right;color:var(--mid);font-size:13px}
+.stocktree .gl-tree-result b{color:var(--blue)}
+.stocktree .drawer-foot>div{gap:10px}
+.stocktree .gl-tree-note{font-size:13px;color:var(--muted);line-height:1.6;padding-right:10px}
+.stocktree .gl-tree-note.warntext{color:var(--warn)}
+.stocktree .gl-tree-apply{min-width:112px}
+.stocktree .gl-tree-empty,.stocktree .gl-tree-failure{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;color:var(--muted);height:100%}
+.stocktree .gl-tree-failure{grid-row:1/-1}
+@media(max-width:1100px){
+  .desktop .section-actions .edit-sections{padding-inline:7px}
+  .desktop .section-actions .edit-sections:not(.stock-tree-open) span{display:none}
+}
+@media(max-width:820px){
+  .stocktree .gl-tree-columns,.stocktree .gl-tree-stock{grid-template-columns:minmax(120px,1.35fr) minmax(60px,.7fr) minmax(90px,1fr);padding-inline:14px}
+  .stocktree .gl-tree-columns>span:last-child,.stocktree .gl-tree-stock>span:last-child{display:none}
+  .stocktree .gl-tree-destination{flex-wrap:wrap;gap:7px}
+  .stocktree .gl-tree-destination select{width:140px}
+  .stocktree .gl-tree-destination input{width:145px}
+  .stocktree .gl-tree-result{font-size:12px}
+}
+@media(max-width:650px){
+  .stocktree .gl-tree-main{grid-template-columns:minmax(140px,43%) minmax(0,1fr)}
+  .stocktree .gl-tree-branch{padding-inline:calc(5px * var(--level)) 5px;font-size:12px}
+  .stocktree .gl-tree-branch :is(i,[data-expand]){width:18px}
+  .stocktree .gl-tree-nav{padding-inline:4px}
+  .stocktree .gl-tree-name{margin-left:5px;gap:3px}
+  .stocktree .gl-tree-title,.stocktree .gl-tree-source,.stocktree .gl-tree-page{padding-inline:8px}
+  .stocktree .gl-tree-title small,.stocktree .gl-tree-stock>span:not(:first-child),.stocktree .gl-tree-columns>span,.stocktree .gl-tree-page>span{display:none}
+  .stocktree .gl-tree-columns,.stocktree .gl-tree-stock{grid-template-columns:1fr;padding-inline:9px}
+  .stocktree .gl-tree-destination,.stocktree .gl-tree-toolbar{padding:8px 10px}
+  .stocktree .gl-tree-filter{gap:4px;padding-inline:7px}
+}
+@media(max-height:705px){
+  .stocktree .gl-tree-title{padding-block:9px;min-height:40px}
+  .stocktree .gl-tree-stock{min-height:48px}
+  .stocktree .gl-tree-destination,.stocktree .drawer-foot{padding-block:10px}
+  .stocktree .gl-tree-toolbar{padding-bottom:12px}
+}

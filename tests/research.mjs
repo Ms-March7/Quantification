@@ -389,7 +389,7 @@ test('Detail and compact quotes support valuation pairs, share units and safe pr
   assert.match(html,/切换侧栏指标/)
   assert.deepEqual(extraFields(grid,'stocks'),['pe','pb','dividend_yield','shares'])
   assert.deepEqual(extraFields({funds:['pe','pb','average','ratio']},'funds'),['average','ratio','high52','low52'])
-  assert.deepEqual(extraFields({stocks:['pe','pb','pe','shares']},'stocks'),['pe','pb','market_cap','float_cap'])
+  assert.deepEqual(extraFields({stocks:['pe','pb','pe','shares']},'stocks'),['pe','pe_dynamic','pb','market_cap'])
   assert.equal(reading({shares:410000000},'shares'),'4.10亿')
   assert.equal(reading({dividend_yield:0},'dividend_yield'),'0.00%')
   assert.equal(reading({ret60:-13.54},'ret60'),'-13.54%')

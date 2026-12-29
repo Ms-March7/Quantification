@@ -1,15 +1,16 @@
 import {S,$,$$,button,category,categories,css,drawer,esc,icon,notify} from './ui.js'
 import {hk,personal,symbol} from './watchlist.js'
-import {bindOrder,indexStars,moveItem,starButton,strategyStars} from './stars.js'
+import {bindOrder,indexStars,moveItem,starButton,strategyStars,fundMarkKey,readFundMarks,orderFundMarks,markFund} from './stars.js'
 import {editWatch,openMarkedIndex,refreshIndexStars,starName,loadStarNames} from './live.js'
 
-const labels={indices:'指数',watch:'自选',funds:'ETF',strategies:'策略'}
+const labels={indices:'指数',watch:'自选',funds:'ETF',public:'基金',strategies:'策略'}
 const lists={indices:indexStars,strategies:strategyStars}
-const actionFor=kind=>kind==='indices'?'indexStar':kind==='strategies'?'strategyStar':'watchStar'
+const actionFor=kind=>kind==='public'?'fundStar':kind==='indices'?'indexStar':kind==='strategies'?'strategyStar':'watchStar'
 const help={
   indices:'星标顺序用于指数列表，顶部行情可单独设置',
   watch:'包含沪深、港股和 ETF，按手动顺序显示',
   funds:'仅调整自选中 ETF 的顺序，其他股票位置不变',
+  public:'场外公募和上市 LOF 分别回到各自的净值页',
   strategies:'点名称打开策略，星标与曲线对比分开保存'
 }
 let sheet
@@ -22,13 +23,16 @@ export function starGroups(info,codes,names=starName){
   }
   const watch=codes.map(id=>{
     const f=funds.get(id),name=names(id)||f?.name||id
-    const fund=!!f||!!info.library?.funds[id]||/ETF/i.test(name)||/^(159|51\d|56\d|58\d)\d{3}$/.test(id)
-    const caption=symbol(id).slice(0,2).toUpperCase()+' '+id+(f?'　'+f.parent.name:fund?'　ETF':'')
+    const lof=!!info.library?.lof?.[id]
+    const fund=!lof&&(!!f||!!info.library?.funds[id]||/ETF/i.test(name)||/^(159|51\d|56\d|58\d)\d{3}$/.test(id))
+    const caption=symbol(id).slice(0,2).toUpperCase()+' '+id+(f?'　'+f.parent.name:lof?'　LOF':fund?'　ETF':'')
     return {id,name,caption,fund,parent:f?.parent.symbol}
   })
   return {
     indices:indexStars.ids.map(k=>indexes.get(k)).filter(Boolean).map(i=>({id:i.symbol,name:i.name,caption:i.symbol.slice(2)+'　'+i.group})),
     watch,funds:watch.filter(r=>r.fund),
+    ...(info.fundCenter?{public:readFundMarks().map(([id,name])=>({id,name,
+      caption:(id.startsWith('lof/')?'场内 LOF':'场外公募')+'　'+id.slice(4)}))}:{}),
     strategies:strategyStars.ids.filter(k=>category(k)&&info.models[k]).map(id=>({id,name:info.models[id],caption:categories[category(id)].name}))
   }
 }
@@ -64,7 +68,10 @@ export function setupStars(info){
     S.refreshLibrary?.()
     repaint()
   }
+  const changedFunds=()=>{S.refreshFundStars?.();repaint()}
+  window.addEventListener('gl-fund-marks',changedFunds)
   window.addEventListener('storage',e=>{
+    if(e.key===null||e.key===fundMarkKey)changedFunds()
     for(const list of Object.values(lists)){
       if(e.key!==null&&e.key!==list.key)continue
       list.load()
@@ -88,6 +95,16 @@ function status(message,undo){
   host.append(b)
 }
 export async function toggleStar(action,id){
+  if(action==='fundStar'){
+    const rows=readFundMarks(),at=rows.findIndex(([k])=>k===id)
+    if(at<0)return
+    const [,name]=rows[at]
+    try{
+      markFund(id,name,false)
+      status('已取消基金收藏',()=>markFund(id,name,true,at))
+    }catch(e){status(e.message)}
+    return
+  }
   const list=action==='indexStar'?indexStars:action==='strategyStar'?strategyStars:null
   const at=(list?list.ids:personal.codes).indexOf(id)
   const memberships=list?[]:personal.folders.filter(g=>g.codes.includes(id)).map(g=>g.id)
@@ -136,7 +153,7 @@ function repaint(){
     `<div class="star-empty idx-empty">${icon(q?'search':'star',26)}
     <strong>${q?'没有匹配项':'还没有标星'+labels[kind]}</strong>
     ${q?'<button type="button" class="link" data-clear>清空搜索</button>':
-      '<span>点名称旁的星星即可加入</span><button type="button" class="link" data-browse>去'+(kind==='strategies'?'策略库':'指数与 ETF')+icon('right',14)+'</button>'}</div>`)
+      '<span>点名称旁的星星即可加入</span><button type="button" class="link" data-browse>去'+(kind==='strategies'?'策略库':kind==='public'?'基金库':'指数与 ETF')+icon('right',14)+'</button>'}</div>`)
   box.scrollTop=y
 }
 async function reorder(panel,id,step){
@@ -147,7 +164,8 @@ async function reorder(panel,id,step){
   const focused=document.activeElement?.dataset.step
   panel.pending=true
   try{
-    if(lists[kind])lists[kind].reorder(next)
+    if(kind==='public')orderFundMarks(next)
+    else if(lists[kind])lists[kind].reorder(next)
     else await editWatch('reorder',next)
     if(panel!==sheet||kind!==panel.kind||!$('#drawer').open)return
     const row=box.querySelector('[data-rank="'+id+'"]')
@@ -165,17 +183,19 @@ function enter(panel,id){
   const row=panel.rows.find(r=>r.id===id)
   if(!row)return
   $('#drawer').close()
-  if(panel.kind==='strategies')location.hash='#strategies/'+id
+  if(panel.kind==='public')location.hash='#funds/'+id
+  else if(panel.kind==='strategies')location.hash='#strategies/'+id
   else if(panel.kind==='indices')openMarkedIndex(id)
   else if(panel.kind==='funds'&&row.parent)openMarkedIndex(row.parent,id)
   else location.hash='#live/'+id+'/day/my'
 }
 export function showStars(tab){
   const [requested,key]=(tab||'').split('/')
-  const kind=Object.hasOwn(labels,requested)?requested:S.page==='strategies'?'strategies':
+  const tabs=Object.entries(labels).filter(([k])=>k!=='public'||S.info.fundCenter)
+  const kind=tabs.some(([k])=>k===requested)?requested:S.page==='funds'?'public':S.page==='strategies'?'strategies':
     S.page==='live'&&location.hash.startsWith('#live/index/')?'indices':S.page==='pool'||S.page==='live'?'watch':'indices'
   drawer('已标星',`<div class="star-sheet">
-    <div class="star-sections" role="group" aria-label="星标分类">${Object.entries(labels).map(([k,title])=>
+    <div class="star-sections" role="group" aria-label="星标分类">${tabs.map(([k,title])=>
       `<button type="button" data-star-tab="${k}" ${kind===k?'autofocus':''}>${title} <small></small></button>`).join('')}</div>
     <div class="rank-note" id="starHelp"></div>
     <label class="rank-find search" hidden>${icon('search',16)}<input id="starFind" type="search" placeholder="筛选名称或代码" aria-label="筛选已标星" autocomplete="off" maxlength="36"></label>
@@ -211,6 +231,7 @@ export function showStars(tab){
     else if(browse!==undefined){
       $('#drawer').close()
       if(panel.kind==='strategies')location.hash='#strategies'
+      else if(panel.kind==='public')location.hash='#funds'
       else openMarkedIndex('sh000001')
     }
   }

@@ -189,6 +189,9 @@ class LocalServiceTest(unittest.TestCase):
                 self.req("/api/financials"+s,status=400)
             self.assertEqual(self.req("/api/financials?code=00981")["code"],"00981")
             fetch.assert_called_once_with("00981")
+            self.req("/api/financials?code=00981&depth=long")
+            fetch.assert_called_with("00981",expanded=True)
+            self.req("/api/financials?code=00981&depth=all",status=400)
         with patch("app.financials.financials",side_effect=OSError):
             self.req("/api/financials?code=688825",status=502)
 
@@ -304,7 +307,7 @@ class LocalServiceTest(unittest.TestCase):
         self.assertEqual(self.req("/api/ready")["app"],APP)
 
     def test_upgrade_keeps_legacy_session_and_respects_a_pinned_port(self):
-        for previous in ("Guanlan/1","Guanlan/2","Guanlan/3","Guanlan/4"):
+        for previous in ("Guanlan/1","Guanlan/2","Guanlan/3","Guanlan/4","Guanlan/5"):
             with patch("sys.argv",["app.py","--view","factors","--open"]), \
                     patch("app.webbrowser.open") as launch,patch("app.LocalHTTP",side_effect=OSError) as bind, \
                     patch("app.running_version",side_effect=[previous,Handler.server_version]):
@@ -318,6 +321,36 @@ class LocalServiceTest(unittest.TestCase):
                     main()
                 bind.assert_called_once_with(8765)
                 launch.assert_not_called()
+
+    def test_new_views_are_discoverable_validated_and_tolerate_source_failure(self):
+        info=self.req("/api/info")
+        self.assertTrue(all(info.get(k) for k in ("stockTree","capitalFlow","seatWatch","fundCenter")))
+        self.assertEqual(info["library"]["trading"]["159516"],"T+1")
+        self.assertIn("161725",info["library"]["lof"])
+        self.assertGreater(len(self.req("/api/stock-tree")["stocks"]),4500)
+        for path,target,args in [
+            ("/api/fund-changes","research.fundroom.changes",()),
+            ("/api/funds?kind=lof","research.fundroom.directory",("lof",)),
+            ("/api/fund-history?code=000198","research.fundroom.history",("000198",)),
+            ("/api/seats?date=2026-12-28&code=603986","research.seats.board",("2026-12-28","603986")),
+            ("/api/capital-flow?code=603986","research.capital.history",("603986",))]:
+            with self.subTest(path=path),patch(target,return_value={"rows":[]}) as method:
+                self.assertEqual(self.req(path),{"rows":[]})
+                method.assert_called_once_with(*args)
+                method.side_effect=LookupError("service unavailable")
+                self.req(path,status=502)
+        for path in ("fund-changes?kind=lof","funds?kind=x","fund-history?code=001","stock-tree?code=002",
+                     "capital-flow?code=159516","seats?date=2026-02-31",
+                     "funds?kind=otc&kind=lof","capital-flow?code=603986&url=example.org"):
+            self.req("/api/"+path,status=400)
+
+    def test_three_desktop_versions_can_coexist(self):
+        with patch("sys.argv",["app.py","--view","flow","--open"]), \
+                patch("app.webbrowser.open") as launch,patch("app.LocalHTTP",side_effect=OSError) as bind, \
+                patch("app.running_version",side_effect=["Guanlan/1","Guanlan/5",Handler.server_version]):
+            main()
+            self.assertEqual([c.args[0] for c in bind.call_args_list],[8765,8766,8767])
+            launch.assert_called_once_with("http://127.0.0.1:8767/#strategies/flow")
 
     def test_hk_board_catalog_and_rank_routes(self):
         directory={"names":{"00700":["腾讯控股"],"08000":["样本"]},"gem":["08000"],"date":"2026-12-28"}

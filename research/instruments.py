@@ -20,6 +20,17 @@ def records(name):
 
 
 @lru_cache(maxsize=1)
+def fund_products():
+    data = json.loads((DATA / "fund-products.json").read_bytes())
+    dt.date.fromisoformat(data["date"])
+    if (not data["lof"] or len(set(data["day"])) != len(data["day"])
+            or any(not re.fullmatch("[15][0-9]{5}", code) for code in [*data["lof"], *data["day"]])
+            or any(len(row) != 2 or not all(isinstance(s, str) for s in row) for row in data["lof"].values())):
+        raise ValueError("基金产品名录无效")
+    return data
+
+
+@lru_cache(maxsize=1)
 def tables():
     funds, baskets = {}, {}
     dates = set()
@@ -42,7 +53,16 @@ def tables():
             raise ValueError("成分名单日期或代码错误")
         baskets[symbol] = dict(date=date, members={code: raw["names"][code] for code in codes})
     display = {key: dict(date=b["date"], size=len(b["members"])) for key, b in baskets.items()}
-    return dict(funds=funds, date=dates.pop(), baskets=display), baskets
+    products = fund_products()
+    date = dates.pop()
+    today = set(products["day"])
+    # A separately refreshed ETF list must never inherit trading permissions
+    # from an old snapshot. Keep the rest of the library operational.
+    trading = {}
+    if products["date"] == date and today <= funds.keys():
+        trading = {code: "T+0" if code in today else "T+1" for code in funds}
+    listed = {k: row[0] for k, row in products["lof"].items()}
+    return dict(funds=funds, date=date, baskets=display, trading=trading, lof=listed), baskets
 
 
 def directory():

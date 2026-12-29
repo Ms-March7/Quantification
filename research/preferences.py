@@ -178,7 +178,17 @@ def validate_sections(rows):
 
 def validate(values):
     keys={"watch","group","period","theme","price","plans","charts"}
-    require(isinstance(values,dict) and keys<=set(values)<=keys|{"grid","indices","stars","poll","folders","layout","sections","blend","breadth"})
+    require(isinstance(values,dict) and keys<=set(values)<=keys|{"grid","indices","stars","poll","folders","layout","sections","blend","breadth","fundMarks"})
+    if "fundMarks" in values:
+        marks=values["fundMarks"]
+        require(isinstance(marks,list))
+        seen=set()
+        for pair in marks:
+            require(isinstance(pair,list) and len(pair)==2)
+            key,name=pair
+            require(isinstance(key,str) and re.fullmatch(r"(otc|lof)/[0-9]{6}",key) and key not in seen)
+            require(isinstance(name,str) and name.strip() and name.isprintable() and len(name)<=120)
+            seen.add(key)
     if "breadth" in values:
         from . import breadth
         saved=values["breadth"]

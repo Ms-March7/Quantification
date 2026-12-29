@@ -11,8 +11,8 @@ class DirectoryTests(unittest.TestCase):
     def test_direct_tracking_map_is_a_subset_of_the_full_library(self):
         lib = instruments.directory()
         funds = lib["funds"]
-        self.assertEqual(Counter(k[0] for k in funds), {"5": 976, "1": 786})
-        self.assertEqual(lib["date"], "2026-12-25")
+        self.assertEqual(Counter(k[0] for k in funds), {"5": 979, "1": 787})
+        self.assertEqual(lib["date"], "2026-12-29")
         self.assertEqual({v[1] for v in funds.values()},
                          {"宽基","行业主题","跨境","风格策略","货币","商品","主动","债券"})
         mapping = {r["code"]: s for s, i in benchmarks.catalog().items() for r in i["funds"]}

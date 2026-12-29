@@ -28,9 +28,9 @@ export function universe(info,saved){
   for(const i of info.benchmarks)for(const f of i.funds)parents.set(f.code,i)
   const top=new Map([...new Set([...hot.slice(0,3),...saved,...hot])].map((k,i)=>[k,i]))
   return Object.entries(info.library.funds).map(([code,[name,kind,manager,reference]])=>{
-    const parent=parents.get(code)
-    const search=norm([code,name,manager,kind,reference,parent?.name,parent?.keywords].join(' '))
-    return {code,name,kind,manager,reference,parent,search}
+    const parent=parents.get(code),cycle=info.library.trading?.[code]||''
+    const search=norm([code,name,manager,kind,cycle,reference,parent?.name,parent?.keywords].join(' '))
+    return {code,name,kind,manager,reference,parent,search,cycle}
   }).sort((a,b)=>(top.get(a.code)??Infinity)-(top.get(b.code)??Infinity)||a.code.localeCompare(b.code))
 }
 
@@ -81,7 +81,7 @@ export async function renderLibrary(code,go){
     {price:'最新价',change:'涨跌幅',amount:'成交额',turnover:'换手率',pe:'PE',pb:'PB'}
   const entry=etf?code:location.hash.split('/')[3]
   let selected=(items.has(entry)&&valid(entry)?entry:etf&&items.has(S.libraryETF)?S.libraryETF:'')||list.find(r=>valid(r.code))?.code
-  let kind='',onlyStars=false,peer='',order='',asc=false,page=0,base=[],filtered=[],visible=[],period='60',bench=''
+  let kind='',cycle='',onlyStars=false,peer='',order='',asc=false,page=0,base=[],filtered=[],visible=[],period='60',bench=''
   if(etf&&location.hash.split('/')[2]==='peers')peer=items.get(selected)?.parent?.symbol||''
   const syncETFPath=()=>{
     if(etf&&selected)history.replaceState(null,'','#etf/'+selected+(peer?'/peers':''))
@@ -93,10 +93,12 @@ export async function renderLibrary(code,go){
   const count=Object.keys(funds).length
   const market=etf?'沪深场内 · '+num(count,0)+' 只 · '+date(scope)+' 目录':
     esc(basket.name)+' · '+list.length+' 只成分 · '+date(scope)+' 名单'
-  const tabActions=etf?(S.info.allocations?button('page','test/rotation',icon('chart',15)+'ETF 轮动','btn'):'')+button('page','pool/industry',icon('filter',15)+'行业选股','btn'):
+  const tabActions=etf?(S.info.allocations?button('page','national',icon('pulse',16)+'宽基异动','btn')+button('page','test/rotation',icon('chart',15)+'ETF 轮动','btn'):'')+button('page','pool/industry',icon('filter',15)+'行业选股','btn'):
     button('page','pool',icon('left',15)+'主题预选池','btn')+button('page','etf',icon('funds',16)+'ETF 库','btn')
   const kinds=etf?['宽基','行业主题','风格策略','跨境','债券','商品','货币','主动'].filter(k=>list.some(r=>r.kind===k)):[]
   const kindButtons=()=>['',...kinds].map(k=>action('kind',k,k||'全部',kind===k&&!peer?'on':'')).join('')
+  const timing=etf&&list.some(r=>r.cycle)?`<div class="gl-seg lib-cycle" role="group" aria-label="买入后最早可卖时间">${['','T+0','T+1'].map((x,i)=>
+    action('cycle',x,x||'全部','',`aria-pressed="${!i}" title="${['全部交易方式','场内买入当日可卖','场内买入下一交易日起可卖'][i]}"`)).join('')}</div>`:''
   const watch=action('stars','',icon('star',15)+'自选','lib-fav','aria-pressed="false"')
   const selector=etf?`<div class="inv-chips" id="libKinds">${kindButtons()}</div>`:
     `<select aria-label="选择成分指数" id="libIndex">${optsByGroup}</select>
@@ -108,7 +110,7 @@ export async function renderLibrary(code,go){
     rangeSelect('libPB',{'':'PB',2:'0–2 倍',5:'0–5 倍',10:'0–10 倍'},'正市净率上限')+
     rangeSelect('libTurnover',{'':'换手率',1:'≥ 1%',3:'≥ 3%',5:'≥ 5%'},'最低换手率')+
     '<label class="lib-st"><input id="libST" type="checkbox">排除 ST</label>'
-  const message=etf?'分类按交易所目录和名称归纳。价差为买一卖一之差除以中间价，1 bp = 0.01%。':
+  const message=etf?'T+0 和 T+1 指场内买入后当日或下一交易日起可卖。申赎与资金交收规则另计。价差为买一卖一之差除以中间价，1 bp = 0.01%。':
     '成分取自该日期的指数样本，不代表基金实际持仓。PE 为滚动市盈率。'
   root.innerHTML=`<div class="invest lib-page ${etf?'is-etf':'is-stocks'}">
     ${pageTitle(etf?'ETF 库':'行业选股',market,tabActions)}
@@ -116,7 +118,7 @@ export async function renderLibrary(code,go){
     <section class="panel lib-card">
       <div class="lib-controls">
         <div class="lib-switch">${selector}${watch}</div>
-        <div class="lib-filters">${search}${amount}${extra}${action('reset','','重置','link')}</div>
+        <div class="lib-filters">${search}${timing}${amount}${extra}${action('reset','','重置','link')}</div>
       </div>
       <div class="lib-state"><span id="libState" role="status"></span>${action('refresh','',icon('refresh',15),'iconbtn','title="更新行情和排序" aria-label="更新行情和排序"')}
         <span id="libChecked"></span></div>
@@ -156,7 +158,7 @@ export async function renderLibrary(code,go){
       const r=items.get(k),ok=valid(k),c=checked.has(k)
       return `<tr data-code="${k}" class="${k===selected?'current':''} ${ok?'':'unavailable'}">
         <td><input type="checkbox" data-check="${k}" aria-label="选择${esc(r.name)}" ${c?'checked':''} ${ok?'':'disabled'}></td>
-        <td>${action('view',k,`<b>${esc(r.name)}</b><small>${k}${ok?'':' · 仅名单'}</small>`,'lib-name',ok?'':'disabled')}</td>
+        <td>${action('view',k,`<b>${esc(r.name)}</b><small>${k}${r.cycle?`<span class="lib-term ${r.cycle==='T+0'?'same':''}">${r.cycle}</span>`:''}${ok?'':' · 仅名单'}</small>`,'lib-name',ok?'':'disabled')}</td>
         ${etf?'<td class="lib-type">'+esc(r.kind)+'</td>':''}${marketCells(k)}<td>${ok?favorite(r):''}</td></tr>`
     }).join('')
     checks()
@@ -270,7 +272,7 @@ export async function renderLibrary(code,go){
     side.innerHTML=`<div class="inv-name"><h2>${esc(r.name)}</h2><span>${k}</span>${favorite(r)}</div>
       <div id="libQuote"></div>
       <div class="lib-links">${marketLink(k)}${S.info.volumeFactors?button('volumeProfile',k,'量价','btn'):''}${button('page','strategies/one/'+k,'选策略','btn')+button('page','test/one/'+k+'/cross',icon('chart',16)+'回测','btn primary')}</div>
-      <div class="lib-source">${etf?'<div>'+tag(r.kind)+'<span>'+esc(r.manager)+'</span>'+(S.info.allocations?button('page','national/'+k,'申赎与折溢价'+icon('right',13),'link'):'')+'</div>':''}
+      <div class="lib-source">${etf?'<div>'+tag(r.kind)+(r.cycle?`<b class="lib-timing">${r.cycle} · ${r.cycle==='T+0'?'当日可卖':'次交易日可卖'}</b>`:'')+'<span>'+esc(r.manager)+'</span>'+(S.info.allocations?button('page','national/'+k,'申赎与折溢价'+icon('right',13),'link'):'')+'</div>':''}
       <div><span>${etf?'跟踪参考':'所属指数'}</span>${parent}</div>${related?'<div>'+related+'</div>':''}</div>
       <div class="lib-chart-head"><h3>走势对比</h3>${button('compareQuotes',k,'更多对比'+icon('right',14),'link')}</div>
       <div class="lib-chart-filters"><select aria-label="对比基准" id="libBench">${opts(comp,bench)}</select>
@@ -295,7 +297,7 @@ export async function renderLibrary(code,go){
   function readBase(){
     const seek=norm(query.value),exclude=$('#libST')?.checked
     const saved=new Set(personal.codes)
-    base=list.filter(r=>(!kind||r.kind===kind)&&(!peer||r.parent?.symbol===peer)&&
+    base=list.filter(r=>(!kind||r.kind===kind)&&(!cycle||r.cycle===cycle)&&(!peer||r.parent?.symbol===peer)&&
       (!onlyStars||saved.has(r.code))&&(!exclude||!/^\*?ST/i.test(r.name))&&(!seek||r.search.includes(seek))).map(r=>r.code)
   }
   function status(text){
@@ -381,11 +383,12 @@ export async function renderLibrary(code,go){
   }
   function controls(){
     if(etf){$('#libKinds').innerHTML=kindButtons();syncETFPath()}
+    for(const b of $$('[data-lib="cycle"]',host))b.setAttribute('aria-pressed',String(b.dataset.id===cycle))
     $('.lib-fav').setAttribute('aria-pressed',String(onlyStars))
     $('.lib-fav').classList.toggle('on',onlyStars)
   }
   function reset(){
-    kind=peer=order=query.value='';onlyStars=asc=false
+    kind=cycle=peer=order=query.value='';onlyStars=asc=false
     for(const el of $$('.lib-filters select'))el.value=''
     if(!etf)$('#libST').checked=false
     controls()
@@ -412,6 +415,7 @@ export async function renderLibrary(code,go){
     const {lib:a,id}=b.dataset
     if(a==='index')return go('pool/industry/'+id)
     if(a==='reset'){reset();load()}
+    if(a==='cycle'&&id!==cycle){cycle=id;controls();load()}
     if(a==='kind'){kind=id;peer='';controls();load()}
     if(a==='peer'){reset();peer=id;controls();load(false,true)}
     if(a==='stars'){onlyStars=!onlyStars;controls();load()}

@@ -79,7 +79,9 @@ export function flowStatus(item,day,trading,now=Date.now()){
   return now-item.at>90000?'更新滞后':'盘中快照'
 }
 
-export const isBurst=r=>r?.amount>=5e7&&r?.multiple>=2&&r.n>=2
+const usable=(x,value)=>Number.isFinite(x?.n)&&x.n>=2&&Number.isFinite(value)
+export const isBurst=r=>Number.isFinite(r?.amount)&&r.amount>=5e7&&usable(r,r.multiple)&&r.multiple>=2
+const isSurge=r=>Number.isFinite(r?.total)&&r.total>=1e8&&usable(r,r.pace)&&r.pace>=2
 
 // Keep exchange dates independent. Exclude earlier rows instead of silently summing them.
 export function monitorStats(rows,expected,day=rows.reduce((d,r)=>r.day>d?r.day:d,'')){
@@ -139,13 +141,13 @@ export function pulseCandidates(rows,day){
 export function signalOf(r,day){
   const slots=day&&r.pulseDay===day?r.slots:[]
   const last=slots.at(-1)
-  const valid=x=>x.n>=2&&Number.isFinite(x.multiple)
+  const valid=x=>usable(x,x.multiple)
   const hits=slots.filter(isBurst)
   const peak=hits.reduce((best,x)=>!best||x.amount>best.amount?x:best,null)
-  const pace=last?.n>=2&&Number.isFinite(last.pace)?last.pace:null
-  const sustained=pace>=2&&last.total>=1e8
+  const pace=usable(last,last?.pace)?last.pace:null
+  const sustained=isSurge(last)
   const excess=x=>x.total-x.total/x.pace
-  const qualified=slots.filter(x=>x.n>=2&&Number.isFinite(x.pace)&&x.pace>=2&&x.total>=1e8)
+  const qualified=slots.filter(isSurge)
   const surge=qualified.reduce((best,x)=>!best||excess(x)>excess(best)?x:best,null)
   const strength=hits.reduce((best,x)=>Math.max(best,x.amount-x.amount/x.multiple),surge?excess(surge):0)
   return {pace,sustained,surge,peak,strength,hitCount:slots.some(valid)?hits.length:null}
@@ -158,7 +160,7 @@ export function rankSignals(rows,day){
 
 // Mirrors the server's completed 5-minute checkpoints, including lunch and the closing auction.
 export function pulseClock(received,day){
-  if(!day||!received)return ''
+  if(!day||!received||received.slice(0,10)<day)return ''
   if(received.slice(0,10)>day)return '15:00'
   const clock=received.slice(11,19)
   if(clock>='15:00:30')return '15:00'
@@ -167,6 +169,48 @@ export function pulseClock(received,day){
   const [h,m]=clock.split(':').map(Number)
   const end=Math.floor((h*60+m-1)/5)*5
   return String(Math.floor(end/60)).padStart(2,'0')+':'+String(end%60).padStart(2,'0')
+}
+
+const hhmm=t=>String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0')
+const checkpoints=Array.from({length:48},(_,i)=>{
+  const t=(i<24?570:780)+i%24*5
+  return {start:hhmm(t),time:hhmm(t+5),i}
+})
+const marketTimes=new Set(checkpoints.map(s=>s.time))
+export function completedPulse(pulse,received){
+  if(!pulse?.date||!Array.isArray(pulse.rows))return []
+  const through=pulseClock(received,pulse.date)
+  return through?pulse.rows.filter(s=>s.time<=through&&marketTimes.has(s.time)):[]
+}
+export const pulseInterval=time=>{
+  const slot=checkpoints.find(s=>s.time===time)
+  return slot?slot.start+'–'+slot.time:''
+}
+
+// Fixed trading-clock coordinates. No zero-filling, interpolation across gaps or lunch.
+export function pulseSeries(r,day,through,mode='pulse'){
+  if(!day||r.pulseDay!==day)return null
+  const values=new Map(r.slots.map(s=>[s.time,s])),cumulative=mode==='cumulative'
+  const slots=checkpoints.map(slot=>{
+    const x=values.get(slot.time),future=slot.time>through
+    const value=cumulative?x?.total:x?.amount
+    if(future||!Number.isFinite(value)||value<0)return {...slot,state:future?'future':'missing'}
+    const ratio=cumulative?x.pace:x.multiple
+    // The provider sends the ratio of cumulative amounts, not a sum of medians.
+    const reference=cumulative?(ratio>0?value/ratio:null):x.baseline
+    const base=usable(x,reference)&&reference>=0?reference:null
+    const multiple=base>0&&usable(x,ratio)&&ratio>=0?ratio:null
+    return {...slot,state:'known',value,base,multiple,n:x.n,
+      hot:multiple!=null&&(cumulative?isSurge(x):isBurst(x))}
+  })
+  const known=slots.filter(s=>s.state==='known')
+  const hot=known.filter(s=>s.hot)
+  const score=s=>cumulative?s.value-s.base:s.value
+  const peak=hot.reduce((best,s)=>!best||score(s)>score(best)?s:best,null)
+  const last=known.at(-1)
+  return {slots,cumulative,peak,first:hot[0],count:hot.length,last,
+    missing:slots.filter(s=>s.state==='missing').length,comparable:known.filter(s=>s.multiple!=null).length,
+    max:Math.max(1,...known.flatMap(s=>[s.value,s.base??0]))}
 }
 
 // A retry may contain fewer checkpoints. Never splice two trading days or erase a verified slot.
