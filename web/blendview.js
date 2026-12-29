@@ -100,7 +100,7 @@ export function controls(p,custom,status={}){
     ${scope?ranges(p,status):''}
     </section>`
 }
-export function warnings(p,result,ignored){
+export function warnings(p,result,ignored,compact=false){
   const first=result.periods[0]?.date,s=result.summary,a=[]
   if(result.basis==='revised')a.push('部分报表可能经过事后修订，排名与收益只供探索，不能当作当时可交易的结果。')
   if(result.basis==='lagged')a.push('所有财报统一滞后四季，仍核验公告与更新日。估值使用选股日市值和一年前同期的财报，区别于当期估值。')
@@ -112,8 +112,8 @@ export function warnings(p,result,ignored){
   if(noTrades(s))a.push('本段没有买入成交。请在交易清单检查买单取消原因，持有现金的表现无法验证选股效果。')
   if(!result.marks&&result.stale?.length)a.push('期末有 '+result.stale.length+' 只缺少当日成交，沿用最后可得价格。')
   if(!result.fixed&&!result.region)a.push((p.pool==='custom'?'自选只纳入样本内的 A 股，另有 '+ignored+' 只未覆盖。':'')+'按当前成分回看，存在选样与幸存者偏差。')
-  if(result.leading)a.push('起始 '+result.leading+' 期未达到选股条件，净值和基准从 '+date(result.start)+' 同步起算。')
-  else if(s&&result.first!==first)a.push(result.region?
+  if(!compact&&result.leading)a.push('起始 '+result.leading+' 期未达到选股条件，净值和基准从 '+date(result.start)+' 同步起算。')
+  else if(!compact&&s&&result.first!==first)a.push(result.region?
     '早期信号未达到要求，首个有效选股日为 '+date(result.first)+'，此前保持现金。':
     '早期样本不足，净值从 '+date(result.first)+' 起算，可执行信号共 '+result.effective+' 期。')
   return a.length?hint(a.join(' '),true):''
@@ -182,7 +182,7 @@ function summaryView(r,hidden,mode){
     ${kpi('达标信号',r.effective+'<em> / '+months+' 期</em>','已达标的月末数 / 所选区间内有下一次开盘的月末数，包含净值起算前的月份')}
     ${kpi('平均仓位',pct(s.exposure,1,false))}</div>
     <div class="mix-comparison">
-      <div><div class="mix-subhead">${head(date(s.start)+' — '+date(s.end),'组合走势')}${r.region?pick('scale','纵轴刻度',{gain:'累计收益',...r.curve.every(day=>series(r).every(k=>day[k]>0))?{log:'净值 · 对数'}:{},fall:'回撤'},mode||plotMode(r)):'<small>累计收益</small>'}${act('curve','',icon('export',14),'subtle','导出每日净值 CSV')}</div><div class="plot" id="mixChart"></div></div>
+      <div><div class="mix-subhead">${head(date(s.start)+' — '+date(s.end),'组合走势')}${r.region?pick('scale','纵轴刻度',{gain:'累计收益',...r.curve.every(day=>series(r).every(k=>day[k]>0))?{log:'净值 · 对数'}:{},fall:'回撤'},mode||plotMode(r)):'<small>累计收益</small>'}${act('curve','',icon('export',14),'subtle','导出每日净值 CSV')}${r.region?act('report','close',icon('up',16),'subtle','收起组合回测，查看排名'):''}</div><div class="plot" id="mixChart"></div></div>
       <div class="mix-legend${annual?' with-annual':''}"><div><span>同区间对照</span><span>累计收益</span>${annual?'<span class="mix-annual">年化收益</span>':''}<span>最大回撤</span></div>
         ${series(r).map(k=>`<div>${k===1?'<b><i style="--ink:var(--blue)"></i>'+label(r,k)+'</b>':
           `<button type="button" data-mix="legend" data-key="${k}" aria-pressed="${!hidden.has(k)}" title="显示或隐藏曲线"><i style="--ink:var(--${palette[k]})"></i>${label(r,k)}</button>`}
@@ -192,8 +192,15 @@ function summaryView(r,hidden,mode){
       </div>
     </div>`
 }
-export function resultView(r,hidden,mode){
+export function resultView(r,hidden,mode,compact=false){
   if(r.preview)return `<div class="panel mix-progress" role="status"><i class="spinner"></i> 已生成 ${date(r.snapshot.date)} 排名，正在计算逐月回测和收益对照…</div>`
+  if(compact&&r.summary&&r.region){
+    const s=r.summary
+    return `<button type="button" class="panel mix-brief" data-mix="report" data-key="open" aria-expanded="false">
+      <b>${icon('chart',16)}组合回测</b><span>${date(s.start)} – ${date(s.end)}</span>
+      <span>${r.leading?'前 '+r.leading+' 期未达标 · ':''}${num(r.effective,0)} 期达标</span>
+      <strong>展开回测 ${icon('down',15)}</strong></button>`
+  }
   if(r.summary)return `<section class="panel mix-results">${summaryView(r,hidden,mode)}</section>`
   const peak=Math.max(0,...r.periods.map(x=>x.n))
   const reason=r.periods.some(x=>x.flat)?'因子分数相同或方向互相抵消，未能区分股票。请调整因子或权重。':(!r.periods.length||r.periods.some(x=>x.valid&&!x.next))?'区间内没有可执行的调仓日，请扩大日期范围。':
@@ -259,14 +266,16 @@ export function daySelector(dates,current){
   return pick('day','选股年份',Object.fromEntries([...years].map(([y,r])=>[r.d,y+' 年'])),current)+
     pick('day','选股月日',Object.fromEntries(options.filter(d=>d.startsWith(year)).map(d=>[d,date(d).slice(5)])),current)
 }
+export function rankCalendar(dates,day){
+  const i=dates.indexOf(day)
+  return act('day',dates[i-1],icon('left',15),'iconbtn','上期',!i)+daySelector(dates,day)+
+    act('day',dates[i+1],icon('right',15),'iconbtn','下期',i===dates.length-1)
+}
 export function tools(r,t,s,filter,query){
-  const i=r.dates.indexOf(s.date)
   let right=''
   if(t==='rank')right=`${search(query)}
     ${pick('filter','参评状态',{all:'全部 '+s.total,...(r.region?{ranked:'已参评 '+s.rows.length}:{}),chosen:'入选 '+s.rows.filter(x=>x.picked).length,missing:'未参评 '+s.excluded.length,...(r.region?{mine:'我的自选'}:{})},filter)}
-    <span class="mix-days">${act('day',r.dates[i-1],icon('left',15),'iconbtn','上期',!i)}
-    ${daySelector(r.dates,s.date)}
-    ${act('day',r.dates[i+1],icon('right',15),'iconbtn','下期',i===r.dates.length-1)}</span>`
+    <span class="mix-days">${rankCalendar(r.dates,s.date)}</span>`
   if(t==='months'&&r.periods.length>24){
     const years=[...new Set(r.periods.map(x=>x.date.slice(0,4)))].reverse()
     const options=years.map(y=>`<option value="${y}" ${filter===y?'selected':''}>${y} 年</option>`).join('')

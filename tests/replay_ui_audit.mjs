@@ -6,7 +6,7 @@ import {S} from '../web/ui.js'
 const original=Object.getOwnPropertyDescriptor(globalThis,'localStorage')
 Object.defineProperty(globalThis,'localStorage',{value:undefined,writable:true,configurable:true})
 const {renderBlend}=await import('../web/blend.js')
-const {settingsView,resultView,valuationNotes}=await import('../web/blendview.js')
+const {settingsView,resultView,valuationNotes,rankCalendar,warnings}=await import('../web/blendview.js')
 const {preferences}=await import('../web/storage.js')
 if(original)Object.defineProperty(globalThis,'localStorage',original)
 else delete globalThis.localStorage
@@ -17,6 +17,11 @@ test('the headline compares the chosen index even with a weaker price-only contr
   const result={summary,control:perf(-.02,-.09),fundamental:perf(.13,.7),periods:[],curve:[[summary.start,1,1,1,1,1,1]],region:'cn',
     benchmark:'上证指数',effective:0}
   const long=resultView(result,new Set())
+  assert.match(long,/data-mix="report" data-key="close"/)
+  const folded=resultView({...result,leading:4},new Set(),'',true)
+  assert.match(folded,/前 4 期未达标/)
+  assert.match(folded,/展开回测/)
+  assert.doesNotMatch(folded,/id="mixChart"|年化收益/)
   assert.match(long,/年化差 · 上证指数/)
   assert.match(long,/\+7\.00<em> 个百分点/)
   assert.match(long,/class="mix-annual">\+13\.00%/)
@@ -62,7 +67,8 @@ function fixture(t){
   const state={stamp:'one',calls:[],downloads:[],store:new Map()}
   const handlers={}
   const section=()=>({innerHTML:'',style:{},classList:{add(){},remove(){}}})
-  const hosts=Object.fromEntries(['#main','#toast','#mixResults','#mixContent','#mixTools'].map(k=>[k,section()]))
+  const hosts=Object.fromEntries(['#main','#toast','#mixResults','#mixContent','#mixTools','#mixReport','#mixTools .mix-days'].map(k=>[k,section()]))
+  state.hosts=hosts
   const querySelector=q=>hosts[q]||null
   const querySelectorAll=()=>[]
   const root={isConnected:true,querySelector,querySelectorAll,
@@ -126,6 +132,30 @@ function fixture(t){
   state.click=(mix,key='')=>handlers.click({target:{closest:()=>({dataset:{mix,key},getAttribute:()=>null})}})
   return state
 }
+
+test('when a backtest arrives it keeps the live rank table and only replaces its calendar',async t=>{
+  const state=fixture(t)
+  let release
+  state.backtest=new Promise(resolve=>{release=resolve})
+  await state.open('cn','600000')
+  const host=state.hosts
+  assert.match(host['#mixReport'].innerHTML,/正在计算/)
+  const initial=host['#mixTools'].innerHTML
+  host['#mixContent'].innerHTML='current page and sort'
+  release()
+  await tick()
+  assert.equal(host['#mixContent'].innerHTML,'current page and sort')
+  assert.equal(host['#mixTools'].innerHTML,initial)
+  assert.equal(host['#mixTools .mix-days'].innerHTML,rankCalendar(dates,dates.at(-1)))
+  assert.doesNotMatch(host['#mixReport'].innerHTML,/正在计算/)
+})
+
+test('collapsed report retains stock-ranking warnings including Hong Kong data limits',()=>{
+  const text=warnings({start:dates[0]},{region:'hk',basis:'revised',leading:9,periods:[]},0,true)
+  assert.match(text,/事后修订/)
+  assert.match(text,/港股历史名单不完整/)
+  assert.doesNotMatch(text,/未达到选股条件/)
+})
 
 test('a fixed-sample run saves only the accepted fixed-mix fields',async t=>{
   const state=fixture(t)

@@ -264,6 +264,15 @@
 .mix-sort:hover,.mix-sort.sorted{color:var(--blue)}
 .mix-progress{display:flex;align-items:center;justify-content:center;color:var(--mid);gap:9px;padding:18px;font-size:13px}
 .mix-progress .spinner{margin:0}
+#mixReport{display:contents}
+.mix-progress,.mix-brief{min-height:58px;padding:10px var(--pad)}
+.mix-brief,.mix-brief b,.mix-brief strong{display:flex;align-items:center;gap:7px}
+.mix-brief{flex-wrap:wrap;gap:6px 18px;font-size:13px;color:var(--mid);text-align:left}
+.mix-brief b{color:var(--text);font-size:14px}
+.mix-brief strong{margin-left:auto;color:var(--blue);font-weight:550}
+.mix-brief:hover{border-color:var(--blue)}
+.mix-subhead [data-mix="report"]{margin-left:-4px}
+@media(max-width:660px){.mix-brief span:nth-of-type(2){display:none}}
 .mix-tabs button:disabled{color:var(--muted);cursor:wait;opacity:.7}
 
 .mix-prepare{display:grid;grid-template-columns:1fr minmax(275px,30%);gap:clamp(20px,4vw,60px);align-items:center;padding:30px clamp(18px,2.3vw,38px)}

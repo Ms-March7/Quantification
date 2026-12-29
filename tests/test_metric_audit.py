@@ -117,6 +117,29 @@ class QuintileTests(unittest.TestCase):
             self.assertAlmostEqual(obs["ic"],1.)
             self.assertAlmostEqual(obs["groups"][-1],-.1/(1+20*7/39))
 
+    @unittest.skipIf(fast.np is None,"optional NumPy path")
+    def test_cached_order_reranks_ties_in_each_available_sample(self):
+        np = fast.np
+        rng = np.random.default_rng(7)
+        window = ["2024-02-01","2024-03-07"]
+        for drop,halt in [(0,0),(5,0),(0,6),(5,6),(10,11)]:
+            matrix = lab.Matrix(CODES,[DAY])
+            scores = {k:rng.integers(-4,5,len(CODES)).astype(float) for k in ("blend","pb")}
+            future = rng.integers(-8,8,len(CODES))/100
+            flags = np.zeros(len(CODES),bool)
+            indices = rng.permutation(len(CODES))
+            future[indices[:drop]] = np.nan
+            flags[indices[drop:drop+halt]] = True
+            for i,v in enumerate(future):
+                matrix.values["forward"][i] = v
+                matrix.blocked[i] = int(flags[i])
+            order = np.argsort(-scores["blend"],kind="stable")
+            diagnostics = fast.diagnostics(DAY,window,scores,future,flags,order)
+            ref = lab.ForwardRanks([dict(code=k) for k in CODES],matrix,DAY,window)
+            for key,values in scores.items():
+                ranked = sorted(zip(CODES,values.tolist()),key=lambda item:-item[1])
+                self.assertEqual(diagnostics[key],ref.observation(ranked),(key,drop,halt))
+
     def test_endpoint_filter_can_reverse_the_sign_of_rank_ic(self):
         # Keep both directions visible when exclusions materially change the result.
         codes = [str(i) for i in range(100)]

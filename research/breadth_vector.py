@@ -30,9 +30,9 @@ def rounded(values):
     return result
 
 
-def centered(values):
-    """Centred midranks in ascending order, accounting for ties in both vectors."""
-    indices = np.argsort(values,kind="stable")
+def centered(values,ascending=None):
+    """Centred midranks in source order. An available ascending permutation avoids sorting twice."""
+    indices = np.argsort(values,kind="stable") if ascending is None else ascending
     ordered = values[indices]
     n = len(indices)
     breaks = np.flatnonzero(ordered[1:]!=ordered[:-1])+1
@@ -60,28 +60,35 @@ def composite(points,weights):
     return nearest
 
 
-def correlation(scores,mask,returns):
+def correlation(scores,mask,returns,order):
     if len(returns)<factor_lab.MIN_STOCKS:
         return None
-    x = centered(scores[mask])
+    # Rerank only the valid pairs. Removing endpoints from the existing
+    # permutation preserves order, but ties must get their new average rank.
+    if len(scores)==len(returns):
+        x = centered(scores,order[::-1])
+    else:
+        positions = np.cumsum(mask)-1
+        subset = order[mask[order]]
+        x = centered(scores[mask],positions[subset[::-1]])
     xx,yy = float(x@x),float(returns@returns)
     return max(-1.,min(1.,float(x@returns)/sqrt(xx*yy))) if xx and yy else None
 
 
-def diagnostics(day,window,points,forward,blocked):
+def diagnostics(day,window,points,forward,blocked,blend_order=None):
     raw = np.isfinite(forward)
     valid = raw & ~blocked
     raw_rank = centered(rounded(forward[raw]))
     ranks = centered(rounded(forward[valid])) if (blocked & raw).any() else raw_rank
     n = len(forward)
-    observed = np.where(valid,forward,np.nan)
+    observed = np.where(valid,forward,0.)
     result = {}
     for key,values in points.items():
-        order = np.argsort(-values,kind="stable")
-        means = (factor_lab.quintiles(values[order].tolist(),observed[order].tolist())
+        order = blend_order if key=="blend" and blend_order is not None else np.argsort(-values,kind="stable")
+        means = (factor_lab.grouped_returns(values[order],observed[order].tolist(),valid[order].tolist())
                  if len(ranks)>=factor_lab.MIN_STOCKS else [])
-        ic = correlation(values,valid,ranks) if means else None
-        raw_ic = ic if ic is not None and ranks is raw_rank else correlation(values,raw,raw_rank)
+        ic = correlation(values,valid,ranks,order) if means else None
+        raw_ic = ic if ic is not None and ranks is raw_rank else correlation(values,raw,raw_rank,order)
         if ic is None:
             means = []
         result[key] = dict(date=day,entry=window[0],exit=window[-1],count=n,n=len(ranks),
@@ -231,7 +238,7 @@ class Replay:
             fundamental = top(composite(points,self.money))
         diag = {}
         if valid and len(window)==21:
-            diag = diagnostics(day,window,dict(blend=scores,**points),forward[keep],(flags[keep]&2)!=0)
+            diag = diagnostics(day,window,dict(blend=scores,**points),forward[keep],(flags[keep]&2)!=0,order)
         row = dict(date=day,total=len(ids),eligible=eligible,required=required,n=n,valid=valid,flat=flat,
                    adjusted=int(revised[keep].sum()),earlier=int(earlier[keep].sum()),reasons=reasons,
                    codes=[k for k,_ in chosen],control=[k for k,_ in control],next=window[0] if window else None,

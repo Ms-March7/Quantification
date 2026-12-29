@@ -79,14 +79,19 @@ def quintiles(scores,observations):
     assigns each name 1/k of each slot, including slots whose price will be
     unavailable. Remove unobservable weights only after forming the groups.
     """
+    values = [v if v is not None and isfinite(v) else 0. for v in observations]
+    weights = [float(v is not None and isfinite(v)) for v in observations]
+    return grouped_returns(scores,values,weights)
+
+
+def grouped_returns(scores,values,weights):
+    """Pre-masked quintiles. Values and weights are disposable lists in descending score order."""
     n = len(scores)
-    if n!=len(observations):
+    if n!=len(values) or n!=len(weights):
         raise ValueError("因子分数与远期观测数不一致")
     if n<5:
         return []
     edges = group_edges(n)
-    values = [v if v is not None and isfinite(v) else 0. for v in observations]
-    weights = [float(v is not None and isfinite(v)) for v in observations]
     for left,right in split_ties(scores,edges):
         width = right-left
         values[left:right] = [fsum(values[left:right])/width]*width

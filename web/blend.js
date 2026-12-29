@@ -2,7 +2,7 @@ import {S,$,$$,api,css,date,drawer,esc,icon,loading,main,name,notify,remember,sa
 import {benchmarkName,config,intro,marketParams,marketSource,rangeStart,restoredRange,startLimit,updateView,wide} from './breadth.js'
 import {personal} from './watchlist.js'
 import {watchPlot} from './plots.js'
-import {act,advice,chart,controls,detailView,exportRows,groups,resultView,settingsView,sourceView,
+import {act,advice,chart,controls,detailView,exportRows,groups,rankCalendar,resultView,settingsView,sourceView,
   strip,syncView,tabs,tabView,titleView,tools,warnings} from './blendview.js'
 
 const pref='gl.blend.v1'
@@ -156,6 +156,7 @@ export async function renderBlend(focus,target){
   main().replaceChildren(root)
   let params=spec?marketParams(spec,readPrefs(keyPref)):initial(S.info,readPrefs(),custom)
   let request,timer,stopPlot,status={},result,snap,tab='rank',filter='all',query='',hidden=new Set()
+  let compact=false
   let syncing=false,serial=0,detailRequest=0,scale='',invalidated=false,lastMismatch=''
   let temporaryBoard=null,savedRange=null,archiveOptions=null
   const present=()=>!signal.aborted&&root.isConnected
@@ -165,6 +166,7 @@ export async function renderBlend(focus,target){
   if(spec){
     if((focus==='cn'?/^\d{6}$/:/^\d{5}$/).test(target||'')){
       query=target
+      compact=true
       params.board='all'
     }
   }else if(focus&&has(presets,focus)){
@@ -219,13 +221,31 @@ export async function renderBlend(focus,target){
     css($('#mixTools',root),tools(result,tab,snap,filter,query))
     rows(page)
   }
-  function render(page=0){
-    const el=$('#mixResults',root)
-    css(el,warnings(params,result,personal.codes.length-custom.length)+resultView(result,hidden,scale)+
+  function report(){
+    const folded=Boolean(compact&&result.region&&result.summary)
+    css($('#mixReport',root),warnings(params,result,personal.codes.length-custom.length,folded)+
+      resultView(result,hidden,scale,folded))
+    refreshGraph()
+  }
+  function render(){
+    css($('#mixResults',root),'<div id="mixReport"></div>'+
       '<section class="panel mix-data"><div id="mixTools"></div><div id="mixContent"></div></section>'+
       '<div class="mix-foot">月末收盘选股 · 次日开盘撮合 · 收益已计交易费用 · 历史回测仅供研究</div>')
-    refreshGraph()
-    renderTab(page)
+    report()
+    renderTab()
+  }
+  // The full study uses the same snapshot. Keep the live search input (including IME
+  // composition), the selected rows and the table's scroll position in the DOM.
+  function finishPreview(){
+    if(query||filter!=='all'||snap.sort||snap.page||document.activeElement?.closest?.('.mix-data'))compact=true
+    report()
+    for(const b of $$('#mixTools [data-mix="tab"],#mixTools [data-mix="csv"]',root))b.disabled=false
+    css($('#mixTools .mix-days',root),rankCalendar(result.dates,snap.date))
+    if(snap.review){
+      const before=$('#mixContent .scroll',root)
+      rows(snap.page)
+      if(before)$('#mixContent .scroll',root)?.scroll(before.scrollLeft,before.scrollTop)
+    }
   }
   function failure(message){
     const el=$('#mixResults',root)
@@ -272,11 +292,7 @@ export async function renderBlend(focus,target){
       if(!present()||id!==serial)return
       if(spec&&r.fetched!==status.fetched)return refreshVersion(r.fetched)
       lastMismatch=''
-      const input=preview&&$('[data-mix-search]',root)
-      const caret=input===document.activeElement?[input.selectionStart,input.selectionEnd]:null
-      const before=preview&&$('#mixContent .scroll',root)
       const same=preview&&preview.fetched===r.fetched
-      const page=same?snap.page:0
       // Keep sorting and lazily requested evidence when the backtest arrives.
       const detail=same&&$('#drawer[open] [data-mix-code]')?.dataset.mixCode
       if(same)r.snapshot=snap
@@ -292,14 +308,8 @@ export async function renderBlend(focus,target){
         S.breadthResults[focus]={key,value:r}
       }
       if(!preview)keepSettings()
-      render(page)
-      if(caret){
-        const el=$('[data-mix-search]',root)
-        el?.focus({preventScroll:true})
-        el?.setSelectionRange(...caret)
-      }
-      const after=preview&&$('#mixContent .scroll',root)
-      if(before&&after)after.scroll(before.scrollLeft,before.scrollTop)
+      if(same)finishPreview()
+      else render()
     }catch(e){
       if(!present()||id!==serial)return
       if(!preview)return failure(e.message)
@@ -492,6 +502,12 @@ export async function renderBlend(focus,target){
       if(e.target.closest('[data-mix="sync"]'))check(true)
     })
   }
+  const keepRanking=e=>{
+    if(result?.preview&&e.target.closest('.mix-data'))compact=true
+  }
+  root.addEventListener('focusin',keepRanking)
+  root.addEventListener('pointerdown',keepRanking)
+  root.addEventListener('wheel',keepRanking,{passive:true})
   root.addEventListener('input',e=>{
     if(e.target.hasAttribute('data-mix-search')){query=e.target.value;rows()}
   })
@@ -559,6 +575,12 @@ export async function renderBlend(focus,target){
     if(mix==='sync')return check(true)
     if(mix==='retry')return check(false,true)
     if(mix==='default'){temporaryBoard=null;savedRange=null;preferred=S.info.settings.slots;return calculate(spec?marketParams(spec,null,status):initial(S.info,null,custom))}
+    if(mix==='report'){
+      compact=key==='close'
+      report()
+      $('[data-mix="report"]',root)?.focus({preventScroll:true})
+      return
+    }
     if(mix==='legend'){
       const k=Number(key)
       if(hidden.has(k))hidden.delete(k);else hidden.add(k)
