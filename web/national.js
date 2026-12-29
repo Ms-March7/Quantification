@@ -10,7 +10,7 @@ import {broadUniverse,burstHistory,flowLimit,flowStatus,isBurst,mergePulse,monit
 const core=Object.keys(fundRecords).sort((a,b)=>fundRecords[a].order-fundRecords[b].order)
 const themes=['159516','588170','159995']
 const marketURL=k=>k[0]==='5'?'https://www.sse.com.cn/market/funddata/volumn/etfvolumn/':'https://www.szse.cn/market/fund/volume/etf/index.html'
-const routes={watch:'宽基 ETF 异动',positions:'个股持仓',reports:'公开披露',flows:'ETF 申赎'}
+const routes={watch:'宽基 ETF 异动',history:'ETF 资金',flows:'ETF 申赎',positions:'个股持仓',reports:'公开披露'}
 const btn=(key,value,label,cls='',attrs='')=>`<button type="button" class="${cls}" data-nat="${key}" data-id="${esc(value)}" ${attrs}>${label}</button>`
 const anchor=(path,label,cls='link')=>button('page',path,label,cls)
 const onK=k=>anchor('live/quote/'+k+'/day',icon('bars',15)+'日 K')
@@ -35,6 +35,7 @@ function explain(){
     <h3>同段放量</h3>
     <p>将当日每个完整的 5 分钟时段与前 4 个可用交易日的同段成交额中位数比较。至少 2 个有效对照日、倍数 ≥ 2 且成交额 ≥ 5,000 万元时标记。开盘段包含集合竞价。成交可能来自套利、调仓或不同投资者，无法由此识别交易方向和机构。</p>
     <p>横轴按上午和下午分别排列，午休处断开。灰色竖条表示已过时段的数据缺失，不按零处理。悬停预览，点击固定时段。可用左右方向键逐段查看，Home / End 跳至首尾，Esc 回到放量峰值。</p>
+    <p>点「分时回看」切换近期交易日。分时源最多返回 5 日，回看图只与当时更早的日期比较。对照少于 2 日时保留实际成交，不评定放量。列表、报价和下方的日终份额仍显示各自标注的日期。</p>
     <h3>累计放量</h3>
     <p>当日开盘至最近完整时段的累计成交额至少 1 亿元，且达到前 4 个交易日同期中位数的 2 倍，至少 2 个对照日。当日任意单段或累计达标就进入全天放量列表，每只只计一次。累计放量数只统计最新时段仍达标的 ETF。按累计或单段超出中位数的最大金额排序。</p>
     <p>先查报价，累计成交不足 5,000 万元的 ETF 暂不逐只核对分时。切换到对应页或点选即可查看。逐段核对已结束的时段，缺失时段会重查，历史样本不足的时段不判定放量。榜单保留已核实的异动，缺段时仍可能有遗漏。指数成交额、跟踪 ETF 成交额分开统计。</p>
@@ -444,7 +445,7 @@ function showConnector(connected,attach,disconnect){
   if(connected)$('[data-nat=forget]',dlg).onclick=()=>{disconnect();dlg.close()}
 }
 
-export function renderNational(path,focus){
+export function renderNational(path,focus,from,until){
   const funds=S.info.library.funds
   const route=Object.hasOwn(routes,path)?path:Object.hasOwn(funds,path)?'flows':'watch'
   const flow=route==='flows',observation=flow||route==='watch'
@@ -463,14 +464,16 @@ export function renderNational(path,focus){
   const settings=readPoll()
   let mode=flow?'daily':'pulse',order='',asc=false,quoteCycle=0,fileCycle=0,refCycle=0,refRequest,market,source,fileError=''
   let plot,chartCode='',pinnedTime='',manualMode=flow,chartDate=''
+  let replayDay='',replay,replayRequest=0
   const intro={watch:`跟踪 ${all.length} 只宽基 ETF · 成交放量无法识别买方，汇金持仓以定期披露为准`,
+    history:'按交易日追踪沪深股票 ETF · 份额变化无法辨认买方',
     flows:'可查询任意沪深 ETF · 自选与主题样本不代表机构持有',
     positions:'国新、诚通等具名股东 · 两期报告逐项核对',reports:'年报持有人、机构公告与政策表态 · 各项均可查看原文'}
-  const menu=Object.entries(routes).map(([id,label])=>anchor('national'+(id==='watch'?'':'/'+id),label,id===route?'on':'')).join('')
+  const menu=Object.entries(routes).filter(([id])=>id!=='history'||S.info.etfHistory).map(([id,label])=>anchor('national'+(id==='watch'?'':'/'+id),label,id===route?'on':'')).join('')
   S.assetCode=observation?selected:null
   S.assetModel=null
   main().innerHTML=`<div class="invest nt">
-    ${pageTitle('国家队动向',intro[route],`<a href="#strategies" class="btn">${icon('left',15)}策略库</a>
+    ${pageTitle(route==='history'?'ETF 资金':'国家队动向',intro[route],`<a href="#strategies" class="btn">${icon('left',15)}策略库</a>
       <div class="inv-chips nt-nav">${menu}</div>${btn('help','',icon('help',17),'iconbtn','title="数据口径" aria-label="数据口径"')}`)}
     <div id="ntBody"></div></div>`
   const root=$('#ntBody')
@@ -478,6 +481,19 @@ export function renderNational(path,focus){
     controller.abort();refRequest?.abort();market?.abort();idxRequest?.abort()
     for(const t of timers.values())clearTimeout(t)
     fileCycle++;store.raw=null;source=null
+  }
+  if(route==='history'){
+    if(!S.info.etfHistory){root.innerHTML=empty('请启动新版研究台后查看资金历史');return}
+    if(!$('#ehStyle')){
+      const style=document.createElement('link')
+      style.id='ehStyle';style.rel='stylesheet';style.href='/etfhistory.css'
+      document.head.append(style)
+    }
+    return import('./etfhistory.js').then(view=>{
+      if(!active())return
+      $('[data-nat=help]',main()).onclick=view.explainHistory
+      return view.renderHistory(root,focus,signal,from,until)
+    })
   }
   $('[data-nat=help]',main()).onclick=explain
   if(route==='reports'){renderReports(root);return officialFeed(root,route,signal)}
@@ -497,7 +513,7 @@ export function renderNational(path,focus){
     <section class="panel nt-board">
       <div class="nt-top">
         <div class="nt-line"><h2>${flow?'ETF 观察组':'宽基成交异动'}</h2>
-          ${flow?pickETF:''}
+          ${flow?pickETF:S.info.etfHistory?`<a id="ntHistory" class="link" href="#national/history/${group?.symbol||'wide'}">${icon('calendar',15)}历史统计</a>`:''}
           <div class="nt-tools"><small id="ntStatus">读取行情…</small>
            ${btn('pause','','','iconbtn')+btn('reload','',icon('refresh',16),'iconbtn','aria-label="刷新" title="刷新"')+btn('csv','',icon('download',16),'iconbtn','aria-label="导出当前表格" title="导出当前表格"')}</div></div>
         <div id="ntStats"></div>
@@ -549,9 +565,10 @@ export function renderNational(path,focus){
     S.assetCode=selected
     if(chartCode!==selected){
       chartCode=selected;pinnedTime='';manualMode=flow||mode==='daily'
+      replayDay='';replay=null;replayRequest++
     }
     $('#ntHeading').innerHTML=`<div class="inv-name"><h2>${esc(fundName(selected))}</h2><span>${selected}</span>${mark(selected)}</div>
-      <div class="nt-links">${onK(selected)}${S.info.volumeFactors?button('volumeProfile',selected,'量价','link'):''}${anchor('etf/'+selected,'ETF 库')}${anchor('test/one/'+selected+'/cross','回测')}
+      <div class="nt-links">${onK(selected)}${S.info.etfHistory&&['宽基','行业主题','风格策略','主动'].includes(funds[selected]?.[1])?anchor('national/history/'+selected,'资金历史'):''}${S.info.volumeFactors?button('volumeProfile',selected,'量价','link'):''}${anchor('etf/'+selected,'ETF 库')}${anchor('test/one/'+selected+'/cross','回测')}
       ${flow?btn('import','','接入申赎','link'):anchor('national/'+selected,'申赎详情')}</div>`
     $('#ntRecord').innerHTML=recordView(selected)
   }
@@ -575,15 +592,48 @@ export function renderNational(path,focus){
   function defaultTime(){
     return pinnedTime||plot?.peak?.time||plot?.last?.time
   }
+  async function showReplay(day){
+    pinned=true
+    manualMode=true
+    pinnedTime=''
+    replayDay=day
+    const code=selected,id=++replayRequest
+    refresh()
+    if(!day||replay?.days.some(x=>x.date===day))return
+    try{
+      const data=await api('etf-replay?code='+code,undefined,signal)
+      if(!active()||id!==replayRequest||selected!==code)return
+      if(data.code!==code||!data.days.some(x=>x.date===day))throw Error('分时日期已更新，请重新选择')
+      replay=data
+    }catch(e){
+      if(!active()||id!==replayRequest||selected!==code)return
+      replayDay=''
+      notify(e.message||'近期分时暂不可用')
+    }
+    refresh()
+    $('#ntReplay')?.focus({preventScroll:true})
+  }
+
   function chartView(r,day){
+    const sample=store.pulse?.table[selected]
+    const dates=S.info.etfReplay&&sample?.history||[]
+    if(replayDay&&!dates.includes(replayDay)){replayDay='';replayRequest++}
+    if(replayDay)day=replayDay
     if(chartDate!==day){pinnedTime='';chartDate=day}
     if(!manualMode){
       const signal=signalOf(r,day)
       mode=signal.surge&&!signal.peak?'cumulative':'pulse'
     }
-    place('#ntModes',tabs('mode',{pulse:'5 分钟',cumulative:'累计成交',daily:'份额变化'},mode)+ext(marketURL(selected),'交易所'))
+    const picker=mode!=='daily'&&dates.length?`<select id="ntReplay" aria-label="分时回看" title="仅切换分时图，列表和报价保持最新">
+      <option value="">${replayDay?'返回最新':'分时回看'}</option>${dates.map(d=>`<option value="${esc(d)}" ${replayDay===d?'selected':''}>${short(d)}${replayDay===d?' · 回看':''}</option>`).join('')}</select>`:ext(marketURL(selected),'交易所')
+    place('#ntModes',tabs('mode',{pulse:'5 分钟',cumulative:'累计成交',daily:'份额变化'},mode)+picker)
     if(mode==='daily'){plot=null;place('#ntChart',shareSeries(r));return}
-    const through=pulseClock(store.packet?.received,day)
+    if(replayDay){
+      const past=replay?.days.find(x=>x.date===replayDay)
+      if(!past){plot=null;place('#ntChart','<div class="nt-blank">读取近期分时…</div>');return}
+      r={pulseDay:past.date,slots:past.rows}
+    }
+    const through=replayDay?'15:00':pulseClock(store.packet?.received,day)
     plot=pulseSeries(r,day,through,mode)
     if(!plot?.last){
       const notice=r.pulseDay&&day&&day!==r.pulseDay?'最新交易日分时暂缺':
@@ -718,7 +768,8 @@ export function renderNational(path,focus){
     chartView(r,quoteDay)
     const day=r.share?.date,title=day?date(day)+(day!==expected?' · 上期':''):'暂缺'
     const {peak,surge,pace}=signalOf(r,quoteDay)
-    const note=mode!=='daily'&&plot?.last?`<div class="nt-cross">
+    const note=replayDay?`<div class="nt-replay-note"><span>${date(replayDay)} · 仅分时图回看</span>
+      ${plot&&!plot.comparable?'<span>早期对照不足</span>':''}${btn('now','','返回最新','link')}</div>`:mode!=='daily'&&plot?.last?`<div class="nt-cross">
       ${mode==='cumulative'?
         peak?btn('point',r.code,`单段峰值 ${peak.time}　${times(peak.multiple)}`+icon('right',12),'link',`data-mode="pulse" data-t="${peak.time}"`):'':
         surge?btn('point',r.code,`累计超额峰值 ${surge.time}　${times(surge.pace)}`+icon('right',12),'link',`data-mode="cumulative" data-t="${surge.time}"`):''}
@@ -946,6 +997,7 @@ export function renderNational(path,focus){
     }
     const changed=selected!==k
     selected=k;reveal=!flow
+    replayDay='';replayRequest++
     history.replaceState(null,'','#national/'+(flow?'':'watch/')+k)
     header()
     if(metric){manualMode=true;mode=metric;pinnedTime=time}
@@ -969,6 +1021,7 @@ export function renderNational(path,focus){
     const prev=group
     group=universe.groups.get(symbol)
     $('#ntGroup').value=group?.symbol||''
+    if($('#ntHistory'))$('#ntHistory').href='#national/history/'+(group?.symbol||'wide')
     const input=$('#ntFilter')
     if(reset){input.value='';scope='all'}
     query=normalize(input.value)
@@ -1053,10 +1106,12 @@ export function renderNational(path,focus){
     if(nat==='select')select(id)
     if(nat==='point')select(id,b.dataset.mode,b.dataset.t)
     if(nat==='jump'){pinnedTime=id;pointAt(id,true)}
+    if(nat==='now')showReplay('')
     if(nat==='choose'){closeSearch();select(id)}
     if(nat==='mode'){
       manualMode=true
       if(mode!==id){
+        if(id==='daily'){replayDay='';replayRequest++}
         mode=id;pinnedTime='';refresh()
         $('[data-nat=mode][data-id="'+id+'"]',side)?.focus({preventScroll:true})
       }
@@ -1075,6 +1130,9 @@ export function renderNational(path,focus){
     if(nat==='events')bursts()
     if(nat==='help')explain()
     if(nat==='import')showConnector(!!source,attach,disconnect)
+  },{signal})
+  $('#ntModes').addEventListener('change',e=>{
+    if(e.target.id==='ntReplay')showReplay(e.target.value)
   },{signal})
   function chartTip(e){
     const t=e.target.closest('[data-bar]'),target=$('[data-id=readout]',root)

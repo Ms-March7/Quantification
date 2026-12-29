@@ -1,0 +1,193 @@
+/* Historical ETF flows live beside the intraday monitor. */
+.eh-tools{padding:12px var(--pad)}
+.eh-row,.eh-kinds,.eh-focus,.eh-links,#ehDates,#ehSync,#ehHead,#ehLegend,
+.eh-side-top,.eh-event,.eh-foot,.eh-detail-top,.eh-pages,.eh-loading,.eh-picked{
+  display:flex;align-items:center;gap:10px
+}
+.eh-row,.eh-foot,.eh-detail-top,#ehSync,#ehHead{flex-wrap:wrap}
+.eh-loading{min-height:185px;color:var(--muted);justify-content:center}
+.eh-spacer{flex:1}
+.eh-kinds{gap:3px;flex-wrap:wrap}
+.eh-kinds a{
+  font-size:13.5px;font-weight:550;line-height:21px;color:var(--mid);padding:6px 11px;
+  white-space:nowrap;border-radius:7px
+}
+.eh-kinds a:hover,#ehOptions a:hover,#ehOptions [aria-selected=true]{color:var(--blue);background:var(--sunken)}
+.eh-kinds a.on,.eh-picked{color:var(--blue);background:var(--accent);font-weight:650}
+.eh-picked{font-size:13px;border-radius:7px;gap:6px;padding:5px 8px}
+.eh-back{border-right:1px solid var(--line);padding-right:9px;margin-right:4px}
+#ehLegend>span:last-child{display:flex;align-items:center;gap:15px}
+#ehLegend .link{font-size:12.5px}
+#ehLegend .eh-active-range{color:var(--blue);font-weight:600}
+#ehDetail{scroll-margin-top:72px}
+.eh-tools select,.eh-tools .search{height:33px}
+.eh-search{width:190px;position:relative}
+#ehOptions{
+  position:absolute;top:calc(100% + 5px);left:0;min-width:100%;width:max-content;z-index:9;
+  background:var(--paper);border:1px solid var(--line);padding:6px;border-radius:10px;
+  box-shadow:0 6px 22px #18234818
+}
+#ehOptions a{display:flex;align-items:center;justify-content:space-between;gap:19px;padding:8px 10px;border-radius:6px;font-size:13px}
+#ehOptions small,#ehSync,.eh-tools small,.eh-side-top small,#ehUnit{font-size:12.5px;color:var(--muted);font-weight:400}
+#ehSync{margin-left:auto;justify-content:end}
+#ehSync progress{height:6px;width:90px;accent-color:var(--blue)}
+#ehSync select{max-width:128px}
+#ehSync .eh-pending{color:var(--warn);font-size:12px}
+.eh-period{border-top:1px solid var(--grid);padding-top:10px;margin-top:10px}
+#ehPresets{flex-wrap:wrap}
+#ehDates{font-size:13px;color:var(--muted);gap:7px}
+#ehDates input{height:31px;font:13px var(--num);padding:4px 8px;width:132px;color:var(--mid)}
+#ehDates .btn{height:31px;font-size:13px;padding-inline:12px}
+#ehSummary:not(:empty){
+  display:grid;grid-template-columns:1.02fr 1.15fr .94fr 1fr;gap:0;align-items:center;
+  margin:var(--gap) 0;background:var(--paper);border:1px solid var(--line);box-shadow:var(--shadow);
+  border-radius:13px;padding:16px 0
+}
+#ehSummary>div{padding:0 var(--pad);min-width:0}
+#ehSummary>div+div{border-left:1px solid var(--line)}
+#ehSummary>div>span{color:var(--mid);font-size:13px}
+#ehBasis{
+  margin:-4px 0 -4px 7px;padding:1px 19px 1px 5px;height:23px;font-size:12px;font-weight:500;
+  color:var(--blue);border-color:transparent;background-color:var(--sunken);background-position:right 4px center
+}
+#ehBasis:hover{border-color:var(--line)}
+#ehSummary strong{display:block;font-size:clamp(22px,1.75vw,29px);line-height:1.55;font-weight:650;letter-spacing:-.35px}
+#ehSummary em{font-size:15px;color:var(--muted);font-weight:500;font-style:normal;letter-spacing:0}
+#ehSummary small{font-size:12.5px;color:var(--muted);display:flex;gap:5px;align-items:center;line-height:1.6}
+#ehReport[aria-busy=true],#ehDetail[aria-busy=true]{opacity:.56;transition:opacity .25s}
+.eh-meter,.eh-sharebox>i{display:block;background:var(--line);border-radius:5px;overflow:hidden;height:5px}
+.eh-meter{width:38%;max-width:112px}
+.eh-meter i,.eh-sharebox u{height:100%;background:var(--up);display:block;border-radius:5px}
+.eh-duo{display:grid;grid-template-columns:minmax(0,1fr) clamp(326px,28vw,432px);gap:var(--gap);align-items:stretch}
+.eh-main,.eh-side{padding:17px var(--pad) 14px;display:flex;flex-direction:column}
+#ehHead,.eh-side-top{margin-bottom:9px}
+#ehHead h2{gap:6px;overflow-wrap:anywhere}
+#ehHead .inv-chips{margin-left:auto}
+#ehHead select{height:31px;padding-block:4px}
+#ehPlot{height:clamp(234px,29vh,350px);flex:1 0 auto;min-width:0}
+#ehPlot .tip{min-width:200px;max-width:236px}
+#ehPlot .tip>div{gap:14px}
+#ehLegend,.eh-foot,.eh-side-top{justify-content:space-between}
+#ehLegend,.eh-foot,.eh-pages{color:var(--muted);font-size:12.5px}
+#ehLegend{margin-top:5px;min-height:20px}
+.eh-foot{padding:10px 2px}
+.eh-foot .link{font-size:12.5px}
+.eh-side-top{min-height:31px}
+.eh-ranks{overflow:auto;scrollbar-width:thin;flex:1 1 0;min-height:0}
+.eh-rank{display:grid;grid-template-columns:minmax(80px,1fr) minmax(65px,.89fr) minmax(94px,auto);
+  align-items:center;gap:8px;font-size:13px;padding:8px 3px;border-radius:6px}
+.eh-rank>span:first-child{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--text);font-weight:550}
+.eh-rank>span:last-child{text-align:right;font-weight:600}
+.eh-rank small{display:block;color:var(--muted);font-size:12px;font-weight:400;margin-top:1px}
+a.eh-rank:hover,.eh-event:hover,a.eh-rank:focus-visible{background:var(--sunken)}
+a.eh-rank:hover>span:first-child{color:var(--blue)}
+.eh-axis{position:relative;display:block;height:9px}
+.eh-axis:before{content:"";position:absolute;left:50%;height:19px;top:-5px;border-left:1px solid var(--line)}
+.eh-axis>i{position:absolute;border-radius:2px;height:9px;background:currentColor;opacity:.88}
+.eh-axis>i.up{left:50%}
+.eh-axis>i.down{right:50%}
+.eh-categories{display:grid;align-content:space-evenly}
+.eh-sharebox{padding-top:11px;border-top:1px solid var(--grid);margin-top:10px}
+.eh-sharebox>div{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--muted)}
+.eh-sharebox b{font-size:14px;font-weight:600;line-height:1.75}
+.eh-sharebox>i{margin-top:5px;background:var(--down)}
+.eh-sharebox>i:empty{background:var(--line)}
+.eh-sharebox u{border-right:2px solid var(--paper);border-radius:0}
+.eh-event{font-size:13px;width:100%;min-height:42px;justify-content:space-between;color:var(--text)}
+.eh-event>span:first-child{color:var(--mid)}
+.eh-event small{font-size:12px;color:var(--muted);margin-right:auto}
+.eh-links{padding:12px 0;gap:18px}
+.eh-detail-top{padding:13px var(--pad)}
+.eh-detail-top .search{width:196px;height:32px}
+.eh-grid{overflow:auto;scrollbar-width:thin;border-block:1px solid var(--line)}
+.eh-grid th button{color:var(--muted);font-size:13px}
+.eh-grid th button.on,.eh-grid th button:hover{color:var(--blue)}
+.eh-grid td:first-child>div{display:flex;gap:7px;align-items:center}
+.eh-grid td{font-weight:500;color:var(--text);height:42px}
+.eh-grid td:first-child,.eh-grid th:first-child{padding-left:var(--pad)}
+.eh-grid td:last-child,.eh-grid th:last-child{padding-right:var(--pad);color:var(--muted)}
+.eh-badge,.eh-hot{border-radius:5px;color:var(--warn);background:var(--warnbg);padding:2px 6px}
+.eh-fund{display:flex;flex-direction:column;gap:2px}
+.eh-fund small{font-size:12px;color:var(--muted);font-weight:400}
+.eh-pages{padding:9px var(--pad);min-height:44px}
+.eh-pages span:first-child{margin-right:auto}
+.eh-pages span:nth-child(2){margin-right:4px}
+.eh-intro{text-align:center;padding:72px 20px}
+.eh-symbol{color:var(--blue);display:inline-flex;background:var(--accent);padding:12px;border-radius:13px}
+.eh-intro h2,.eh-intro #ehSync{justify-content:center;margin-top:16px}
+.eh-intro p,.eh-doc p{color:var(--mid);line-height:1.8;font-size:14px}
+.eh-intro p{max-width:480px;margin:10px auto}
+.eh-doc h3{margin:22px 0 9px}
+.eh-doc p{margin:8px 0}
+@media(max-width:1240px){
+  .eh-row{gap:7px}
+  .eh-row .eh-search{width:164px}
+  .eh-kinds a,.eh-row .inv-chips button{padding-inline:8px}
+  #ehSummary small{font-size:12px}
+  #ehHead .inv-chips button{padding-inline:8px}
+  .eh-main,.eh-side{padding:13px 15px}
+  .eh-tools{padding-inline:14px}
+}
+@media(max-width:1090px){
+  .eh-duo{grid-template-columns:minmax(0,1fr) 310px}
+  #ehSummary:not(:empty){grid-template-columns:repeat(2,minmax(0,1fr));row-gap:13px}
+  #ehSummary>div:nth-child(3){border-left:none}
+  .eh-row{justify-content:space-between}
+  #ehSync{margin-left:0}
+  .eh-row .eh-spacer{display:none}
+  .nt .page-title{flex-wrap:wrap}
+  .nt .page-title .actions{flex-wrap:wrap}
+  #ehOptions{right:0;left:auto}
+}
+@media(max-width:870px){
+  .eh-duo{grid-template-columns:1fr}
+  .eh-ranks{flex:auto;max-height:245px}
+  .eh-side{padding:12px 16px}
+  .eh-row,.eh-detail-top{justify-content:start}
+  #ehOptions{min-width:205px}
+  .eh-foot{gap:6px}
+  #ehSync{justify-content:start}
+  .eh-kinds a,.eh-row .inv-chips button{font-size:12.5px;padding-inline:6px}
+  #ehDates{flex-wrap:wrap}
+  #ehDates input{width:119px}
+  .eh-grid table{min-width:760px}
+}
+@media(max-width:550px){
+  #ehSummary>div{padding-inline:10px}
+  #ehSummary strong{font-size:18px}
+  #ehSummary em,#ehSummary small,#ehLegend,.eh-foot{font-size:11px}
+  .eh-row .eh-search{width:142px}
+  #ehHead .inv-chips{margin-left:0}
+  #ehLegend{flex-wrap:wrap;gap:5px}
+  .eh-detail-top .search{width:155px}
+  .eh-pages span:nth-child(2){display:none}
+}
+
+/* Months use the same colors in print, light, dark and reversed quotation modes. */
+#ehDetail .eh-monthnote{
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;
+  color:var(--muted);padding:12px var(--pad);gap:6px;font-size:12.5px
+}
+#ehDetail .eh-monthnote:first-child{padding-top:0}
+.eh-cycle{border:1px solid var(--grid);border-radius:8px;padding:2px}
+.eh-cycle button{min-height:26px;padding:3px 8px;font-size:12.5px}
+.eh-grid .eh-months{table-layout:fixed;min-width:962px;margin:0;border-spacing:3px;padding:0 10px 7px}
+.eh-grid .eh-months :is(td,th){
+  border:0;padding:0;font-size:13px;text-align:center;background:none;height:36px;font-variant-numeric:tabular-nums
+}
+.eh-grid .eh-months th:first-child{width:56px;color:var(--mid);font-weight:650}
+.eh-grid .eh-months th:last-child{width:8%}
+.eh-grid .eh-months td:last-child{font-weight:650;border-left:1px solid var(--grid)}
+.eh-grid .eh-months .eh-no-month{color:var(--dim)}
+.eh-months td button{
+  height:100%;width:100%;border-radius:5px;font-weight:600;
+  background:color-mix(in srgb,currentColor var(--shade),var(--paper));transition:box-shadow .13s
+}
+.eh-months td button.eh-turn{color:var(--blue)}
+.eh-months td button:is(:hover,:focus-visible){box-shadow:inset 0 0 0 1.5px currentColor;color:var(--text)}
+#ehSummary{scroll-margin-top:76px}
+#ehDetail .eh-grid th button:focus-visible{outline-offset:2px}
+@media(max-width:1220px){
+  .eh-grid .eh-months{min-width:930px}
+  .eh-grid .eh-months :is(th,td){font-size:12px}
+}

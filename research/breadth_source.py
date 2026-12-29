@@ -16,7 +16,8 @@ from . import cn_directory, financials, hk_directory, hongkong, market, quotes, 
 
 ALLOWED = {"datacenter.eastmoney.com", "query.sse.com.cn", "www.szse.cn", "www.hkex.com.hk",
            "q.stock.sohu.com", "finance.baidu.com", "www1.hkexnews.hk", "finance.sina.com.cn",
-           "web.ifzq.gtimg.cn", "di.hkex.com.hk", "www.bse.cn"}
+           "web.ifzq.gtimg.cn", "di.hkex.com.hk", "www.bse.cn",
+           "fund.eastmoney.com", "qt.gtimg.cn"}
 MARKETS = {"cn": "全 A", "hk": "全港"}
 MAX_WIRE = 4_000_000
 MAX_PLAIN = 16_000_000
@@ -52,6 +53,8 @@ class Feed:
             self.sent[parts.netloc] = when + delay
         time.sleep(max(0, when-time.monotonic()))
         timeout = 32 if parts.path.endswith("/queryCompanyBulletinNew.do") else 12
+        if parts.netloc=="query.sse.com.cn" and "COMMON_SSE_ZQPZ_ETFZL_XXPL_ETFGM_SEARCH_L" in parts.query:
+            timeout = 24  # A full historical share bulletin can take over twelve seconds.
         with self.client.open(request, timeout=timeout) as resp:
             payload = resp.read(MAX_WIRE+1)
             if len(payload) > MAX_WIRE or resp.geturl() != url:

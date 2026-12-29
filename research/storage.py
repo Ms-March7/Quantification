@@ -46,7 +46,7 @@ def _project_files():
 
 def usage():
     breakdown = dict(market=0, actions=0, capital=0, fundamentals=0, reports=0, settings=0, watchlist=0,
-                     breadth_cn=0, breadth_hk=0, localOther=0, evidence=0, other=0)
+                     breadth_cn=0, breadth_hk=0, etf_history=0, localOther=0, evidence=0, other=0)
     report_count = 0
     for folder, name, size in _project_files():
         f = folder/name
@@ -55,6 +55,8 @@ def usage():
         elif (folder == LOCAL and name.partition(".")[0] in ("breadth_cn","breadth_hk") and
               name.partition(".")[2].split("-")[0] in ("sqlite3","partial","sources")):
             section = name.partition(".")[0]
+        elif folder == LOCAL and name.split("-")[0]=="etf_history.sqlite3":
+            section = "etf_history"
         elif f == CAPITAL:
             section = "capital"
         elif f == FUNDAMENTALS:
@@ -166,7 +168,8 @@ def verify():
             result.update(fundamentals="ok" if complete else "partial",companies=len(doc["stocks"]))
         except (OSError,TypeError,ValueError,EOFError,OverflowError,RecursionError):
             result["fundamentals"]="invalid"
-    from . import breadth_store
+    from . import breadth_store, etf_archive
+    result["etfHistory"] = etf_archive.verify()
     result["breadth"] = breadth_store.verify()
     return result
 

@@ -49,6 +49,29 @@ class LocalServiceTest(unittest.TestCase):
         finally:
             con.close()
 
+    def test_etf_history_rejects_unknown_input_and_requires_local_post(self):
+        path="/api/etf-history"
+        origin={"Origin":f"http://127.0.0.1:{self.http.server_port}"}
+        for name in ("/etfhistory.js","/etfhistory.css"):
+            self.assertTrue(self.req(name))
+        with patch("app.etf_sync.status",return_value={"ready":False}):
+            self.assertFalse(self.req(path+"?view=status")["ready"])
+        with patch("app.etf_history.query",return_value={"scope":"wide"}) as query:
+            self.req(path+"?scope=all&scope=wide",status=400)
+            self.req(path+"?url=xx",status=400)
+            self.req(path+"?view=status&scope=all",status=400)
+            query.assert_not_called()
+            self.assertEqual(self.req(path+"?scope=wide&start=2026-06-01&end=2026-06-05")["scope"],"wide")
+            query.assert_called_once_with(scope="wide",start="2026-06-01",end="2026-06-05")
+            self.req(path+"?scope=wide&start=2026-06-01&end=2026-06-05&basis=close")
+            query.assert_called_with(scope="wide",start="2026-06-01",end="2026-06-05",basis="close")
+        self.req(path+"?basis=unknown",status=400)
+        self.req(path,{"action":"sync"},status=403)
+        self.req(path,{"action":"sync","span":"10","file":"elsewhere"},status=400,headers=origin)
+        with patch("app.etf_sync.control",return_value={"job":{"running":True}})as job:
+            self.assertTrue(self.req(path,{"action":"sync","span":"all"},headers=origin)["job"]["running"])
+            job.assert_called_once_with({"action":"sync","span":"all"})
+
     def test_blend_routes_and_manual_sync_require_local_origin(self):
         from pathlib import Path
         for f in ("blend.js","blendview.js","blend.css"):
@@ -164,6 +187,7 @@ class LocalServiceTest(unittest.TestCase):
         for endpoint, function, arg in [
             ("/api/etf-shares?codes=159516,588170","shares",payload["codes"]),
             ("/api/etf-pulse?codes=159516,588170","pulse",payload["codes"]),
+            ("/api/etf-replay?code=510500","replay","510500"),
             ("/api/etf-reference?code=588170","reference","588170"),
         ]:
             with patch("app.etf_monitor."+function,return_value=payload) as fetch:
@@ -176,6 +200,8 @@ class LocalServiceTest(unittest.TestCase):
             run.assert_called_once_with(payload)
         self.req("/api/etf-shares?codes=159516,159516",status=400)
         self.req("/api/etf-pulse?codes=601857",status=400)
+        self.req("/api/etf-replay?code=601857",status=400)
+        self.req("/api/etf-replay?code=510300&code=510500",status=400)
         self.req("/api/etf-reference?code=600000",status=400)
         self.req("/api/rotation",{"codes":["159516"]},status=400)
         self.req("/api/rotation",status=404)
@@ -319,7 +345,7 @@ class LocalServiceTest(unittest.TestCase):
     @patch("app.remember_port")
     @patch("app.desktop_ports",return_value=app.DESKTOP_PORTS)
     def test_upgrade_keeps_legacy_session_and_respects_a_pinned_port(self, ports, save):
-        for previous in ("Guanlan/1","Guanlan/2","Guanlan/3","Guanlan/4","Guanlan/5","Guanlan/6"):
+        for previous in ("Guanlan/1","Guanlan/2","Guanlan/3","Guanlan/4","Guanlan/5","Guanlan/6","Guanlan/7"):
             with patch("sys.argv",["app.py","--view","factors","--open"]), \
                     patch("app.webbrowser.open") as launch,patch("app.LocalHTTP",side_effect=OSError) as bind, \
                     patch("app.running_version",side_effect=[previous,Handler.server_version]):

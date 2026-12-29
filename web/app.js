@@ -34,7 +34,8 @@ function headers(){
   css($('#tools'),find+starred+button('theme','',icon(theme.contains('dark')?'sun':'moon',19),'iconbtn','切换明暗主题')+
     settings+button('more','',icon('menu',20),'iconbtn more-btn','更多功能'))
   const sub=S.page==='strategies'&&({flow:'主力资金流向',seats:'游资观察'})[location.hash.split('/')[1]]
-  document.title=(sub||pages[S.page][1])+' · 观澜'
+  const historyPage=S.page==='national'&&location.hash.split('/')[1]==='history'
+  document.title=(historyPage?'ETF 资金历史':sub||pages[S.page][1])+' · 观澜'
   document.body.dataset.page=S.page
 }
 export function more(){
@@ -126,7 +127,7 @@ async function paint(){
       }
       if(S.page==='national'){
         const monitor=await import('./national.js')
-        if(epoch===S.epoch)monitor.renderNational(route,code)
+        if(epoch===S.epoch)await monitor.renderNational(route,code,model,window)
         return
       }
       if(S.page==='test'&&route==='rotation'){

@@ -139,11 +139,13 @@ def changes(dates, sizes):
 
 
 def shares(codes):
+    from . import etf_archive
     validate(codes)
     at = quotes.now()
     days = exchange_dates(at)
-    tasks = [("sh", d) for d in days] if any(k[0] == "5" for k in codes) else []
-    tasks += [("sz", k) for k in codes if k[0] == "1"]
+    stored = etf_archive.recent_units(codes,days)
+    tasks = [("sh",d) for d in days if any(k[0]=="5" and d not in stored.get(k,{}) for k in codes)]
+    tasks += [("sz",k) for k in codes if k[0]=="1" and len(stored.get(k,{}))<len(days)]
 
     def load(job):
         exchange, key = job
@@ -160,9 +162,9 @@ def shares(codes):
         data = dict(zip(tasks, executor.map(load, tasks)))
     table = {}
     for k in codes:
-        source = ({d: data["sh", d].get(k) for d in days} if k[0] == "5"
-                  else data["sz", k])
-        table[k] = changes(days, source)
+        source = ({d:rows[k] for (venue,d),rows in data.items() if venue=="sh" and k in rows}
+                  if k[0]=="5" else data.get(("sz",k),{}))
+        table[k] = changes(days,stored.get(k,{})|source)
     return dict(expected=days[0], table=table, checked=at.isoformat(timespec="seconds"))
 
 
@@ -264,20 +266,48 @@ def activity(days, at):
                 gaps=expected-len(result), sampled=at.isoformat(timespec="seconds"))
 
 
+def pulse_sample(code, at):
+    def load():
+        k = quotes.normalize(code)
+        data = tape.read_json(tape.FIVE_DAYS+k, k, timeout=5, compressed=True)
+        # The cumulative amounts are already in CNY, independent of the volume unit.
+        days = [tape.minutes(d) for d in data["data"] if isinstance(d, dict) and d.get("data")]
+        current = activity(days, at)
+        # Retain just the four earlier sets of 48 checkpoints, locally. No
+        # second request, minute files on disk or history in the all-fund scan.
+        times = set(checkpoints())
+        current["earlier"] = sorted([
+            dict(date=d["date"],rows=[dict(time=r["time"],amount=r["amount"])
+                                      for r in d["rows"] if r["time"] in times])
+            for d in days if d["date"] in current["history"]
+        ], key=lambda item:item["date"], reverse=True)
+        return current
+    trading = quotes.session(at).startswith("常规")
+    # Never let a pre-close entry hide a newly completed interval or closing auction.
+    return cached(("pulse",code,at.date(),pulse_cutoff(at,at.date().isoformat())),
+                  55 if trading else 300,load)
+
+
+def replay(code):
+    validate([code])
+    at = quotes.now()
+    sample = pulse_sample(code,at)
+    if not sample:
+        raise ValueError("近期分时暂缺，请稍后重试")
+    earlier = sample["earlier"]
+    # When looking back, only prior dates may contribute to that day's median.
+    return dict(code=code,latest=sample["date"],
+                days=[activity(earlier[i:],at) for i in range(len(earlier))])
+
+
 def pulse(codes):
     validate(codes)
     at = quotes.now()
     def one(code):
-        def load():
-            k = quotes.normalize(code)
-            data = tape.read_json(tape.FIVE_DAYS+k, k, timeout=5, compressed=True)
-            # The cumulative amounts are already in CNY, independent of the volume unit.
-            days = [tape.minutes(d) for d in data["data"] if isinstance(d, dict) and d.get("data")]
-            return activity(days, at)
-        trading = quotes.session(at).startswith("常规")
-        # A pre-close cache entry must not mask a newly completed interval or the closing auction.
-        return cached(("pulse", code, at.date(), pulse_cutoff(at, at.date().isoformat())),
-                      55 if trading else 300, load)
+        sample = pulse_sample(code,at)
+        if sample:
+            return {k:v for k,v in sample.items() if k!="earlier"}
+        return None
     with ThreadPoolExecutor(max_workers=3) as executor:
         table = dict(zip(codes, executor.map(one, codes)))
     return dict(table=table, checked=at.isoformat(timespec="seconds"))

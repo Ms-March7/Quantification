@@ -22,6 +22,7 @@ const shortcuts=[
   ['全 A 选股','strategies/blend/cn','layers','全A 全A股 全市场选股 沪深北选股 A股多因子 A股回测'],
   ['全港选股','strategies/blend/hk','layers','全港股 港股选股 港股多因子 港股回测 GEM'],
   ['量价因子','strategies/factors/relvol','bars','量价 选股 因子分析 放量 缩量 换手率 流动性 RankIC IC ICIR 分组收益 因子检验'],
+  ['ETF 资金','national/history','chart','全AETF 宽基资金 ETF历史 ETF净流入 放量 份额 申赎 历史统计'],
   ['行业选股','pool/industry','filter','成分股 按行业筛选'],
   ['编辑栏目','sections','edit','菜单 添加栏目 排序'],
   ['行情提醒','alerts','bell','价格提醒 涨跌幅 均线 穿越 到价 预警'],

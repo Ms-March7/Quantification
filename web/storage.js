@@ -234,6 +234,7 @@ function storageView(data,values){
         ${line('回测表格','reports/',data.reports?data.reports+' 份 · '+size(b.reports):'未生成')}
         ${line('自选名单','watchlist.json',b.watchlist?size(b.watchlist):'编辑后保存')}
         ${line('设置备份','settings.json',backed?size(b.settings):'未备份')}
+        ${b.etf_history?line('ETF 资金历史','交易所份额、日线和区间统计',size(b.etf_history)):''}
         ${b.localOther?line('其他本地文件','',size(b.localOther)):''}
       </div>
       ${b.breadth_cn||b.breadth_hk?'<p>全市场用量含更新中的临时文件。可在多因子选股的「数据与口径」按市场清理。</p>':''}
@@ -335,9 +336,10 @@ export async function storageAction(action,button){
         partial:'因子财报待更新，请在多因子选股页同步',invalid:'因子财报缓存校验失败，请先保留原文件'}
       const wide=Object.entries(r.breadth||{}).map(([k,v])=>(k==='hk'?'全港':'全 A')+
         ({ok:'缓存正常',partial:'同步未完成',invalid:'缓存未通过校验'})[v]+'。').join('')
-      status(daily[r.daily]+'。'+rights[r.actions]+'。'+(accounts[r.fundamentals]?accounts[r.fundamentals]+'。':'')+wide,
+      const etf=({ok:'ETF 历史校验通过。',partial:'ETF 历史待补齐。',invalid:'ETF 历史校验失败。'})[r.etfHistory]||''
+      status(daily[r.daily]+'。'+rights[r.actions]+'。'+(accounts[r.fundamentals]?accounts[r.fundamentals]+'。':'')+wide+etf,
         r.daily!=='ok'||['invalid','partial'].includes(r.actions)||['invalid','partial'].includes(r.fundamentals)||
-        Object.values(r.breadth||{}).includes('invalid'))
+        r.etfHistory==='invalid'||Object.values(r.breadth||{}).includes('invalid'))
     }else if(action==='save'||action==='restore'){
       const revision=S.info.storage.revision
       let current

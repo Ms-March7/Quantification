@@ -23,6 +23,7 @@ export function savedPage(hash){
   if(/^#funds(?:\/(?:otc|lof)(?:\/\d{6})?)?$/.test(hash))return hash
   if(/^#strategies\/(?:seats|flow)(?:\/[036]\d{5})?$/.test(hash))return hash
   if(/^#strategies\/flow\/[036]\d{5}\/trades$/.test(hash))return hash
+  if(/^#national\/history(?:\/(?:all|wide|other|industry|style|active|[15]\d{5}|(?:sh|sz|cs|cn)[0-9H]\d{5})(?:\/(?:full|5|20|60|ytd|y[135])|(?:\/\d{4}-\d\d-\d\d){1,2})?)?$/.test(hash))return hash
   if(/^#national(?:\/(?:positions|reports|flows|watch\/(?:sh|sz|cs|cn)[0-9H]\d{5}|(?:watch\/)?[15]\d{5}))?$/.test(hash))return hash
   if(/^#test\/rotation(?:\/[15]\d{5}(?:-[15]\d{5}){0,15})?(?:\/(?:dual|relative|scaled|inverse|equal))?$/.test(hash))return hash
   if(/^#(?:etf(?:\/[15]\d{5}(?:\/peers)?)?|pool\/industry(?:\/(?:sh|sz|cs|cn)[0-9H]\d{5}(?:\/[036]\d{5})?)?|(?:strategies|test)\/one\/(?:\d{5}|[01356]\d{5}|920\d{3})(?:\/[a-z0-9_]+(?:\/validation)?)?)$/.test(hash))return hash

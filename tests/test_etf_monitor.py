@@ -3,7 +3,7 @@ import datetime as dt
 import unittest
 from unittest.mock import patch
 
-from research import etf_monitor as m, officials, quotes
+from research import etf_archive, etf_monitor as m, officials, quotes
 
 
 def at(text="2026-12-25 15:30:00"):
@@ -59,7 +59,8 @@ class FundMonitorTest(unittest.TestCase):
         self.assertEqual(old["five"], 20)
         self.assertIsNone(m.changes(dates, {})["five"])
 
-    def test_one_unavailable_source_does_not_drop_the_other(self):
+    @patch.object(etf_archive,"recent_units",return_value={})
+    def test_one_unavailable_source_does_not_drop_the_other(self, _local):
         def provider(url, referer):
             if referer == m.SH_REF:
                 date = url.split("=")[-1]
@@ -72,6 +73,23 @@ class FundMonitorTest(unittest.TestCase):
             self.assertEqual(read.call_count, 8)
             self.assertEqual(len(a["table"]["510300"]["rows"]), 7)
             self.assertFalse(a["table"]["159516"]["rows"])
+
+    def test_published_dates_do_not_need_to_be_downloaded_again(self):
+        days = m.exchange_dates(at())
+        saved = {k:{d:5000-j*100 for j,d in enumerate(days)} for k in ("510300","159516")}
+        with patch.object(etf_archive,"recent_units",return_value=saved), \
+                patch.object(m,"read",side_effect=TimeoutError) as read, \
+                patch.object(quotes,"now",return_value=at()):
+            result = m.shares(list(saved))
+            self.assertEqual(read.call_count,0)
+            self.assertEqual(result["table"]["159516"]["five"],500)
+            del saved["510300"][days[0]]
+            result = m.shares(list(saved))
+            self.assertEqual(read.call_count,1)
+            record = result["table"]["510300"]
+            self.assertEqual(record["rows"][0]["date"],days[1])
+            self.assertEqual(record["rows"][0]["delta"],100)
+            self.assertTrue(record["warning"])
 
     def test_reference_price_pairs_never_mix_quotes(self):
         record = dict(code="510300", snap=["510300", "示例", "3.96", "4"], date=20261225, time=93202)
@@ -117,6 +135,23 @@ class FundMonitorTest(unittest.TestCase):
         self.assertEqual(len(m.activity(full, at())["rows"]), 48)
         with self.assertRaises(ValueError):
             m.activity(full, at("2026-12-24 12:55"))
+
+    def test_replay_never_uses_a_later_day_and_reuses_the_lightweight_sample(self):
+        data = [dict(**day(f"2026-12-{d}",v,v+10),data=True)
+                for d,v in zip(range(21,26),[50,150,20,120,10000])]
+        with patch.object(m.quotes,"now",return_value=at()), \
+                patch.object(m.tape,"read_json",return_value={"data":data}) as read, \
+                patch.object(m.tape,"minutes",side_effect=lambda item:item):
+            current = m.pulse(["510500"])["table"]["510500"]
+            self.assertNotIn("earlier",current)
+            past = m.replay("510500")
+            self.assertEqual(read.call_count,1)
+            self.assertEqual(past["latest"],current["date"])
+            self.assertEqual([d["date"] for d in past["days"]],current["history"])
+            self.assertEqual([d["rows"][0]["n"] for d in past["days"]],[3,2,1,0])
+            self.assertEqual([d["rows"][0]["baseline"] for d in past["days"]],[50,100,None,None])
+            self.assertEqual(past["days"][0]["rows"][0]["multiple"],2.4)
+            self.assertEqual(m.pulse(["510500"])["table"]["510500"],current)
 
     def test_bounded_cache_can_be_released(self):
         for k in range(140):

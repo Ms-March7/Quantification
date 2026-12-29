@@ -33,6 +33,7 @@ from research.storage import usage,verify,save_bytes
 from research.paths import LOCAL, ensure_directory, checked_file
 from research import preferences,hk_directory,cn_directory,benchmarks,matcher,instruments,simulation
 from research import breadth, breadth_store, breadth_sync
+from research import etf_history, etf_sync
 from research import etf_monitor,rotation,officials,factor_lab,volume_profile,financials,valuation,blend,fundamentals
 
 WEB=BASE/"web"
@@ -40,7 +41,7 @@ ASSETS={"/":("index.html","text/html"),"/style.css":("style.css","text/css"),
         "/app.js":("app.js","text/javascript"),"/charts.js":("charts.js","text/javascript"),
         "/mark.svg":("mark.svg","image/svg+xml")}
 for script in ("ui","dashboard","cases","live","settings","livechart","pool","strategies","presets","rights","plots","technicals","panels","chartprefs","viewport","storage","watchlist","watchgrid","hkmarket","indexboard","markettools","stars","starred","matcher","quickfind","preferences","folders","studies","layout","quoteclock","sparkline","alerts","alertpanel","sections","library","single","diagnostics",
-               "national","fundflow","disclosures","rotation","stability","factorlab","volume","quotedetail","valuation","valuegroup","blend","blendview","breadth","stocktree","seats","fundroom","capital","insight"):
+               "national","etfhistory","fundflow","disclosures","rotation","stability","factorlab","volume","quotedetail","valuation","valuegroup","blend","blendview","breadth","stocktree","seats","fundroom","capital","insight"):
     ASSETS[f"/{script}.js"]=(script+".js","text/javascript")
 ASSETS["/strategies.css"]=("strategies.css","text/css")
 ASSETS["/workspace.css"]=("workspace.css","text/css")
@@ -53,7 +54,7 @@ ASSETS["/invest.css"]=("invest.css","text/css")
 ASSETS["/desktools.css"]=("desktools.css","text/css")
 ASSETS["/research.css"]=("research.css","text/css")
 ASSETS["/blend.css"]=("blend.css","text/css")
-for sheet in ("stocktree","finance","seats","discovery"):
+for sheet in ("stocktree","finance","seats","discovery","etfhistory"):
     ASSETS[f"/{sheet}.css"]=(sheet+".css","text/css")
 APP="guanlan-local-1"
 work=threading.RLock()  # Historical calculations and publication of a new daily snapshot.
@@ -92,7 +93,7 @@ def info():
                    pool=not bool(pools & missing),cases=not missing,replay=not missing,live=True)
     return dict(app=APP,start=FIRST,end=end,referenceEnd=ASOF,settings=Settings(end=end).dump(),available=available,missing=len(missing),historyIssue=issue,
                 models=MODELS | FACTORS,volumeFactors=factor_lab.RULES,blend=blend.info(),breadth={k:breadth.info(k) for k in breadth.MARKETS},quoteDetails=True,valuationHistory=True,disclosedPB=True,shortSeries=short_series,replayRanges=replay_ranges,allocations=rotation.METHODS,trends=MODELS,factors=FACTORS,filters=FILTERS,flows=FLOWS,scopes=SCOPES,
-                fundCenter=True,capitalFlow=True,flowSeries=True,stockTree=True,seatWatch=True,seatRefresh=True,
+                fundCenter=True,etfHistory=True,etfReplay=True,capitalFlow=True,flowSeries=True,stockTree=True,seatWatch=True,seatRefresh=True,
                 reportDepth=financials.DETAIL_PERIODS,
                 symbols=symbols,universe=universe(),groups=watchlists(),hkStocks=hk_stocks(),
                 library=instruments.directory(),benchmarks=list(benchmarks.catalog().values()),fundsAsOf=benchmarks.ASOF,series=count,bars=bars,storage=usage())
@@ -280,7 +281,7 @@ class LocalHTTP(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version="Guanlan/7"
+    server_version="Guanlan/8"
     sys_version=""
     def log_message(self,*args):
         pass
@@ -430,6 +431,23 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(result)
             if path=="/api/officials":
                 return self.reply(officials.headlines())
+            if path=="/api/etf-history":
+                options=parse_qs(url.query,max_num_fields=4,keep_blank_values=True)
+                if options=={"view":["job"]}:
+                    return self.reply(etf_sync.job())
+                if options=={"view":["status"]}:
+                    return self.reply(etf_sync.status())
+                if not set(options)<={"scope","start","end","basis"} or any(len(v)!=1 for v in options.values()):
+                    raise ValueError("ETF 历史参数重复或无效")
+                try:
+                    return self.reply(etf_history.query(**{k:v[0] for k,v in options.items()}))
+                except (OSError,sqlite3.Error,zlib.error):
+                    return self.reply({"error":"ETF 历史暂不可读，请检查本地存储"},409)
+            if path=="/api/etf-replay":
+                values = parse_qs(url.query,max_num_fields=1,keep_blank_values=True)
+                if set(values)!={"code"}:
+                    raise ValueError("请指定一只场内 ETF")
+                return self.reply(etf_monitor.replay(values["code"][0]))
             if path=="/api/etf-reference":
                 return self.reply(etf_monitor.reference(q.get("code",[""])[0]))
             if path in ("/api/etf-shares","/api/etf-pulse"):
@@ -548,7 +566,7 @@ class Handler(BaseHTTPRequestHandler):
                     reason=str(e)[:80] if isinstance(e,ValueError) else "行情源暂时不可用，请稍后再试"
                     return self.reply({"error":reason},502)
                 return self.reply(dict(book,served_at=quote_time().isoformat(timespec="milliseconds")))
-        elif path in ("/api/run","/api/compare","/api/scan","/api/stop","/api/storage","/api/indicator","/api/models","/api/validate","/api/simulate","/api/rotation","/api/checks","/api/factor-pools","/api/blend","/api/fundamentals","/api/breadth"):
+        elif path in ("/api/run","/api/compare","/api/scan","/api/stop","/api/storage","/api/indicator","/api/models","/api/validate","/api/simulate","/api/rotation","/api/checks","/api/factor-pools","/api/blend","/api/fundamentals","/api/breadth","/api/etf-history"):
             n=int(self.headers.get("Content-Length","0"))
             limit=preferences.LIMIT if path=="/api/storage" else 4096
             if self.headers.get_content_type()!="application/json" or not 0<n<=limit:
@@ -558,6 +576,10 @@ class Handler(BaseHTTPRequestHandler):
                     self.rfile.read(n)
                 return self.reply({"error":"只接受小型 JSON 请求"},400)
             obj=json.loads(self.rfile.read(n))
+            if path=="/api/etf-history":
+                if self.headers.get("Origin")!="http://"+self.headers.get("Host",""):
+                    return self.reply({"error":"请从本机研究台同步"},403)
+                return self.reply(etf_sync.control(obj))
             if path=="/api/storage":
                 if self.headers.get("Origin")!="http://"+self.headers.get("Host",""):
                     return self.reply({"error":"请从本机研究台操作"},403)
@@ -632,6 +654,7 @@ class Handler(BaseHTTPRequestHandler):
             if path=="/api/stop":
                 if self.headers.get("Origin")!="http://"+self.headers.get("Host","") or obj!={"stop":True}:
                     return self.reply({"error":"请从研究台关闭服务"},403)
+                etf_sync.control({"action":"pause"})
                 self.reply({"ok":True})
                 threading.Thread(target=self.server.shutdown,daemon=True).start()
                 return
@@ -746,7 +769,7 @@ def main():
                     remember_port(port)
                     webbrowser.open(f"http://127.0.0.1:{port}/"+("#"+view if view else ""))
                 return
-            if version in ("Guanlan/1","Guanlan/2","Guanlan/3","Guanlan/4","Guanlan/5","Guanlan/6") and port!=ports[-1]:
+            if version in ("Guanlan/1","Guanlan/2","Guanlan/3","Guanlan/4","Guanlan/5","Guanlan/6","Guanlan/7") and port!=ports[-1]:
                 print(f"端口 {port} 的旧版研究台仍在运行，保留原会话。")
                 continue
             raise SystemExit(f"端口 {port} 已被占用。请指定其他 --port 或保存回测后关闭旧服务。")
