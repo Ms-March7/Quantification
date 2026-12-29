@@ -7,6 +7,7 @@ import unittest
 from contextlib import ExitStack, closing
 from pathlib import Path
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 
 from research import market, paths, quotes, storage, updates
 from research.codec import digest, encode
@@ -122,6 +123,28 @@ class UpdateTests(unittest.TestCase):
         self.download.side_effect = self.supply
         self.assertEqual(self.run_job()["phase"], "done")
         self.assertEqual([c.args[0] for c in self.download.call_args_list], ["hs300","600000","600001","600001"])
+
+    def test_short_outage_retries_only_the_current_code(self):
+        attempted = []
+        def intermittent(code, end, **opts):
+            attempted.append(code)
+            if len(attempted) == 2:
+                raise HTTPError("fixture",503,"unavailable",{},None)
+            return self.supply(code,end,**opts)
+        self.download.side_effect = intermittent
+        with patch.object(self.job.stop,"wait",return_value=False) as wait:
+            self.assertEqual(self.run_job()["phase"],"done")
+            wait.assert_any_call(3)
+        self.assertEqual(attempted,["hs300","600000","600000","600001"])
+        self.release.assert_called_once()
+
+    def test_rate_limit_or_retry_after_pauses_without_automatic_retries(self):
+        for code,headers in [(429,{}),(503,{"Retry-After":"300"})]:
+            self.download.reset_mock()
+            self.download.side_effect = HTTPError("fixture",code,"later",headers,None)
+            self.assertEqual(self.run_job()["phase"],"failed")
+            self.assertEqual(self.download.call_count,1)
+            self.unchanged()
 
     def test_cancellation_and_no_second_worker(self):
         ready, finish = threading.Event(), threading.Event()

@@ -280,6 +280,9 @@ nav button.active:after{left:50%;width:24px;right:auto;transform:translateX(-50%
 .distribution-line b{display:inline-flex;gap:10px;font-weight:540;color:var(--mid)}
 .distribution-line strong{display:block;margin:7px 0 1px;font-size:17px}
 .distribution-line.emphasized strong{color:var(--blue)}
+.distribution-line .ex-prices{justify-content:flex-start;gap:9px;margin:8px 0;padding:7px 10px;border-radius:7px;background:var(--sunken);color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.distribution-line .ex-prices b{color:var(--text);font-size:13px;margin-left:3px}
+.distribution-line small{display:block;margin-top:4px}
 .rights-list p{margin-block:16px}
 .rights-list .distribution-line{padding:16px 0}
 #tape .tip{max-width:235px}

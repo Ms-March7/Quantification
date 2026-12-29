@@ -56,11 +56,24 @@ class DistributionTests(unittest.TestCase):
     def test_suspension_and_unsupported_gaps(self):
         raw=[("2026-12-17",100,99),("2026-12-21",90,74.4),("2026-12-22",84,88)]
         events=actions.align_dates(raw,[self.event])
-        self.assertEqual(events[0],dict(self.event,at="2026-12-21"))
+        self.assertEqual(events[0],dict(self.event,at="2026-12-21",previousClose=100,reference=74.4))
         self.assertEqual([e["kind"] for e in events],["息","参"])
         self.assertNotIn("at",self.event)
         same=actions.align_dates([(d,c,100) for d,c,p in raw[:2]],[self.event])
         self.assertEqual(same[0]["kind"],"息")
+
+    def test_raw_reference_and_distribution_are_independent_even_when_days_overlap(self):
+        ex="2026-08-07"
+        event=dict(self.event,date=ex,text="10派12.3852元")
+        bars=[("2026-08-06",42.60,43.11),(ex,40,41.38)]
+        result=actions.align_dates(bars,[event])
+        self.assertEqual(result,[dict(event,previousClose=42.60,reference=41.38)])
+        self.assertNotIn("reference",event)
+        both=actions.align_dates([bars[0],("2026-08-10",40,41.38)],
+                                 [event,dict(event,date="2026-08-09")])
+        self.assertTrue(all(e["combined"] and e["at"]=="2026-08-10" for e in both))
+        self.assertNotIn("previousClose",actions.align_dates([bars[1]],[event])[0])
+        self.assertEqual(actions.align_dates([bars[0],(ex,40,None)],[]),[])
 
     def test_small_index_round_trip_without_online_queries(self):
         with tempfile.TemporaryDirectory() as folder, \
@@ -75,6 +88,45 @@ class DistributionTests(unittest.TestCase):
             self.assertEqual(len(list(Path(folder).iterdir())),1)
             actions._load.cache_clear()
 
+    def test_index_follows_committed_close_and_preserves_last_complete_snapshot_on_failure(self):
+        with tempfile.TemporaryDirectory() as folder, \
+             patch.object(actions,"FILE",Path(folder)/"actions.json.gz"), \
+             patch.object(actions,"membership",return_value={"600519":"示例"}), \
+             patch.object(actions,"history_end",return_value="2026-12-25") as end, \
+             patch.object(actions,"fill_gaps",return_value=True) as check, \
+             patch.object(actions,"query",return_value={"600519":[self.event]}) as source:
+            self.addCleanup(actions._load.cache_clear)
+            actions.collect()
+            previous=actions.FILE.read_bytes()
+            end.return_value="2026-12-29"
+            self.assertFalse(actions.coverage(end.return_value)["ready"])
+            for updates in ({}, {"600519":[self.event]}, {"600519":[dict(self.event,date="2026-12-30")]}):
+                source.return_value=updates
+                with self.assertRaises(ValueError):
+                    actions.collect()
+                self.assertEqual(actions.FILE.read_bytes(),previous)
+            source.return_value={"600519":[dict(self.event,date="2026-12-28")]}
+            synced=actions.collect()
+            source.assert_called_with(["600519"],"2026-12-29","2026-12-26")
+            check.assert_called_with(synced["stocks"],"2026-12-29")
+            self.assertEqual([e["date"] for e in synced["stocks"]["600519"]],["2026-12-18","2026-12-28"])
+            self.assertEqual(actions.coverage("2026-12-29"),dict(asof="2026-12-29",count=2,ready=True))
+            previous=actions.FILE.read_bytes()
+            end.side_effect=["2026-12-30","2026-12-31"]
+            source.return_value={"600519":[]}
+            with self.assertRaisesRegex(ValueError,"已更新"):
+                actions.collect()
+            self.assertEqual(actions.FILE.read_bytes(),previous)
+            self.assertEqual(len(list(Path(folder).iterdir())),1)
+
+    def test_unexplained_reference_does_not_mark_the_distribution_index_complete(self):
+        with patch.object(actions,"DB") as db,patch.object(actions,"connect"), \
+             patch.object(actions,"get",return_value=self.raw),patch.object(actions.time,"sleep"), \
+             patch.object(actions,"supplements",return_value=[]):
+            db.is_file.return_value=True
+            self.assertFalse(actions.fill_gaps({"600519":[]},"2026-12-18"))
+            self.assertTrue(actions.fill_gaps({"600519":[self.event]},"2026-12-18"))
+
     def test_three_price_bases_and_invariant_volume_and_amount(self):
         with patch.object(tape,"prices",return_value=(self.raw,"本地日线","")), \
              patch.object(tape,"calendar",return_value=[self.event]):
@@ -87,7 +139,7 @@ class DistributionTests(unittest.TestCase):
                 for period in ("week","month"):
                     item=tape.request("sh600519",period,basis)["rows"][-1]
                     self.assertEqual([item["v"],item["a"],item["c"]],[456,4280000,expected[-1]])
-                    self.assertEqual(item["events"],[self.event])
+                    self.assertEqual(item["events"],[dict(self.event,previousClose=100,reference=80)])
                     self.assertAlmostEqual(item["change"],100/self.raw[0][5]*84/self.raw[1][5]-1)
         self.assertEqual(self.raw[-1][2],84)
 

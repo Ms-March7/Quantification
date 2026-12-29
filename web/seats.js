@@ -76,6 +76,7 @@ function notes(packet){
     <details><summary>统计口径</summary>
       <p>榜单按沪深北 A 股披露日归集。单日和多日分列，涨跌幅取披露当日。同一股票同一口径、金额一致的多条理由合并显示。榜单净额使用来源汇总值，不代表全市场资金流。净额为零或未披露的记录不计入净买卖比例。</p>
       <p>买榜仅列买入额，卖榜仅列卖出额，买卖双方可能有相同席位。榜单汇总值还可能包含对侧成交，因此不能直接用下方两列相减还原。</p>
+      <p>沪、深、北分别按已披露的股票代码去重。横线表示暂未收到该市场记录，可能仍在更新。席位按来源实际列示，少于五席时不补足。最近披露日随数据源更新。${S.info?.seatRefresh?'手动刷新共用 15 秒内的结果。':'当前服务会复用本机缓存。'}</p>
       <p>活跃营业部按单日覆盖股票数排序，仅计可识别的营业部、分公司及总部。机构专用、股通、融资融券专项、投资者分类和多日榜不参与汇总。${packet.excluded?`另有 ${packet.excluded} 只单日金额口径不同，未计入。`:''}</p>
     </details>
     <span>同一席位可能对应多位客户，无法据此确定游资身份。</span>
@@ -93,11 +94,19 @@ export function renderSeats(code,go){
   const section=(mode)=>mode==='branches'?'活跃营业部':mode==='day'?'单日榜':'多日榜'
   const isOffice=()=>view==='branches'
   const key=r=>isOffice()?String(offices.get(branchKey(r))):r.id
-  const heading=day=>pageTitle('游资观察',`A 股龙虎榜 <em>·</em> ${day?date(day)+' 披露':'盘后交易公开信息'}`,
+  const heading=(day,data)=>{
+    const numbers=data?.markets||(data?.rows&&Object.fromEntries(['SH','SZ','BJ'].map(k=>
+      [k,new Set(data.rows.filter(r=>r.market===k).map(r=>r.code)).size])))
+    const covered=numbers?['沪','深','北'].map((name,i)=>name+' '+(numbers[['SH','SZ','BJ'][i]]||'—')).join('　'):''
+    const release=data?.rows.length&&data.day===data.today?'今日分批披露':'披露日'
+    return pageTitle('游资观察',`A 股龙虎榜 <em>·</em> ${day?release+' '+date(day):'盘后交易公开信息'}
+        ${covered?`<span class="st-markets" title="各市场已披露的股票数，横线表示尚未收到该市场记录">${covered}</span>`:''}`,
     `<a class="btn" href="#strategies">${icon('left',15)}策略库</a>
       <div class="st-date"><label>${icon('calendar',15)}${esc(day)||'选择日期'}
       <input type="date" aria-label="披露日期" value="${esc(day)}" max="${packet?.today||''}"></label>
-     ${btn('date','','最新','', 'title="查看最近披露日"')}</div>`)
+     ${btn('date','','最新','', 'title="查看最近披露日"')}</div>
+     ${data?btn('refresh','',icon('refresh',16),'iconbtn','aria-label="重新核对披露" title="重新核对披露，保留筛选与选择"'):''}`)
+  }
   const warning=message=>`<div class="st-alert" role="status">${icon('info',15)}${esc(message)}</div>`
   function legend(items){
     if(isOffice())return `<span>单日覆盖 ${items.length} 家</span><span>仅计买榜买入、卖榜卖出</span>`
@@ -147,31 +156,45 @@ export function renderSeats(code,go){
     detail.scrollTop=0
     if(drill&&row)root.classList.add('st-drill')
   }
-  function changeView(next,id='',drill=false){
-    view=next;query='';order=isOffice()?'count':'net';asc=false;selected=id
+  function changeView(next,id='',drill=false,prior=null){
+    view=next;selected=id
+    if(!prior){query='';order=isOffice()?'count':'net';asc=false}
     root.classList.remove('st-drill')
     $('.st-tabs',root).innerHTML=Object.keys(grouped).map(k=>btn('tab',k,section(k),view===k?'on':'',`aria-pressed="${view===k}"`)).join('')
     $('.st-list',root).classList.toggle('st-offices',isOffice())
     const search=$('.st-search input',root)
-    search.value=''
+    search.value=query
     search.placeholder=isOffice()?'营业部或地区':'股票、代码或原因'
     search.setAttribute('aria-label',search.placeholder)
     drawList(true)
+    if(prior){
+      const match=visible.find(r=>isOffice()?branchKey(r)===prior.branch:r.id===prior.id)
+        ||(!isOffice()&&visible.find(r=>r.code===prior.code))
+      id=match?key(match):''
+    }
     show(id||(visible.length?key(visible[0]):''),drill)
+    if(prior)$('.st-list',root).scrollTop=prior.top
+    if(prior&&id)$('.st-detail',root).scrollTop=prior.detail
   }
-  function render(){
+  function snapshot(){
+    if(!packet?.rows.length||!$('.st-list',root))return null
+    const branch=isOffice()&&selected!==''&&packet.branches[+selected]
+    return {branch:branch&&branchKey(branch),id:selected,code:byId.get(selected)?.code,
+      drill:root.classList.contains('st-drill'),top:$('.st-list',root).scrollTop,detail:$('.st-detail',root).scrollTop}
+  }
+  function render(prior=null){
     const {rows,branches,day,dates,focus}=packet
     grouped={day:rows.filter(r=>r.period==='day'),multi:rows.filter(r=>r.period==='multi'),branches}
     stocks=new Map(grouped.day.filter(r=>r.kind==='seats').map(r=>[r.code,r]))
     offices=new Map(branches.map((r,i)=>[branchKey(r),String(i)]))
     byId=new Map(rows.map(r=>[r.id,r]))
     const first=grouped.day.find(r=>r.code===focus)||grouped.multi.find(r=>r.code===focus)
-    const alerts=(packet.stale?warning('数据源暂时不可用，部分信息来自缓存，请核对披露日和采集时间。'):'')+
+    const alerts=(packet.stale?warning('本次未取得更完整的披露，已保留缓存。请核对披露日和采集时间。'):'')+
       (packet.missing?.length?warning(`${packet.missing.join('、')}明细暂不可用，营业部仅显示已取得的席位。`):
         packet.incomplete?warning(`有 ${packet.incomplete} 条披露缺少部分席位，营业部统计可能不完整。`):'')+
       (focus&&!first?warning(`未查到 ${focus} 对应的上榜记录，当前显示 ${date(day)} 全榜。`):'')
     const datesBar=dates.length?`<div class="st-dates"><span>近期披露</span>${dates.slice(0,5).map(d=>btn('date',d,d.slice(5).replace('-','/'),day===d?'on':'',`title="${d}"`)).join('')}</div>`:''
-    root.innerHTML=heading(day)+alerts+(rows.length?
+    root.innerHTML=heading(day,packet)+alerts+(rows.length?
       `<div class="st-layout">
         <section class="panel st-master" aria-label="龙虎榜列表">
           <div class="st-tools"><div class="inv-chips st-tabs"></div>
@@ -182,25 +205,44 @@ export function renderSeats(code,go){
         </section>
         <section class="panel st-detail" aria-label="上榜明细" aria-live="polite"></section>
       </div>`:`<div class="panel st-empty">${empty(date(day)+' 暂无 A 股龙虎榜披露')}${datesBar}</div>`)+notes(packet)
-    if(rows.length)changeView(first?.period||(grouped[view].length?view:'day'),first?.id,!!first)
+    if(rows.length){
+      if(prior)changeView(view,'',prior.drill,prior)
+      else changeView(first?.period||(grouped[view].length?view:'day'),first?.id,!!first)
+    }
   }
-  async function load(day='',focus=''){
+  async function load(day='',focus='',refresh=false){
     request?.abort()
     const controller=request=new AbortController()
     const active=()=>!stop&&S.epoch===epoch&&!controller.signal.aborted
-    current=day
-    root.classList.remove('st-drill')
-    root.innerHTML=heading(day)+`<div class="panel st-empty" role="status">正在读取${focus?esc(focus)+' 最近上榜记录':'交易公开信息'}…</div>`
+    const reload=refresh&&packet&&$('[data-seat=refresh]',root)
+    if(reload){
+      reload.disabled=true
+      reload.setAttribute('aria-busy','true')
+      $('.st-retry',root)?.remove()
+    }else{
+      current=day
+      root.classList.remove('st-drill')
+      root.innerHTML=heading(day)+`<div class="panel st-empty" role="status">正在读取${focus?esc(focus)+' 最近上榜记录':'交易公开信息'}…</div>`
+    }
     const params=new URLSearchParams()
     if(day)params.set('date',day)
     if(focus)params.set('code',focus)
+    if(refresh&&S.info?.seatRefresh)params.set('refresh','1')
     try{
       const result=await api('seats?'+params,undefined,controller.signal)
       if(!active())return
-      packet=result
-      render()
+      const prior=reload&&packet.day===result.day?snapshot():null
+      if(reload&&packet.rows.length&&!result.rows.length)throw Error('未取得新的披露')
+      packet=result;current=day
+      render(prior)
     }catch(e){
-      if(active())root.innerHTML=heading(current)+`<section class="panel st-empty" role="alert">
+      if(!active())return
+      if(reload){
+        reload.disabled=false;reload.removeAttribute('aria-busy')
+        $('.page-title',root).insertAdjacentHTML('afterend','<div class="st-retry">'+warning('本次刷新失败，保留 '+date(packet.day)+' 已读取的披露，可重新刷新。')+'</div>')
+        return
+      }
+      root.innerHTML=heading(current)+`<section class="panel st-empty" role="alert">
         <p>${esc(e.message||'暂时无法读取龙虎榜')}</p>
         ${btn('retry',focus,'重新加载','btn')}${ext(source,'查看来源')}</section>`
     }
@@ -209,7 +251,8 @@ export function renderSeats(code,go){
     const target=event.target.closest('[data-seat]')
     if(!target)return
     const {seat,id}=target.dataset
-    if(seat==='date')load(id)
+    if(seat==='date')load(id,'',id===''||id===packet?.day)
+    if(seat==='refresh')load(packet.day,packet.focus,true)
     if(seat==='retry')load(current,id)
     if(seat==='tab')changeView(id)
     if(seat==='sort'){

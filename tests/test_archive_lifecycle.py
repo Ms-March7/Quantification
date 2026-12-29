@@ -87,7 +87,87 @@ class ArchiveCase(unittest.TestCase):
         self.enter = stack.enter_context
 
 
+class CalendarChecks(unittest.TestCase):
+    def test_latest_hsi_disagreement_stops_before_requests_for_earlier_years(self):
+        from research import breadth_universe as universe
+        from unittest.mock import Mock
+        with patch.object(universe.sina_daily,"series",return_value=[[FIRST,0,123.123]]), \
+             patch.object(universe,"hsi_window",return_value={FIRST:123.12,SECOND:135.}) as page:
+            with self.assertRaisesRegex(ValueError,"腾讯至 "+SECOND+"，新浪至 "+FIRST):
+                universe.hk_sessions(Mock(),SECOND,lambda:False)
+            page.assert_called_once()
+            page.return_value = {FIRST:124.2}
+            with self.assertRaisesRegex(ValueError,"点位不一致"):
+                universe.hk_sessions(Mock(),SECOND,lambda:False)
+            self.assertEqual(page.call_count,2)
+
+    def test_hsi_pages_remain_chronological_and_interior_gaps_block_publication(self):
+        from research import breadth_universe as universe
+        from unittest.mock import Mock
+        series = [["1998-07-01",0,105.],["2000-05-02",0,97.123]]
+        blocks = {"1998-01-01":{"1998-07-01":105.},"2000-01-01":{"2000-05-02":97.12}}
+        with patch.object(universe.sina_daily,"series",return_value=series), \
+             patch.object(universe,"hsi_window",side_effect=lambda feed,start,end:blocks[start]):
+            days = universe.hk_sessions(Mock(),"2000-05-03",lambda:False)
+            self.assertEqual(list(days),["1998-07-01","2000-05-02"])
+            blocks["1998-01-01"]["1999-08-09"]=87.
+            with self.assertRaisesRegex(ValueError,"1999-08-09"):
+                universe.hk_sessions(Mock(),"2000-05-03",lambda:False)
+            with self.assertRaises(InterruptedError):
+                universe.hk_sessions(Mock(),"2000-05-03",lambda:True)
+
+
 class PriceRecovery(ArchiveCase):
+    def test_hk_inactive_price_reuse_requires_the_final_print_and_the_same_issue(self):
+        from research import breadth_hk_history as hk
+        prior,sheets = (self.enter(closing(memory())) for _ in range(2))
+        code,first,removed = "01234","2023-01-02","2024-02-01"
+        old = dict(format=2,region="hk",days={FIRST:3.,SECOND:4.},signals=[FIRST,SECOND],through=SECOND)
+        third = "2024-03-28"
+        cal = dict(old,days={**old["days"],third:4.},signals=[FIRST,SECOND,third],through=third)
+        members = {code:["示例","HK",100,""]}
+        roster = dict(archive=members,listed={code:first},removed={code:removed},issues={code:77})
+        store.save(prior,"calendar",old)
+        store.save(prior,"history",roster)
+        store.save(prior,"audit:"+code,{"sessions":1})
+        tape = store.pack_stock([[FIRST,10.,12.,13.,9.,10.,4,24.,1]],old,store.windows(old))
+        store.put(prior,"p"+code,tape)
+        def stage(hist,last=FIRST,active=cal):
+            db = self.enter(closing(memory()))
+            reference = [(code,77,first,last,removed,"")]
+            with patch.object(hk,"catalog",return_value=({},reference,{})):
+                history.incremental(db,None,prior,active,members,hist,None,lambda:False)
+            return db,store.read(db,"q"+code)
+        db,record = stage(roster)
+        self.assertEqual(record,dict(closed=FIRST,end=third))
+        with patch.object(history,"daily",side_effect=AssertionError):
+            self.assertEqual(history.quotes(db,None,"hk",third,members,lambda *a:None,lambda:False),{})
+        summary = tapes.compact(db,sheets,cal,members,roster,lambda *a:None,lambda:False,previous=prior)
+        self.assertEqual(summary["closedListing"],1)
+        value = db.execute("SELECT body FROM items WHERE key=?",("p"+code,)).fetchone()[0]
+        frames,path = store.stock_data(value,list(cal["days"]))
+        self.assertEqual(path,{FIRST:(10.,12.,10.)})
+        self.assertEqual(frames[1:],[None,None])
+        for altered in [dict(issues={code:78}),dict(ambiguous=[code]),dict(removed={code:SECOND}),
+                        dict(listed={code:first,"01235":removed},issues={code:77,"01235":77})]:
+            self.assertIsNone(stage(dict(roster,**altered))[1])
+        self.assertIsNone(stage(roster,"2024-01-30")[1])
+        self.assertIsNone(stage(roster,active=dict(cal,days={FIRST:3.,third:4.}))[1])
+        store.save(prior,"audit:"+code,{"sessions":2})
+        self.assertIsNone(stage(roster)[1])
+
+    def test_hk_completed_ratios_stay_frozen_but_incomplete_ones_are_retried(self):
+        code = "01234"
+        db = self.enter(closing(memory()))
+        members,listed = {code:["示例","HK",100,""]},{code:"2023-06-02"}
+        store.save(db,"ratios",dict(end=SECOND,pending=["rae"+code]))
+        for key in ("rae","rab"):
+            store.save(db,key+code,dict(end=SECOND,data=[[FIRST,3.4]]))
+        with patch.object(ratios,"download",return_value=dict(end="2024-03-28",data=[[FIRST,3.4]])) as call:
+            ratios.collect(db,None,members,listed,"2024-03-28",lambda *a:None,lambda:False,
+                           removed={code:"2024-02-01"},closed={code:FIRST})
+        call.assert_called_once_with(None,"rae"+code,"2024-03-28")
+
     def test_a_failed_tape_is_retried_after_sources_recover(self):
         # Real consecutive A-share sessions. Let the normal vendor parser, byte
         # packing, checkpoint and decoding paths handle both names.

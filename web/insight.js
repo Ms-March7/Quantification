@@ -102,6 +102,7 @@ export function timeline(host,rows,opts){
       return {x:x(i),svg,html:`<strong>${date(r.date)}</strong>${opts.tip(r)}`}
     }
     return plot(el,w,h,art,{desc:opts.label,count,left:x(0),right:x(count-1),cursor,keyAt:i=>rows[i].date,
-      onHover:i=>opts.hover?.(rows[i]),onLeave:()=>opts.hover?.(null)})
+      select:opts.selected?rows.findIndex(r=>r.date===opts.selected):-1,
+      onPick:i=>opts.pick?.(rows[i]),onHover:i=>opts.hover?.(rows[i]),onLeave:()=>opts.hover?.(null)})
   })
 }

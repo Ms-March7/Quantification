@@ -56,6 +56,42 @@ class DirectoryChecks(unittest.TestCase):
             self.assertEqual(fundroom.changes(), {"stamp": "b", "values": {}})
             reader.assert_called_once()
 
+    def test_fund_pages_keep_valid_matches_and_retry_only_the_missing_page(self):
+        row = ["样例", "混合型", "HH", 1.15, 1.28, None, "2026-12-28", False]
+        doc = dict(otc={"000001":row,"000002":row}, lof={"161725":row}, fetched="a", supplement=True)
+        calls = {1:0,2:0}
+
+        def read(url, *args, **kwargs):
+            page = 2 if "&pi=2&" in url else 1
+            calls[page] += 1
+            if page == 1 and calls[page] == 1:
+                raise LookupError("timeout")
+            codes = ["161725"] if page == 2 else ["000001","000002"]
+            data = json.dumps([c+",样例,HH,2026-12-28,1.15,1.28,-1.20" for c in codes])
+            return "var rankData={datas:"+data+",allRecords:3,pageIndex:"+str(page)+",allPages:2};"
+
+        with patch.object(fundroom._catalog,"get",return_value=doc), \
+             patch.object(fundroom,"_changes",fundroom.Snapshots(5,60,90)), \
+             patch.object(fundroom,"RANK_SIZE",2),patch.object(fundroom,"read",side_effect=read):
+            part = fundroom.changes()
+            self.assertTrue(part["incomplete"])
+            self.assertEqual(part["values"],{"161725":-1.2})
+            both = fundroom.changes()
+            self.assertFalse(both["incomplete"])
+            self.assertEqual(set(both["values"]),{"000001","000002","161725"})
+            self.assertEqual(calls,{1:2,2:1})
+            self.assertIsNone(row[5])
+
+    def test_rank_pages_reject_truncated_misnumbered_or_duplicate_content(self):
+        source = 'var rankData={datas:["000001,foo","000002,bar"],allRecords:3,pageIndex:1,allPages:2};'
+        with patch.object(fundroom, "_changes", fundroom.Snapshots(5,60,90)), \
+             patch.object(fundroom, "RANK_SIZE", 2), patch.object(fundroom, "read") as reader:
+            for a,b in (("000002","000001"), ("000001","000003"), ('"000001,foo",',''),
+                        ("pageIndex:1","pageIndex:2"),("allPages:2","allPages:3")):
+                reader.return_value = source.replace(a,b)
+                with self.assertRaises(LookupError):
+                    fundroom._rank_page({},"a",1)
+
     def test_empty_money_rank_does_not_replace_floating_nav(self):
         names = {"007869": ("浮动示例", "货币型-浮动净值", "F")}
         nav = {"007869": ("浮动示例", "F", 113.7444, 113.7444, 0, "2026-12-28")}

@@ -27,32 +27,51 @@ INVALID = "龙虎榜数据格式有变，请稍后重试"
 UNAVAILABLE = "龙虎榜数据源暂时不可用，请稍后重试"
 _calendars, _boards = OrderedDict(), OrderedDict()
 _lock = Lock()
+_loads = [Lock() for _ in range(8)]
 
 
-def _cached(cache, key, load, *, limit, ttl):
-    # Most navigation is in-page. Keep only a few recent responses in process.
+def _regressed(before, after):
+    """A transient empty or narrower release must not erase a same-day snapshot."""
+    if not before.get("rows"):
+        return False
+    if not after.get("rows") or after.get("missing") and not before.get("missing"):
+        return True
+    if after.get("incomplete", 0) and not before.get("incomplete") and len(after["rows"]) <= len(before["rows"]):
+        return True
+    return any(n and not after.get("markets", {}).get(k) for k, n in before.get("markets", {}).items())
+
+
+def _cached(cache, key, load, *, limit, ttl, refresh=False):
+    # Coalesce parallel page loads. Even explicit refreshes share a short cooldown.
+    with _loads[hash(key) % len(_loads)]:
+        return _read_cache(cache, key, load, limit, ttl, refresh)
+
+
+def _read_cache(cache, key, load, limit, ttl, refresh):
     with _lock:
         saved = cache.get(key)
-        if saved and cache is _boards and saved[1].get("missing"):
-            ttl = 60
+        if saved and cache is _boards and (saved[1].get("missing") or saved[1].get("incomplete")):
+            ttl = min(ttl, 60)
+        if refresh or saved and saved[2]:
+            ttl = min(ttl, 15)
         if saved and time.monotonic() - saved[0] < ttl:
             cache.move_to_end(key)
-            return saved[1], False
+            return saved[1], saved[2]
+    stale = False
     try:
         value = load()
+        if saved and cache is _boards and _regressed(saved[1], value):
+            value, stale = saved[1], True
     except LookupError:
-        if saved:
-            return saved[1], True
-        raise
-    if (saved and cache is _boards and value.get("missing")
-            and saved[1].get("rows") and not saved[1].get("missing")):
-        return saved[1], True
+        if not saved:
+            raise
+        value, stale = saved[1], True
     with _lock:
-        cache[key] = (time.monotonic(), value)
+        cache[key] = (time.monotonic(), value, stale)
         cache.move_to_end(key)
         if len(cache) > limit:
             cache.popitem(last=False)
-    return value, False
+    return value, stale
 
 
 def _request(report, columns, condition, size, page, sort):
@@ -91,7 +110,7 @@ def _stamp(row):
 
 def _dates(code):
     # The date column alone is small, and reflects actual releases including holidays.
-    where = f'(SECURITY_CODE="{code}")' if code else ""
+    where = '(SECURITY_TYPE_CODE="058001001")' + (f'(SECURITY_CODE="{code}")' if code else "")
     rows, _ = _request(DETAIL, "TRADE_DATE", where, 12 if code else 500, 1, "TRADE_DATE")
     dates = sorted({_stamp(r) for r in rows}, reverse=True)
     if not code and not dates:
@@ -225,7 +244,9 @@ def _combine(day, details, buys, sells):
     rows = list(grouped.values())
     branches, excluded = _branches(rows)
     incomplete = sum(any(r[side] is not None and not r[side + "ers"] for side in ("buy", "sell")) for r in rows)
-    return dict(day=day, rows=rows, branches=branches, excluded=excluded, incomplete=incomplete, missing=[],
+    markets = {market: len({r["code"] for r in rows if r["market"] == market}) for market in ("SH", "SZ", "BJ")}
+    return dict(day=day, rows=rows, branches=branches, markets=markets, excluded=excluded,
+                incomplete=incomplete, missing=[],
                 fetched=quotes.now().isoformat(timespec="seconds"), source=SOURCE)
 
 
@@ -247,7 +268,7 @@ def _load(day):
     return result
 
 
-def board(day="", code=""):
+def board(day="", code="", *, refresh=False):
     """Return a complete date's board. A direct stock link selects its last disclosure."""
     if not isinstance(code, str) or (code and not re.fullmatch(r"[0-9]{6}", code)):
         raise ValueError("请输入六位 A 股代码")
@@ -262,16 +283,16 @@ def board(day="", code=""):
         if day > today:
             raise ValueError("交易日不能晚于今天")
     try:
-        dates, stale = _cached(_calendars, "", lambda: _dates(""), limit=48, ttl=120)
+        dates, stale = _cached(_calendars, "", lambda: _dates(""), limit=48, ttl=120, refresh=refresh)
     except LookupError:
         if not day:
             raise
         dates, stale = [], True
     if code and not day:
-        history, old = _cached(_calendars, code, lambda: _dates(code), limit=48, ttl=120)
+        history, old = _cached(_calendars, code, lambda: _dates(code), limit=48, ttl=120, refresh=refresh)
         stale = stale or old
         day = history[0] if history else ""
     day = day or dates[0]
     ttl = 120 if not dates or day >= dates[0] else 6 * 3600
-    data, previous = _cached(_boards, day, lambda: _load(day), limit=7, ttl=ttl)
+    data, previous = _cached(_boards, day, lambda: _load(day), limit=7, ttl=ttl, refresh=refresh)
     return dict(data, dates=dates, today=today, stale=previous or stale, focus=code)

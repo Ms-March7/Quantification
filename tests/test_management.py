@@ -221,6 +221,16 @@ class ManagementTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 preferences.validate(dict(body,grid=dict(body["grid"],**{key:value})))
 
+    def test_optional_price_scale_is_backward_compatible_and_bounded(self):
+        body=example()
+        self.assertEqual(preferences.validate(body),body)
+        chart=body["charts"]["day"]
+        chart["logPrice"]=True
+        self.assertEqual(preferences.validate(body),body)
+        chart["logPrice"]="true"
+        with self.assertRaises(ValueError):
+            preferences.validate(body)
+
     def test_strategy_expansion_survives_backup_and_respects_market_limits(self):
         body=example()
         chart=body["charts"]["day"]

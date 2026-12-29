@@ -384,7 +384,10 @@ def compact(db,inputs,cal,members,roster,report,stop,previous=None):
             if hit:
                 cache.put(db,"p"+code,cache.retain_stock(hit[0],old,cal))
                 stats.update(cache.read(previous,"audit:"+code) or {})
-                stats["preserved"] = 1
+                if cal["region"]=="hk" and quote and quote.get("closed"):
+                    stats["closedListing"] = 1
+                else:
+                    stats["preserved"] = 1
                 if cal["region"]=="cn":
                     for prefix in ("tail:","change:"):
                         saved = cache.read(previous,prefix+code)

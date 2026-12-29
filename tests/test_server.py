@@ -292,6 +292,16 @@ class LocalServiceTest(unittest.TestCase):
             self.assertEqual(self.req("/api/storage",{"action":"historyStart"},headers=origin)["phase"],"checking")
             start.assert_called_once_with()
 
+    def test_distribution_sync_is_a_specific_local_post(self):
+        origin={"Origin":f"http://127.0.0.1:{self.http.server_port}"}
+        req={"action":"syncDistributions"}
+        with patch("app.sync_distributions",return_value={"rights":{"ready":True}}) as sync:
+            self.req("/api/storage",req,status=403)
+            self.req("/api/storage",dict(req,end="2030-01-01"),headers=origin,status=400)
+            sync.assert_not_called()
+            self.assertTrue(self.req("/api/storage",req,headers=origin)["rights"]["ready"])
+            sync.assert_called_once_with()
+
     def test_repeat_launch_uses_one_service(self):
         port=self.http.server_port
         with self.assertRaises(OSError):
@@ -306,8 +316,10 @@ class LocalServiceTest(unittest.TestCase):
             launch.assert_called_once_with(f"http://127.0.0.1:{port}/")
         self.assertEqual(self.req("/api/ready")["app"],APP)
 
-    def test_upgrade_keeps_legacy_session_and_respects_a_pinned_port(self):
-        for previous in ("Guanlan/1","Guanlan/2","Guanlan/3","Guanlan/4","Guanlan/5"):
+    @patch("app.remember_port")
+    @patch("app.desktop_ports",return_value=app.DESKTOP_PORTS)
+    def test_upgrade_keeps_legacy_session_and_respects_a_pinned_port(self, ports, save):
+        for previous in ("Guanlan/1","Guanlan/2","Guanlan/3","Guanlan/4","Guanlan/5","Guanlan/6"):
             with patch("sys.argv",["app.py","--view","factors","--open"]), \
                     patch("app.webbrowser.open") as launch,patch("app.LocalHTTP",side_effect=OSError) as bind, \
                     patch("app.running_version",side_effect=[previous,Handler.server_version]):
@@ -339,12 +351,21 @@ class LocalServiceTest(unittest.TestCase):
                 method.assert_called_once_with(*args)
                 method.side_effect=LookupError("service unavailable")
                 self.req(path,status=502)
-        for path in ("fund-changes?kind=lof","funds?kind=x","fund-history?code=001","stock-tree?code=002",
+        with patch("research.seats.board", return_value={"rows":[]}) as lookup:
+            self.req("/api/seats?date=2026-12-29&code=603986&refresh=1")
+            lookup.assert_called_once_with("2026-12-29","603986",refresh=True)
+        with patch("research.capital.history", return_value={"rows":[]}) as lookup:
+            self.req("/api/capital-flow?code=603986&series=trades&refresh=1")
+            lookup.assert_called_once_with("603986",series="trades",refresh=True)
+        for path in ("seats?refresh=2","capital-flow?code=603986&series=made-up",
+                     "capital-flow?code=603986&refresh=0","fund-changes?kind=lof","funds?kind=x","fund-history?code=001","stock-tree?code=002",
                      "capital-flow?code=159516","seats?date=2026-02-31",
                      "funds?kind=otc&kind=lof","capital-flow?code=603986&url=example.org"):
             self.req("/api/"+path,status=400)
 
-    def test_three_desktop_versions_can_coexist(self):
+    @patch("app.remember_port")
+    @patch("app.desktop_ports",return_value=app.DESKTOP_PORTS)
+    def test_three_desktop_versions_can_coexist(self, ports, save):
         with patch("sys.argv",["app.py","--view","flow","--open"]), \
                 patch("app.webbrowser.open") as launch,patch("app.LocalHTTP",side_effect=OSError) as bind, \
                 patch("app.running_version",side_effect=["Guanlan/1","Guanlan/5",Handler.server_version]):
@@ -365,6 +386,17 @@ class LocalServiceTest(unittest.TestCase):
         with patch("app.hk_rank",side_effect=OSError("offline")):
             self.req("/api/hk-rank?codes=00700",status=502)
         self.req("/api/hk-rank?codes=600000",status=400)
+
+    def test_stock_and_fund_history_options(self):
+        with patch("app.tape",return_value={"rows":[]}) as chart:
+            self.req("/api/tape?code=00700&period=month&basis=qfq&history=all")
+            chart.assert_called_once_with("00700","month","qfq",full=True)
+            self.req("/api/tape?code=510300&period=day")
+            chart.assert_called_with("510300","day","raw",full=False)
+            self.req("/api/tape?code=510300&period=m5&history=all",status=400)
+            self.req("/api/tape?code=600519&period=day&history=200",status=400)
+            self.req("/api/tape?code=600519&period=day&history=all&history=all",status=400)
+            self.assertEqual(chart.call_count,2)
 
     def test_index_company_and_selection_routes(self):
         catalog=self.req("/api/info")["benchmarks"]
@@ -439,6 +471,19 @@ class LocalServiceTest(unittest.TestCase):
             self.assertGreater(len(self.req(url)),100)
         self.req("/data/market.sqlite3",status=404)
         self.assertEqual(self.req("/api/ready"),{"app":APP,"end":ASOF})
+
+    def test_storage_distinguishes_published_dates_from_newer_sync_targets(self):
+        progress = {"through":"2026-12-24","ready":True,"partial":True,"pendingEnd":"2026-12-29",
+                    "external":True,"total":5,"coverage":{"tapes":4,"traded":3},"signals":["hidden"]}
+        with patch("app.breadth_sync.update.state",return_value=progress), \
+             patch("app.fundamentals.update.status",return_value={"ready":True,"end":"2026-12-25","caps":7}):
+            status = self.req("/api/storage")["datasets"]
+        self.assertEqual(status["sample"]["end"],"2026-12-25")
+        self.assertEqual(status["hk"]["through"],"2026-12-24")
+        self.assertEqual(status["hk"]["pendingEnd"],"2026-12-29")
+        self.assertEqual(status["cn"]["tapes"],4)
+        self.assertEqual(status["cn"]["traded"],3)
+        self.assertNotIn("signals",status["hk"])
 
     def test_management_actions_require_local_origin_and_explicit_routes(self):
         info=self.req("/api/storage")

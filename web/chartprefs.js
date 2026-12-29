@@ -25,6 +25,7 @@ export function profile(scope,p={},fund=false){
     main:Object.hasOwn(mainChoices,source.main)?source.main:scope==='replay'?'strategy':'ma',
     style:fund==='close-index'?'close':Object.hasOwn(styles,source.style)?source.style:'solid',
     size:Object.hasOwn(sizes,source.size)?source.size:'normal',
+    ...(source.logPrice===true&&['day','week','month','replay'].includes(scope)?{logPrice:true}:{}),
     signals:typeof source.signals==='boolean'?source.signals:scope==='replay',
     model:typeof source.model==='string'&&Object.hasOwn(S.info?.trends||{},source.model)?source.model:'',
     lengths,hidden:Array.isArray(source.hidden)?lengths.filter(n=>source.hidden.includes(n)):[],panels}
@@ -165,6 +166,7 @@ export function chartSettings({scope,view,cfg,fund=false,hk=false,panelsFirst=fa
        <div class="pref-pair"><label>主图指标<select name="main">${opts(main,draft.main)}</select></label>
        ${allowedBasis(scope,fund)?'<label>价格口径<select name="basis">'+opts(bases,basis)+'</select></label>':''}</div>
        <div id="periodEditor"></div>
+       ${['day','week','month','replay'].includes(scope)?`<label class="toggle-row" title="适合查看长周期。出现非正数时自动使用线性坐标。">对数坐标 · 等幅涨跌等高<input type="checkbox" name="logPrice" ${draft.logPrice?'checked':''}></label>`:''}
        ${allowedBasis(scope,fund)&&!hk?`<label class="toggle-row">分红与除权标记<input type="checkbox" name="marks" ${marks?'checked':''}></label>`:''}
        ${daily||replay?`<label class="toggle-row">G / S 趋势标记<input type="checkbox" name="signals" ${draft.signals?'checked':''}></label>`:''}
        ${daily?`<label class="study-model">信号模型<select name="model">${modelOptions({'':'跟随策略库',...S.info.trends},draft.model)}</select></label>`:''}
@@ -249,6 +251,7 @@ export function chartSettings({scope,view,cfg,fund=false,hk=false,panelsFirst=fa
         draft.style=fields.style?.value||'close';draft.main=fields.main.value
         if(cap&&+fields.count.value!==count)draft.count=+fields.count.value===cap?0:+fields.count.value
         if(allowedBasis(scope,fund))setPriceView(fields.basis.value,fields.marks?.checked??S.marks)
+        if(fields.logPrice)draft.logPrice=fields.logPrice.checked
         if(daily||replay)draft.signals=fields.signals.checked
         if(daily)draft.model=fields.model.value
       }

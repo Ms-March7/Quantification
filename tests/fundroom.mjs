@@ -1,13 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {applyFundChanges,applyShareHistory,curve,fundRows,interval,premium} from '../web/fundroom.js'
-import {flows,matchFlow,splitOrders} from '../web/capital.js'
+import {applyFundChanges,applyShareHistory,curve,fundRows,interval,premium,navCoverage} from '../web/fundroom.js'
+import {flows,matchFlow,splitOrders,observationSpans,activePeriod} from '../web/capital.js'
 import {sample,unitPct} from '../web/insight.js'
 import {savedPage} from '../web/layout.js'
 import {universe} from '../web/library.js'
 import {sessionRange} from '../web/indexboard.js'
 import {lookUp,makeCompanies} from '../web/markettools.js'
-import {quickResults} from '../web/quickfind.js'
+import {quickResults,directoryTargets} from '../web/quickfind.js'
 
 test('fund code aliases retain separate types, units, managers and NAV dates',()=>{
   const map={
@@ -21,6 +21,14 @@ test('fund code aliases retain separate types, units, managers and NAV dates',()
   assert.equal(funds.find(r=>r.code==='000001').category,'混合')
   assert.equal(listed.change,null)
   assert.equal(funds.find(r=>r.code==='000198').money,true)
+})
+
+test('fund cutoff counts disclosed NAVs instead of marking the entire list as freshly updated',()=>{
+  const base={day:'2026-12-28',nav:1.15},fresh={day:'2026-12-29',nav:1.14}
+  const rows=[base,fresh,{...fresh,money:true},base,{...fresh,nav:null},{day:null,nav:2}]
+  assert.deepEqual(navCoverage(rows),{latest:fresh.day,common:base.day,total:3,updated:1})
+  assert.equal(navCoverage([fresh,base]).common,fresh.day)
+  assert.deepEqual(navCoverage([]),{latest:'',common:'',total:0,updated:0})
 })
 
 test('a late change packet cannot cross snapshots or overwrite yields and current returns',()=>{
@@ -89,6 +97,29 @@ test('pixel sampling keeps both extrema and the endpoints in time order',()=>{
   assert.ok(compact.every((r,i)=>!i||r.x>compact[i-1].x))
 })
 
+test('flow periods offer actual coverage and never invent the rest of a 120 day window',()=>{
+  assert.deepEqual(observationSpans(4),[4])
+  assert.deepEqual(observationSpans(10),[5,10])
+  assert.deepEqual(observationSpans(106),[5,10,20,60,106])
+  assert.equal(activePeriod(106,120),106)
+  assert.equal(activePeriod(120,60),60)
+  assert.equal(activePeriod(9,20),9)
+  assert.deepEqual(splitOrders({huge:500,large:-500,medium:60,small:200},true).map(x=>x.label),['特大单','大单','小单','散单'])
+})
+test('cold lookups load only the needed directory and keep fund, stock and LOF routes distinct',()=>{
+  assert.deepEqual(directoryTargets('000001',[{code:'000001'}]),['otc'])
+  assert.deepEqual(directoryTargets('161725',[{code:'161725',lof:true}]),['lof'])
+  assert.deepEqual(directoryTargets('基金 白酒',[]),['otc','lof'])
+  assert.deepEqual(directoryTargets('上证',[]),[])
+  assert.deepEqual(directoryTargets('603986',[{code:'603986'}]),[])
+  assert.deepEqual(directoryTargets('000198',[{code:'000198',unconfirmed:true}]),['otc'])
+  const many=Array.from({length:200},(_,i)=>['0'+String(i).padStart(5,'0'),['白酒混合基金'+i,'混合型','BJ']])
+  many.push(['018900',['白酒','指数型','BJ']])
+  const rows=fundRows(Object.fromEntries(many))
+  const result=quickResults('场外 白酒',{},[],[],{},()=>rows)
+  assert.equal(result.length,12)
+  assert.equal(result[0].name,'白酒')
+})
 test('flow periods never silently shorten and order bars share one absolute scale',()=>{
   const rows=[{main:4},{main:21},{main:-10}]
   assert.equal(flows(rows,2),11)
@@ -113,6 +144,25 @@ test('search separates listed LOF and ETF; cycle comes from a reviewed table',()
   assert.equal(savedPage('#funds/otc/../000001'),'')
 })
 
+test('fund marks, listings, index and company codes cannot be mistaken for a synthetic stock',()=>{
+  const otc=fundRows({'000198':['天弘余额宝货币','货币型','THYEB'],'000001':['华夏成长混合','混合型','HXCZ']})
+  const lof=fundRows({'161725':['招商中证白酒指数A','指数型','ZSZZBJ',null,null,null,null,false,'白酒LOF']})
+  const directory=kind=>kind==='lof'?lof:otc
+  const find=(term,quotes=[],prefer=false)=>quickResults(term,{},quotes,[],{},directory,prefer)
+  const fallback=lookUp('000198',[])
+  assert.equal(fallback[0].unconfirmed,true)
+  assert.deepEqual(find('000198',fallback).map(x=>x.key),['funds/otc/000198'])
+  assert.equal(find('基金　ＴＨＹｅｂ')[0].key,'funds/otc/000198')
+  assert.equal(find('净值 余额宝')[0].kind,'场外基金')
+  assert.deepEqual(find('场外 白酒'),[])
+  assert.equal(find('LOF: 白酒')[0].key,'funds/lof/161725')
+  assert.equal(find('基金161725')[0].kind,'LOF净值')
+  const quotes=[{name:'平安银行',code:'000001',rank:0},{name:'上证指数',code:'sh000001',rank:1,index:true}]
+  assert.deepEqual(find('000001',quotes).map(x=>x.action),['openResult','route','openIndex'])
+  assert.equal(find('000001',quotes,true)[0].name,'华夏成长混合')
+  assert.equal(find('基金 000001',quotes).length,1)
+  assert.equal(find('000199',lookUp('000199',[]))[0].action,'openResult')
+})
 test('index range markers require a reliable bounded high and low',()=>{
   const tick={low:12,high:20,last:14}
   assert.equal(sessionRange(tick),25)

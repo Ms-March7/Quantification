@@ -52,7 +52,7 @@ def download(feed, key, through):
     return {"end":through,"data":sorted(series.items())}
 
 
-def collect(db, feed, members, listed, through, report, stop, *, removed=None, signals=()):
+def collect(db, feed, members, listed, through, report, stop, *, removed=None, signals=(), closed=None):
     all_keys = list(tasks(members,listed,through,removed,signals=signals))
     present = {k for k, in db.execute("SELECT key FROM items WHERE key GLOB 'r[atfd][be]*'")}
     old = cache.read(db,"ratios") or {}
@@ -66,7 +66,20 @@ def collect(db, feed, members, listed, through, report, stop, *, removed=None, s
     # Successful rows have their own cutoff even if the process stops between
     # a batch commit and its progress callback.
     force = set(old.get("retry",())) if old.get("end")==through else set()
-    previous = {key for key in check if key in present and cache.read(db,key).get("end")!=through}
+    previous = set()
+    for key in check:
+        if key not in present:
+            continue
+        entry = cache.read(db,key)
+        if entry.get("end")==through:
+            continue
+        code = key[3:]
+        if closed and code in closed and entry.get("end","") >= (removed or {}).get(code,"9999"):
+            # Never freeze a missing ratio, an earlier request failure or a pending repair.
+            if (key not in old.get("pending",()) and key not in old.get("retry",())
+                    and any(v is not None and d<=closed[code] for d,v in entry.get("data",()))):
+                continue
+        previous.add(key)
     previous.update(force & present)
     previous.intersection_update(all_keys)
     missing = [k for k in all_keys if k not in present or k in previous]

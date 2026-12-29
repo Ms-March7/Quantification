@@ -5,7 +5,7 @@ import {readPoll} from './watchgrid.js'
 import {starButton} from './stars.js'
 import {fundRecords,chipReports,policy,companies,reviewed} from './disclosures.js'
 import {broadUniverse,burstHistory,flowLimit,flowStatus,isBurst,mergePulse,monitorStats,parseFlows,
-  completedPulse,pulseCandidates,pulseClock,pulseInterval,pulseSeries,rankSignals,readBatches,signalOf} from './fundflow.js'
+  completedPulse,pulseCandidates,pulseClock,pulseCoverage,pulseDue,pulseInterval,pulseSeries,rankSignals,readBatches,signalOf} from './fundflow.js'
 
 const core=Object.keys(fundRecords).sort((a,b)=>fundRecords[a].order-fundRecords[b].order)
 const themes=['159516','588170','159995']
@@ -37,7 +37,7 @@ function explain(){
     <p>横轴按上午和下午分别排列，午休处断开。灰色竖条表示已过时段的数据缺失，不按零处理。悬停预览，点击固定时段。可用左右方向键逐段查看，Home / End 跳至首尾，Esc 回到放量峰值。</p>
     <h3>累计放量</h3>
     <p>当日开盘至最近完整时段的累计成交额至少 1 亿元，且达到前 4 个交易日同期中位数的 2 倍，至少 2 个对照日。当日任意单段或累计达标就进入全天放量列表，每只只计一次。累计放量数只统计最新时段仍达标的 ETF。按累计或单段超出中位数的最大金额排序。</p>
-    <p>先查报价，累计成交不足 5,000 万元的 ETF 暂不逐只核对分时。切换到对应页或点选即可查看。表中「—」表示尚无可比数据。指数成交额、跟踪 ETF 成交额分开统计。</p>
+    <p>先查报价，累计成交不足 5,000 万元的 ETF 暂不逐只核对分时。切换到对应页或点选即可查看。逐段核对已结束的时段，缺失时段会重查，历史样本不足的时段不判定放量。榜单保留已核实的异动，缺段时仍可能有遗漏。指数成交额、跟踪 ETF 成交额分开统计。</p>
     <h3>交易所份额</h3>
     <p>取相邻交易日披露份额之差，5 日变化取首尾差。拆分、合并、转托管等也可能改变场内份额。日期缺失不补零。份额变化、盘中累计申赎和二级市场成交额分别展示。</p>
     <p>${ext(marketURL('5'),'上交所基金规模')}　${ext(marketURL('1'),'深交所基金规模')}</p>
@@ -298,15 +298,16 @@ function metrics(rows,stats,expected,isFlow){
 const watchColumns={fund:'基金 / 代码',change:'涨跌幅',amount:'成交额',pace:'累计倍数',hitCount:'放量时段',multiple:'最近 5 分',delta:'份额日增减'}
 const pageSize=10
 
-function watchMetrics(rows,day,group){
-  const {count,amount,time,bursts,comparable}=monitorStats(rows,null,day)
+function watchMetrics(rows,day,group,through){
+  const {count,amount,time,bursts,comparable}=monitorStats(rows,null,day,through)
   const hot=rows.filter(r=>r.strength>0),lasting=hot.filter(r=>r.sustained&&r.slot.time===time)
   const any=rows.some(r=>r.hitCount!=null||r.pace!=null)
-  const number=n=>any?n+' 只':'—'
+  const pending=rows.filter(r=>r.day===day&&r.amount>=5e7&&!r.coverage.complete).length
+  const cumulative=rows.some(r=>r.slot?.time===time&&r.pace!=null)
   return `<div class="nt-metrics">
     ${stat((group?esc(group.name):'宽基')+' ETF 成交额',cash(amount),short(day)+' · 覆盖 '+count+' / '+rows.length+' 只')}
-    ${stat('全天放量',btn('events','',number(hot.length),'link','title="查看全天放量记录"'),'单段或累计达标')}
-    ${stat('当前累计放量',number(lasting.length),'累计 ≥ 1 亿且 ≥ 2 倍')}
+    ${stat('全天放量',btn('events','',any?hot.length+' 只':'—','link','title="查看全天放量记录"'),pending?pending+' 只尚未核全':'单段或累计达标')}
+    ${stat('当前累计放量',cumulative?lasting.length+' 只':'—','累计 ≥ 1 亿且 ≥ 2 倍')}
     ${stat('最近 5 分钟',comparable?bursts.length+' 只':'—',time?'截至 '+time:'等待同段数据')}
   </div>`
 }
@@ -345,6 +346,8 @@ function watchRow(r,selected,stats,expected,group){
   const same=r.pulseDay===stats.day,latest=same&&t?.time===stats.time
   const label=issue||r.day&&r.day!==stats.day&&short(r.day)
   const {peak,surge}=r,lag=t&&!latest?(same?'':short(r.pulseDay)+' ')+t.time:''
+  const partial=r.coverage.missing||r.coverage.short
+  const absent=partial&&r.amount>=5e7?(r.coverage.missing?'待补时段':'样本不足'):''
   const age=r.share?.date&&r.share.date!==expected?short(r.share.date):''
   const ref=r.pace>0?`截至 ${t.time} · ${t.n} 日同期中位数 ${cash(t.total/r.pace)}元`:'暂无累计对照'
   return `<tr data-pick="${k}" class="${k===selected?'chosen':''}">
@@ -354,8 +357,9 @@ function watchRow(r,selected,stats,expected,group){
     <td title="${num(r.amount,0)} 元">${cash(r.amount)}</td>
     <td class="nt-ratio" title="${ref}"><span class="${r.sustained?'nt-hot':''}">${times(r.pace)}</span>${lag&&same?' <small>'+lag+'</small>':''}</td>
     <td title="${peak?'最大放量时段 '+peak.time+' · '+cash(peak.amount)+'元 · '+times(peak.multiple):surge?surge.time+' 累计达标 · '+cash(surge.total)+'元 · '+times(surge.pace):''}">
-      ${peak?btn('point',k,`<b class="nt-peak">${r.hitCount} 段</b><small>${pulseInterval(peak.time)}</small>`,'nt-at',`data-t="${peak.time}" data-mode="pulse"`):
-        surge?btn('point',k,`<b class="nt-peak">累计达标</b><small>截至 ${surge.time}</small>`,'nt-at',`data-t="${surge.time}" data-mode="cumulative"`):r.hitCount==null?'—':'0 段'}</td>
+      ${peak?btn('point',k,`<b class="nt-peak">${partial?'≥ ':''}${r.hitCount} 段</b><small>${pulseInterval(peak.time)}</small>`,'nt-at',`data-t="${peak.time}" data-mode="pulse"`):
+        surge?btn('point',k,`<b class="nt-peak">累计达标</b><small>截至 ${surge.time}</small>`,'nt-at',`data-t="${surge.time}" data-mode="cumulative"`):
+          absent?'<small>'+absent+'</small>':r.hitCount==null?'—':'0 段'}</td>
     <td class="nt-more-col" title="${t?date(r.pulseDay)+' '+t.time+' · '+t.n+' 日同段中位数 '+cash(t.baseline):'暂无分时'}">
       <span class="${latest&&isBurst(t)?'nt-peak':''}">${times(r.multiple)}</span><small>${lag||cash(r.minute)}</small></td>
     <td title="${date(r.share?.date)} · 单位为份">${colour(r.delta,size(r.delta,true))}${age?'<small>'+age+'</small>':''}</td></tr>`
@@ -390,10 +394,16 @@ function tableRow(r,selected,stats,expected){
 }
 
 function infoRows(codes,store){
+  const day=codes.reduce((value,k)=>{
+    const stamp=store.books.get(k)?.quote_at?.slice(0,10)||''
+    return stamp>value?stamp:value
+  },'')
+  const through=pulseClock(store.packet?.received,day)
   return codes.map(code=>{
     const book=store.books.get(code),pulse=store.pulse?.table[code],entry=store.shares?.table[code]
-    const history=entry?.rows||[],share=history[0],slots=completedPulse(pulse,store.packet?.received),slot=slots.at(-1)
+    const history=entry?.rows||[],share=history[0],slots=completedPulse(pulse,store.packet?.received,day),slot=slots.at(-1)
     return {code,book,change:ratio(book?.last,book?.prev),amount:book?.amount,day:book?.quote_at?.slice(0,10)||'',
+      coverage:pulseCoverage(pulse,day,through),
       history,share,delta:share?.delta,five:entry?.five,pulseDay:pulse?.date,slots,slot,minute:slot?.amount,
       multiple:slot?.multiple,raw:store.raw?.get(code)}
   })
@@ -611,12 +621,14 @@ export function renderNational(path,focus){
   function refresh(){
     if(!active())return
     const {records,base,sorted,day:quoteDay}=view(),expected=store.shares?.expected
-    const stats=monitorStats(records,expected,quoteDay),trading=!!store.packet?.trading
+    const through=pulseClock(store.packet?.received,quoteDay)
+    const stats=monitorStats(records,expected,quoteDay,through),trading=!!store.packet?.trading
     const overview=scope==='known'?filterList(base):base
     const pages=Math.max(1,Math.ceil(sorted.length/pageSize))
     if(reveal){
       const index=sorted.findIndex(r=>r.code===selected)
       if(index>=0)page=Math.floor(index/pageSize)
+      if(store.pulse&&!pending.has('p')&&!pending.has('q'))reveal=false
     }
     page=Math.min(pages-1,Math.max(0,page))
     const targets=flow?sorted:sorted.slice(page*pageSize,(page+1)*pageSize)
@@ -634,7 +646,7 @@ export function renderNational(path,focus){
     toggle.innerHTML=icon(settings.auto?'pause':'play',15)
     toggle.title=settings.auto?'暂停本页刷新':'继续本页刷新'
     toggle.setAttribute('aria-label',toggle.title)
-    place('#ntStats',flow?metrics(records,stats,expected,flow):watchMetrics(overview,quoteDay,group))
+    place('#ntStats',flow?metrics(records,stats,expected,flow):watchMetrics(overview,quoteDay,group,through))
     if(!flow){
       place('#ntLead',focusNote(overview[0],group,universe,tape,store.index,quoteDay,pending.has('p')||pending.has('q')||pending.has('index')))
       const counts={all:base.length,hot:base.filter(x=>x.strength>0).length,known:base.filter(x=>fundRecords[x.code]).length}
@@ -675,13 +687,22 @@ export function renderNational(path,focus){
       else if(stats.reports<all.length)coverage.push('当期份额 '+stats.reports+'/'+all.length)
     }else{
       const candidates=overview.filter(r=>r.day===quoteDay&&r.amount>=5e7)
-      const checked=candidates.filter(r=>r.hitCount!=null||r.pace!=null)
-      if(pending.has('p')&&candidates.length>checked.length)status.textContent=`分时核对 ${checked.length} / ${candidates.length} · ${state}`
-      coverage.push(`成交额达 5,000 万元 ${candidates.length} 只 · 分时已核对 ${checked.length} 只${pending.has('p')?'，核对中…':''}`)
+      const checked=candidates.filter(r=>r.coverage.complete).length
+      const gaps=candidates.filter(r=>r.coverage.missing).length
+      const weak=candidates.filter(r=>r.coverage.short&&!r.coverage.missing).length
+      coverage.push(`腾讯分时 ${short(quoteDay)} ${through||'等待首段'} · 成交达 5,000 万元 ${candidates.length} 只`)
+      if(through){
+        coverage.push(`逐段核全 ${checked} 只`)
+        if(gaps)coverage.push((pending.has('p')?'核对中 ':'缺段 ')+gaps+' 只')
+        if(weak)coverage.push('样本不足 '+weak+' 只')
+      }
       if(!scanAt||pending.has('q')&&fullScanDue())coverage.push('扫描宽基行情…')
-      else coverage.push('全表扫描 '+scanDate.slice(11,19))
+      else coverage.push('上次扫描 '+short(scanDate)+' '+scanDate.slice(11,19))
     }
-    if(failures.size)coverage.push('部分数据暂缺，可刷新重试')
+    if(failures.size){
+      const types={q:'报价',p:'分时',s:'份额',ref:'参考净值',file:'申赎'}
+      coverage.push('部分'+[...failures].map(k=>types[k]||'数据').join('、')+'暂缺，可刷新重试')
+    }
     place('#ntCoverage',esc(coverage.join(' · ')))
     const peer=category(selected),members=peer?.members
     const peers=!flow&&peer?records.filter(x=>members.includes(x.code)&&x.day===quoteDay&&Number.isFinite(x.amount)):[]
@@ -787,7 +808,7 @@ export function renderNational(path,focus){
       await readBatches(codes,64,read,receive,available,2)
       // Retry a partial outage once. A total failure waits for the next scheduled refresh.
       if(missed.size&&missed.size<codes.length)await readBatches([...missed],48,read,receive,available)
-      if(sweep&&available()){
+      if(sweep&&available()&&missed.size<codes.length){
         scanAt=Date.now()
         scanDate=store.packet?.received||''
       }
@@ -805,11 +826,7 @@ export function renderNational(path,focus){
       if(!day)return
       const available=running(),end=pulseClock(store.packet?.received,day)
       const wanted=[...new Set([selected,...pulseCandidates(records,day),...core,...visible])]
-      const due=k=>{
-        const before=store.pulse?.table[k]
-        if(before?.date===day&&before.rows.at(-1)?.time>=end&&lastPulse.has(k))return false
-        return Date.now()-(lastPulse.get(k)||0)>=55000
-      }
+      const due=k=>pulseDue(store.pulse?.table[k],day,end,lastPulse.has(k)?Date.now()-lastPulse.get(k):null)
       const codes=wanted.filter(due)
       store.pulse??={table:{}}
       const missing=new Set()

@@ -25,7 +25,7 @@ export const labels={
   ret5:'5 日涨幅',ret10:'10 日涨幅',ret20:'20 日涨幅',ret60:'60 日涨幅',ret180:'180 日涨幅',ytd:'今年以来'
 }
 const tips={
-  pe:'滚动市盈率 · 最近四个季度',pb:'市净率',pe_dynamic:'动态市盈率 · 行情源动态口径',pe_static:'静态市盈率 · 最近年报',
+  pe:'滚动市盈率 · 最近四个季度',pb:'市净率 · 非正值排在正值之后',pe_dynamic:'动态市盈率 · 行情源动态口径',pe_static:'静态市盈率 · 最近年报',
   volume:'成交股数或基金份数，沪深每手按 100 股或份折算',amount:'沪深为人民币，港股为港元',
   market_cap:'股票总市值，场内基金显示份额市值',float_cap:'流通市值，港股以港元计',
   quote_at:'来源时间 · 东八区',shares:'总股本，ETF 显示基金份数',float_shares:'沪深流通股本，港股指港股股数',
@@ -161,10 +161,102 @@ export function ordered(codes,books,grid,names=k=>k){
     const x=values.get(a),y=values.get(b)
     // Missing fields stay at the bottom. Losses never appear as cheap positive multiples.
     if(x==null||y==null)return (x==null)-(y==null)
-    if(ratios.includes(k)&&(x<0||y<0))return (x<0)-(y<0)
+    if((ratios.includes(k)||k==='pb')&&(x<=0||y<=0)){
+      const group=Number(x<=0)-Number(y<=0)
+      if(group||k!=='pb')return group
+    }
     const diff=typeof x==='string'?collator.compare(x,y):x-y
     return asc?diff:-diff
   })
+}
+// Global ordering is opt-in. Keep a single in-memory snapshot tied to a
+// particular membership and market filter, never the user's original order.
+export class ColumnOrder{
+  constructor(){
+    this.source=[]
+    this.rows=null
+    this.sort=null
+    this.snapshot=null
+    this.pending=null
+    this.counts=null
+    this.coverage=0
+  }
+  attach(scope,codes){
+    if(this.scope!==scope||codes.length!==this.source.length||codes.some((c,i)=>this.source[i]!==c)){
+      this.reset()
+      this.scope=scope
+      this.source=codes.slice()
+    }
+    return this.rows||codes
+  }
+  cancel(){
+    this.pending?.controller.abort()
+    this.pending=null
+  }
+  reset(){
+    this.cancel()
+    this.sort=this.rows=this.snapshot=this.counts=null
+    this.coverage=0
+  }
+  async apply(grid,{request,paint=()=>{},names=k=>k,force=false,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))}){
+    this.cancel()
+    const {order,asc,metric:field}=grid
+    if(!order){this.reset();return true}
+    const codes=this.source
+    if(!codes.length)return false
+    const numeric=order!=='code'&&order!=='name'
+    let snap=this.snapshot
+    if(numeric&&(force||!snap||Date.now()-snap.at>90000)){
+      const task=this.pending={controller:new AbortController(),done:0,total:codes.length}
+      const alive=()=>this.pending===task&&!task.controller.signal.aborted
+      const books=new Map(),sessions=new Map()
+      let first='',last=''
+      try{
+        paint()
+        for(let i=0;i<codes.length;i+=48){
+          if(!alive())return false
+          const batch=codes.slice(i,i+48)
+          const part=await request('quotes?codes='+batch.join(','),undefined,task.controller.signal)
+          if(!alive())return false
+          if(!Array.isArray(part?.books)||!part.received)throw Error('报价未完整返回')
+          if(!first||part.received<first)first=part.received
+          if(part.received>last)last=part.received
+          for(const r of part.books){
+            const key=r.code?.slice(2)
+            if(!batch.includes(key)||r.code!==symbol(key)||!(r.last>0)||!Number.isFinite(Date.parse(r.quote_at)))continue
+            const market=hk(key),day=r.quote_at.slice(0,10)
+            if(day>(sessions.get(market)||''))sessions.set(market,day)
+            books.set(key,r)
+          }
+          task.done+=batch.length
+          paint()
+          if(task.done<codes.length)await wait(250)
+        }
+        if(!alive())return false
+        // A suspended or stale quote from a different session must not win today's ranking.
+        for(const [key,r] of books)if(r.quote_at.slice(0,10)!==sessions.get(hk(key)))books.delete(key)
+        const counts=[0,0,0]
+        for(const {last,prev} of books.values())if(prev>0)counts[last>prev?0:last===prev?1:2]++
+        const time=day=>day.slice(11,19)
+        snap={books,counts,at:Date.now(),asof:time(first)+(time(first)!==time(last)?'–'+time(last):''),
+          dates:[...new Set(sessions.values())].sort().join(' / ')}
+      }catch(err){
+        if(!alive())return false
+        throw Error('全栏排序未完成，保留原顺序 · '+err.message)
+      }finally{
+        if(this.pending===task){this.pending=null;paint()}
+      }
+    }
+    const books=numeric?snap.books:new Map()
+    const covered=numeric?codes.reduce((n,k)=>n+Number(metric(books.get(k),order)!=null),0):codes.length
+    if(!covered)throw Error('没有可用于此项排序的数值，保留原顺序')
+    this.snapshot=snap
+    this.counts=numeric?snap.counts:null
+    this.coverage=covered
+    this.sort={order,asc,metric:field}
+    this.rows=ordered(codes,books,this.sort,names)
+    return true
+  }
 }
 function short(v){
   return v>=1e12?num(v/1e12)+'万亿':v>=1e8?num(v/1e8)+'亿':v>=1e4?num(v/1e4)+'万':num(v,Number.isInteger(v)?0:2)
@@ -182,6 +274,19 @@ export function reading(b,k){
   if(['turnover','amplitude','dividend_yield'].includes(k))return num(v)+'%'
   if(k==='ratio'||ratios.includes(k)||k==='pb')return num(v)
   return num(v,digits(b))
+}
+// Keep 万/亿 in the narrow quote rail. The table and tooltip use the full reading.
+export function sideReading(b,k,full=reading(b,k)){
+  if(k==='quote_at')return b?.quote_at?.slice(11,19)||'—'
+  if(!['amount','volume','shares','float_shares','outer','inner','order_diff','market_cap','float_cap'].includes(k))return full
+  const v=metric(b,k)
+  if(v==null)return '—'
+  const sign=v<0?'-':v>0&&k==='order_diff'?'+':''
+  const value=Math.abs(v)*(k==='market_cap'||k==='float_cap'?1e8:1)
+  const [base,suffix]=value>=1e12?[1e12,'万亿']:value>=1e8?[1e8,'亿']:value>=1e4?[1e4,'万']:[1,'']
+  const scaled=value/base,places=scaled>=1000?0:scaled>=100?1:2
+  if(scaled>=9999.5&&base<1e12)return sign+'1'+(base===1?'万':base===1e4?'亿':'万亿')
+  return sign+Number(scaled.toFixed(places))+suffix
 }
 // Only show a marker when high, low and last form a consistent intraday range.
 export function dayPosition(b){

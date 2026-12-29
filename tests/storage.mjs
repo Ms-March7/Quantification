@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {getLayout,layoutKey,layoutOf,savedPage,widths} from '../web/layout.js'
-import {preferences,restore,historyCard} from '../web/storage.js'
+import {preferences,restore,restoreView,historyCard,datasetCards} from '../web/storage.js'
 import {chartLayouts,profile,profileKey,saveProfile} from '../web/chartprefs.js'
 import {chartTarget} from '../web/preferences.js'
 import {gridModes,gridOptions,readPoll,pollKey} from '../web/watchgrid.js'
@@ -131,6 +131,41 @@ test('Restore switches theme, watchlist, price basis, chart layouts and saved pl
   assert.equal(s.getItem('unrelated'),'preserve')
   assert.equal(s.getItem('gl.future'),'preserve')
 })
+test('display-only restore never rewrites watchlists, plans, favourites or missing chart layouts',()=>{
+  const s=new Store()
+  s.setItem('gl.view.week','{}')
+  s.setItem('gl.watch','["603986"]')
+  markFund('otc/000198','示例货币',true,undefined,s)
+  const backup={...example(s),fundMarks:[],sections:[{id:'my',name:'自选',show:true}],indices:['sh000001']}
+  const before=new Map(s.content)
+  s.reads=[]
+  restoreView(s,backup)
+  assert.ok(!s.reads.includes('gl.watch')&&!s.reads.includes(fundMarkKey))
+  for(const [k,value] of before)assert.equal(s.getItem(k),value)
+  const now=preferences(s)
+  assert.equal(now.theme,'dark')
+  assert.deepEqual(now.plans,[])
+  assert.deepEqual(now.sections,backup.sections)
+  assert.deepEqual(now.indices,backup.indices)
+  assert.deepEqual(now.charts.day,backup.charts.day)
+  const retained=new Map(s.content)
+  s.failOnce='gl.view.day'
+  assert.throws(()=>restoreView(s,{...backup,theme:'light',sections:[]}),/已恢复原设置/)
+  assert.deepEqual(s.content,retained)
+})
+test('data cutoffs show the active generation, never the target of an incomplete sync',()=>{
+  const html=datasetCards({cn:{ready:true,external:true,total:900,tapes:812,through:'2026-12-25',
+    pendingEnd:'2026-12-29',label:'数据<校验>'},hk:{ready:true,through:'2026-12-24',tapes:211,total:253,traded:193},
+    sample:{ready:true,end:'2026-12-24',stocks:100,caps:98}},'2026-12-29')
+  assert.match(html,/<b>2026-12-25<\/b>/)
+  assert.match(html,/目标 2026-12-29/)
+  assert.match(html,/数据&lt;校验&gt;/)
+  assert.doesNotMatch(html,/<b>2026-12-29/)
+  assert.match(html,/有日线 211 \/ 253 · 当日有效 193/)
+  assert.match(html,/与日线日期不同/)
+  assert.match(html,/strategies\/blend\/hk\/source/)
+  assert.equal(datasetCards(null,''),'')
+})
 test('Partial storage write is rolled back without clearing other settings',()=>{
   const s=new Store()
   s.setItem('gl.view.week','{}')
@@ -221,6 +256,11 @@ test('Layout restores only known app pages and keeps a readable center column',(
 test('Maintenance offers a local check before any download, escaped failure detail and an explicit refresh',()=>{
   const h={total:263,done:0,end:'2026-12-25',target:'2026-12-28',sessions:0,phase:'idle',limit:4309255}
   assert.doesNotMatch(historyCard(h,h.end),/historyStart/)
+  const rights={asof:'2026-12-25',count:1629,ready:false}
+  assert.match(historyCard({...h,rights},h.end),/syncDistributions/)
+  assert.doesNotMatch(historyCard({...h,rights,phase:'saving'},h.end),/syncDistributions/)
+  assert.doesNotMatch(historyCard({...h,rights:{...rights,running:true}},h.end),/syncDistributions/)
+  assert.match(historyCard({...h,rights:{...rights,ready:true}},h.end),/已核对至 2026-12-25/)
   assert.match(historyCard({...h,sessions:1},h.end),/historyStart/)
   assert.match(historyCard({...h,phase:'running'},h.end),/historyCancel/)
   assert.match(historyCard({...h,phase:'done',end:h.target},h.end),/reload/)

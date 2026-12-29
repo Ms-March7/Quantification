@@ -41,11 +41,30 @@ export function preferences(store){
     price:read('gl.price',{basis:'raw',marks:true}),plans:read(KEY,[]),charts}
 }
 
+function displayValues(next){
+  const after=new Map([['gl.group',next.group],['gl.period',next.period],['gl.theme',next.theme],
+    ['gl.price',JSON.stringify(next.price)]])
+  for(const [key,value] of [[sectionKey,next.sections],[layoutKey,next.layout],[pollKey,next.poll],
+    [gridKey,next.grid],[choicesKey,next.indices]]){
+    if(value!=null)after.set(key,JSON.stringify(value))
+  }
+  for(const k of scopes)if(Object.hasOwn(next.charts,k))after.set(rootKey(k),JSON.stringify(next.charts[k]))
+  return after
+}
+
+// A different port has its own browser preferences but shares the same watchlist file.
+// Only apply display keys present in the backup, even when undoing a partial write.
+export function restoreView(store,next){
+  const after=displayValues(next)
+  const before=new Map([...after.keys()].map(k=>[k,store.getItem(k)]))
+  commitKeys(store,before,after)
+}
+
 export function restore(store,next){
   const before=new Map(controls.map(k=>[k,store.getItem(k)]))
-  const after=new Map([['gl.watch',JSON.stringify(next.watch)],['gl.group',next.group],
-    ['gl.period',next.period],['gl.theme',next.theme],['gl.price',JSON.stringify(next.price)],
-    [KEY,JSON.stringify(next.plans)]])
+  const after=displayValues(next)
+  after.set('gl.watch',JSON.stringify(next.watch))
+  after.set(KEY,JSON.stringify(next.plans))
   const previous=next.folders||JSON.parse(before.get(folderKey)||'[]')
   const kept=new Set(next.watch)
   after.set(folderKey,JSON.stringify(previous.map(g=>({...g,codes:g.codes.filter(k=>kept.has(k))}))))
@@ -55,20 +74,19 @@ export function restore(store,next){
     after.set(key,next.breadth?.[k]?JSON.stringify(next.breadth[k]):before.get(key))
   }
   after.set(fundMarkKey,next.fundMarks?JSON.stringify(next.fundMarks):before.get(fundMarkKey))
-  after.set(sectionKey,next.sections?JSON.stringify(next.sections):before.get(sectionKey))
-  after.set(layoutKey,next.layout?JSON.stringify(next.layout):before.get(layoutKey))
-  after.set(pollKey,next.poll?JSON.stringify(next.poll):before.get(pollKey))
+  for(const key of [sectionKey,layoutKey,pollKey])if(!after.has(key))after.set(key,before.get(key))
   // A backup from before stars existed should leave new personal choices alone.
   for(const [k,key] of Object.entries(starKeys)){
     if(next.stars)after.set(key,JSON.stringify(next.stars[k]))
     else after.set(key,before.get(key))
   }
-  if(next.grid)after.set(gridKey,JSON.stringify(next.grid))
-  if(next.indices)after.set(choicesKey,JSON.stringify(next.indices))
-  for(const k of scopes)if(Object.hasOwn(next.charts,k))after.set(rootKey(k),JSON.stringify(next.charts[k]))
+  commitKeys(store,before,after)
+}
+
+function commitKeys(store,before,after){
   const apply=values=>{
-    for(const k of controls)if(values.get(k)==null)store.removeItem(k)
-    for(const k of controls)if(values.get(k)!=null)store.setItem(k,values.get(k))
+    for(const k of before.keys())if(values.get(k)==null)store.removeItem(k)
+    for(const k of before.keys())if(values.get(k)!=null)store.setItem(k,values.get(k))
   }
   try{apply(after)}
   catch{
@@ -111,29 +129,83 @@ export function historyCard(h,current){
     :changed?button('reload','',icon('refresh',14)+'刷新页面','btn primary')
     :h.sessions?op('historyStart',icon('download',15)+(h.phase==='idle'?'补齐日线':'继续更新'),'btn primary')
     :op('historyStatus',icon('refresh',14)+'检查更新','btn')
+  const rights=!busy&&!changed&&h.rights
+  const time=rights?.asof?esc(rights.asof):''
+  const distributions=!rights?'':rights.invalid?'<p class="warntext">分红索引暂不可读，请先校验数据。</p>':
+    rights.ready?`<p>分红记录 · ${num(rights.count,0)} 条 · 已核对至 ${time}</p>`:
+    `<p class="store-rights"><span>${time?'分红记录至 '+time:'未建分红索引，可按需查询'}</span>${rights.running?'正在核对…':op('syncDistributions','补齐分红','link')}</p>`
   const hint=busy?'整批核对后才写入。关闭此面板仍会继续，退出本地服务将丢弃未写入的内容。':
     !changed&&h.sessions?`搜狐日线 · ${h.total} 条序列，单轮响应内容最多 ${num(h.limit/1048576,2)} MiB。仅补齐日线，分红记录按需查询。${h.phase==='failed'?'原有数据已保留。':''}`:
     '交易日 15:30 后可手动检查，按沪深 300 的完整收盘日更新。'
   return `<div class="history-header"><div><b>回测日线 · ${esc(h.end)}</b>
     <small class="${h.phase==='failed'?'warntext':''}">${message}${busy?'　'+h.done+' / '+h.total:''}</small></div>${controls}</div>
     ${busy?'<progress aria-label="更新日线" value="'+h.done+'" max="'+h.total+'"></progress>':''}
-    <p>${hint}</p>`
+    <p>${hint}</p>${distributions}`
 }
 function paintHistory(el,h){
   clearTimeout(historyTimer)
   if(!el||!h||!el.isConnected||!$('#drawer').open)return
   el.innerHTML=historyCard(h,S.info.end)
-  if(working(h))historyTimer=setTimeout(()=>{if(el.isConnected&&$('#drawer').open)historyAction('historyStatus')},1600)
+  if(working(h)||h.rights?.running)historyTimer=setTimeout(()=>{if(el.isConnected&&$('#drawer').open)historyAction('historyStatus')},1600)
 }
 async function historyAction(action){
   const seq=++historySeq,el=$('#historyUpdate')
   clearTimeout(historyTimer)
+  if(action==='syncDistributions'){
+    const row=$('.store-rights',el)
+    if(row)row.textContent='正在核对分红送转记录，完成后再替换索引…'
+  }
   try{
     const h=await post(action)
-    if(seq===historySeq)paintHistory(el,h)
+    if(seq===historySeq){
+      paintHistory(el,h)
+      if(h.phase==='done'&&el?.isConnected&&S.info.storage?.datasets)refreshDatasets({...S.info.storage,history:h})
+    }
   }catch(e){
     if(seq===historySeq&&el?.isConnected)el.innerHTML='<p class="warntext">无法确认更新状态 · '+esc(e.message)+'</p>'+op('historyStatus','重新检查','btn')
   }
+}
+
+const updating=d=>d?.running||d?.external
+export function datasetCards(datasets,end){
+  if(!datasets)return ''
+  const detail=(n,total)=>Number.isFinite(n)&&Number.isFinite(total)?num(n,0)+' / '+num(total,0):'—'
+  const cells=[['sample','因子财报','book'],['cn','全 A','layers'],['hk','全港','layers']]
+  return cells.map(([key,title,symbol])=>{
+    const data=datasets[key]
+    if(!data)return ''
+    const sample=key==='sample'
+    const stamp=data.ready&&!data.invalid?(sample?data.end:data.through):null
+    const stale=!!(sample&&stamp&&end&&stamp!==end)
+    const hint=data.invalid?'暂时无法校验':updating(data)?(data.label||'正在核对')+(data.pendingEnd?' · 目标 '+data.pendingEnd:''):
+      data.partial?(data.paused?'已暂停':'待继续')+(data.pendingEnd?' · 目标 '+data.pendingEnd:''):
+      !stamp?'尚未同步':stale?'与日线日期不同，点此核对':
+      sample?'报表 '+num(data.financials,0)+' 只 · 市值 '+detail(data.caps,data.stocks):
+      '有日线 '+detail(data.tapes,data.total)+(Number.isFinite(data.traded)?' · 当日有效 '+num(data.traded,0):'')
+    return button('page','strategies/blend/'+key+'/source',
+      `<span class="store-data-name">${icon(symbol,16)}${title}</span>
+       <span class="store-data-info"><b>${esc(stamp||'—')}</b><small class="${stale||data.invalid?'warntext':''}">${esc(hint)}</small></span>${icon('right',15)}`,
+      'store-data-row'+(updating(data)?' updating':''),'打开'+title+'的数据与口径')
+  }).join('')
+}
+
+let datasetTimer
+function refreshDatasets(data){
+  clearTimeout(datasetTimer)
+  const el=$('#dataDates')
+  if(!el||!$('#drawer').open||!data.datasets)return
+  const content=datasetCards(data.datasets,data.history?.end)
+  const focused=el.contains(document.activeElement)
+  if(!focused)el.innerHTML=content
+  if(focused||Object.values(data.datasets).some(updating))datasetTimer=setTimeout(async()=>{
+    if(!el.isConnected||!$('#drawer').open)return
+    try{
+      const next=await api('storage')
+      if(el.isConnected&&$('#drawer').open)refreshDatasets(next)
+    }catch{
+      if(el.isConnected)status('暂时无法刷新同步进度，请点刷新用量重试。')
+    }
+  },6500)
 }
 
 function storageView(data,values){
@@ -149,11 +221,13 @@ function storageView(data,values){
         <div class="storage-number">${num(data.localBytes/1048576,2)} <small>MiB</small></div></div>
         ${data.canOpen?op('open',icon('folder',16)+'打开目录','btn'):''}
       </div>
+      <details class="storage-files"><summary>${icon('database',15)}查看空间明细<span>所在盘可用 ${free}</span>${icon('down',15)}</summary>
       <div class="storage-meter"><span>日线库已用 ${num(pct,1)}%</span><span>${mib(b.market)} / ${cap}</span></div>
       <progress value="${pct}" max="100" aria-label="日线库容量占比"></progress>
       <div class="storage-detail">
         ${line('日线行情','market.sqlite3',num(S.info.bars,0)+' 根')}
         ${line('分红记录','actions.json.gz',b.actions?size(b.actions):'按需查询')}
+        ${b.capital?line('资金历史','capital.json.gz',size(b.capital)+' / 1 MiB'):''}
         ${b.fundamentals?line('因子财报与市值','fundamentals.json.gz',size(b.fundamentals)):''}
         ${b.breadth_cn?line('全 A 选股','breadth_cn.sqlite3 与历史分片',size(b.breadth_cn)):''}
         ${b.breadth_hk?line('全港选股','breadth_hk.sqlite3 与历史分片',size(b.breadth_hk)):''}
@@ -164,13 +238,15 @@ function storageView(data,values){
       </div>
       ${b.breadth_cn||b.breadth_hk?'<p>全市场用量含更新中的临时文件。可在多因子选股的「数据与口径」按市场清理。</p>':''}
       <div class="storage-total"><span>项目共 ${mib(data.bytes)}</span>
-        <span class="${data.free<=data.reserve?'warntext':''}">所在盘可用 ${free}</span></div>
+        <span>预留 ${num(data.reserve/1073741824,1)} GiB</span></div></details>
+      ${data.free<=data.reserve?'<p class="warntext">磁盘可用空间不足，暂停写入。</p>':''}
     </section>
-    ${data.history?'<section id="historyUpdate" aria-live="polite"></section>':''}
+    ${data.history?'<section><div id="historyUpdate" aria-live="polite"></div>'+
+      (data.datasets?'<div class="store-data-head"><b>选股数据</b><small>可用截止日 · 点行查看更新</small></div><div id="dataDates"></div>':'')+'</section>':''}
     <section>
       <h3>个人设置</h3>
       <div class="storage-summary">${values?summary(values):'暂时无法读取当前浏览器的偏好'}</div>
-      <p>${data.revision===null?'设置文件路径异常，已停用写入。':backed?'上次备份 '+esc(when)+'。':'尚未备份。'}自选与自选分组自动保存在本机文件中。行情栏目及成员保存在当前浏览器，换浏览器或端口前请备份。备份还含星标及顺序、顶部指数、行情列与排序、主题、看板布局、刷新、图表、复权、策略和多因子配置。</p>
+      <p>${data.revision===null?'设置文件路径异常，已停用写入。':backed?'上次备份 '+esc(when)+'。':'尚未备份。'}自选和分组自动保存在本机。换浏览器或端口前请备份栏目、收藏、图表与策略等偏好。可单独恢复界面。</p>
       <div class="storage-actions">
         <button class="btn primary" data-a="storage" data-v="save" ${!values||data.revision===null?'disabled':''}>${icon('download',16)}备份设置</button>
         <button class="btn" data-a="storage" data-v="restore" ${!backed?'disabled':''}>${icon('reset',16)}恢复设置</button>
@@ -190,7 +266,7 @@ function storageView(data,values){
 
 async function show(){
   const request=++seq
-  clearTimeout(historyTimer);historySeq++
+  clearTimeout(historyTimer);clearTimeout(datasetTimer);historySeq++
   pending=null
   drawer('本地管理','<div id="storageLoading" class="empty"><i class="spinner"></i>正在统计空间…</div>')
   let data
@@ -205,8 +281,9 @@ async function show(){
   let values
   try{values=preferences(localStorage);summary(values)}catch{values=null}
   drawer('本地管理',storageView(data,values),S.info.historyIssue?'日线库读取失败，请先校验数据':
-    S.info.missing?'本地样本缺少 '+S.info.missing+' 条序列':'历史样本截至 '+S.info.end)
+    S.info.missing?'本地样本缺少 '+S.info.missing+' 条序列':'固定样本截至 '+S.info.end)
   paintHistory($('#historyUpdate'),data.history)
+  refreshDatasets(data)
 }
 
 function status(text,alert=false,where='#storageStatus'){
@@ -220,12 +297,17 @@ function confirmAction(mode,current,next){
   const save=mode==='save'
   const title=save?'更新已有备份':'恢复个人设置'
   const hint=save?'替换 local/settings.json，当前浏览器设置保持不变。':
-     '替换本机自选和当前浏览器的观澜设置，随后刷新页面。未保存的回测参数会丢失。'
+     '恢复后会刷新页面，未保存的回测参数会丢失。'
+  const scope=save?'':`<div class="restore-scope" role="radiogroup" aria-label="恢复范围">
+    <label><input type="radio" name="restoreScope" value="view" checked>
+      <span><b>仅恢复界面</b><small>恢复备份中的栏目和成员、顶部指数、外观、刷新与图表设置。保留现有自选、分组、收藏和策略。</small></span></label>
+    <label><input type="radio" name="restoreScope" value="all">
+      <span><b>全部恢复</b><small>同时替换本机自选、分组和当前浏览器的收藏、策略等设置。</small></span></label></div>`
   const block=(label,item)=>`<section><h3>${label}</h3><div class="storage-summary">${item?summary(item):'当前设置无法读取'}</div>
     ${item?`<p>${esc(sectionLabel(item.sections,item.group))} · ${item.theme==='system'?'跟随系统':item.theme==='dark'?'深色':'浅色'} · ${esc(item.watch.slice(0,24).join('、')+(item.watch.length>24?' 等 '+item.watch.length+' 只':''))}</p>`:''}</section>`
   drawer(title,`<div class="drawer-body storage-panel">
     ${block('当前浏览器',current)}${block('本地备份',next.values)}
-    <p>${hint}</p><div id="profileStatus" role="status"></div></div>
+    ${scope}<p>${hint}</p><div id="profileStatus" role="status"></div></div>
     <div class="drawer-foot">${op('refresh','返回','btn')}${op('confirm',save?'确认更新':'确认恢复','btn primary')}</div>`,
     '备份于 '+esc(next.saved.slice(0,16).replace('T',' ')))
 }
@@ -235,7 +317,7 @@ export async function storageAction(action,button){
   if(!action||action==='refresh')return show()
   if(button)button.disabled=true
   try{
-    if(['historyStart','historyCancel','historyStatus'].includes(action))return await historyAction(action)
+    if(['historyStart','historyCancel','historyStatus','syncDistributions'].includes(action))return await historyAction(action)
     if(action==='open'){
       await post('open')
     }else if(action==='release'){
@@ -248,7 +330,7 @@ export async function storageAction(action,button){
       const daily={ok:`日线校验通过，${num(r.series,0)} 条序列、${num(r.bars,0)} 根日线`,
         missing:'未准备本地日线',invalid:'日线校验失败，请检查历史库',partial:`日线缺少 ${r.missing} 条有效序列`}
       const rights={ok:`${num(r.distributions,0)} 条分派记录日期正常`,
-        missing:'未建分红索引，可按需查询',partial:'分红索引未覆盖完整样本',invalid:'分红索引校验失败'}
+        missing:'未建分红索引，可按需查询',partial:'分红索引未覆盖完整样本，可在回测日线下补齐分红',invalid:'分红索引校验失败'}
       const accounts={ok:`因子财报 ${num(r.companies,0)} 只，与日线截止日一致`,
         partial:'因子财报待更新，请在多因子选股页同步',invalid:'因子财报缓存校验失败，请先保留原文件'}
       const wide=Object.entries(r.breadth||{}).map(([k,v])=>(k==='hk'?'全港':'全 A')+
@@ -278,7 +360,10 @@ export async function storageAction(action,button){
         throw Error('浏览器设置已变化，请返回重新核对')
       }
       if(mode==='restore'){
-        await restoreAll(localStorage,next,personal)
+        const scope=$('#drawer input[name="restoreScope"]:checked')?.value
+        if(scope==='view')restoreView(localStorage,next)
+        else if(scope==='all')await restoreAll(localStorage,next,personal)
+        else throw Error('请先选择恢复范围')
         location.replace(location.pathname+'#live')
         location.reload()
       }else{

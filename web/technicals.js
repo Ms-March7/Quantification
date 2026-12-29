@@ -12,10 +12,14 @@ export const panesFor=(scope,fund=false)=>Object.fromEntries(Object.entries(pane
   fund==='hk-index'&&['volume','obv','mfi','cmf','force','emv'].includes(k)?false:
   scope==='line'?['volume','amount','macd','rsi','obv'].includes(k):
     ['activity','flow'].includes(k)?!fund&&(scope==='day'||scope==='replay'):true))
-export function enrich(rows,lengths=baseLengths){
+export function enrich(rows,lengths=baseLengths,view){
   if(!rows.length)return rows
+  // The default long chart needs the chosen averages and raw activity only.
+  // Any price overlay or technical pane outside this set uses the full calculation.
+  const basic=view&&['none','ma','ema'].includes(view.main)
+    &&view.panels?.every(k=>['volume','amount','flow','activity'].includes(k))
   const totals={},emas={}
-  const windows=[...new Set([...baseLengths,22,...globalThis.GuanlanMobile?[]:[6,13,200],...lengths])]
+  const windows=basic?(view.main==='none'?[]:lengths):[...new Set([...baseLengths,22,...globalThis.GuanlanMobile?[]:[6,13,200],...lengths])]
   for(const k of windows){totals[k]=0;emas[k]=rows[0].c}
   let f=rows[0].c,s=f,e=0,gain=0,loss=0,k=50,d=50,obv=0,sumObv=0,tr=0,upSum=0,downSum=0,adx=0
   for(let i=0;i<rows.length;i++){
@@ -25,6 +29,7 @@ export function enrich(rows,lengths=baseLengths){
       emas[n]+=(c-emas[n])*2/(n+1)
       if(i>=n-1){r['ma'+n]=totals[n]/n;r['ema'+n]=emas[n]}
     }
+    if(basic)continue
     f+=(c-f)*2/13;s+=(c-s)*2/27
     r.dif=f-s;e+=(r.dif-e)*.2;r.dea=e;r.macd=(r.dif-e)*2
     r.typical=(c+h+l)/3
@@ -85,7 +90,7 @@ export function enrich(rows,lengths=baseLengths){
       if(i>=20){r.dcHigh=upper;r.dcLow=lower;r.obvHigh=highest}
     }
   }
-  if(!globalThis.GuanlanMobile){additional(rows);approachLines(rows)}
+  if(!basic&&!globalThis.GuanlanMobile){additional(rows);approachLines(rows)}
   return rows
 }
 

@@ -6,7 +6,7 @@ import {descriptions,sources,orderedModels} from '../web/strategies.js'
 import {batchChoices} from '../web/studies.js'
 import {conclusion,fillRows,rollingSummary,explanation} from '../web/matcher.js'
 import {guides,panesFor,overlays,enrich} from '../web/technicals.js'
-import {tapeChart,prepareReplay,buildTape,coversHistory} from '../web/livechart.js'
+import {tapeChart,prepareReplay,buildTape,coversHistory,historyRefreshDelay,logPrices,pixelLine,actionMarkers} from '../web/livechart.js'
 import {S,categories,family,category,modelOptions} from '../web/ui.js'
 import {panelLayout,indicatorValue} from '../web/panels.js'
 
@@ -315,6 +315,64 @@ test('A refresh cannot replace long index history with a short or stale response
   assert.ok(!coversHistory({...full,history:'recent'},full))
 })
 
+test('incomplete history backs off while allowing fresh sessions, weekly and HK bars through',()=>{
+  const data={history:'partial',extended:true,period:'day',date:'2026-12-29',quoted:'2026-12-29 10:10',code:'sh603986'}
+  assert.equal(historyRefreshDelay(data,data.quoted),300000)
+  assert.equal(historyRefreshDelay(data,'2026-12-29 10:12'),300000)
+  assert.equal(historyRefreshDelay(data,'2026-12-30 09:31'),30000)
+  assert.equal(historyRefreshDelay({...data,period:'week'},'2026-12-29 10:12'),30000)
+  assert.equal(historyRefreshDelay({...data,code:'hk00700'},'2026-12-29 10:12'),30000)
+  assert.equal(historyRefreshDelay({...data,history:'all'},data.quoted),30000)
+  assert.equal(historyRefreshDelay(undefined),30000)
+})
+
+test('pixel binning preserves extrema, ordering, singleton rows and gaps',()=>{
+  const source=[4,1,9,3,null,7,null,5,8,4,3].map(c=>({c}))
+  const path=pixelLine(source,'c',i=>i/100,x=>x)
+  assert.equal(path,'M0.0 4.00L0.0 1.00L0.0 9.00L0.0 3.00M0.1 7.00h.1M0.1 5.00L0.1 8.00L0.1 3.00')
+  assert.equal(pixelLine([{c:null}],'c',()=>1,x=>x),'')
+  assert.equal(pixelLine([{c:4},{c:2},{c:6}],'c',i=>i,x=>x),'M0.0 4.00L1.0 2.00L2.0 6.00')
+  const dated=[0,1,2,3].map(i=>({events:[{date:'2026-12-2'+i}]}))
+  const groups=actionMarkers(dated,i=>65+i*4,58,700)
+  assert.equal(groups.length,2)
+  assert.equal(groups.flatMap(r=>r.events).length,4)
+  assert.ok(groups.every(r=>r.small))
+  assert.equal(dated[0].events.length,1)
+})
+test('the fast default profile keeps the exact selected MA, EMA, price and volume and restores oscillators on demand',()=>{
+  const data={period:'day',rows:sample(620),code:'sz000001'}
+  const lengths=[5,12,22,60,256]
+  const slow=buildTape(data,null,null,lengths)
+  const fast=buildTape(data,null,null,lengths,{main:'ma',panels:['volume','amount']})
+  for(let i=0;i<slow.length;i++){
+    for(const key of ['c','v','a',...lengths.flatMap(n=>['ma'+n,'ema'+n])])assert.equal(fast[i][key],slow[i][key])
+  }
+  assert.equal(fast.at(-1).macd,undefined)
+  const extended=buildTape(data,null,null,lengths,{main:'ma',panels:['volume','macd']})
+  assert.equal(extended.at(-1).macd,slow.at(-1).macd)
+  assert.deepEqual(data.rows,sample(620))
+})
+test('logarithmic scales preserve ratios, support flat series and safely fall back for nonpositive values',()=>{
+  const a=logPrices(1,100,6,2)
+  const distance=(start,end)=>a.position(start)-a.position(end)
+  assert.ok(Math.abs(distance(2,4)-distance(20,40))<1e-10)
+  assert.ok(a.position(1)<1&&a.position(100)>0)
+  assert.ok(logPrices(5,5,4,2).list.every(Number.isFinite))
+  for(const invalid of [NaN,0,-1,-Infinity])assert.equal(logPrices(invalid,100,4,2),null)
+  assert.ok(profile('day',{logPrice:true}).logPrice)
+  assert.ok(!profile('day',{logPrice:'false'}).logPrice)
+  assert.ok(!profile('line',{logPrice:true}).logPrice)
+  const cfg=profile('day',{logPrice:true,panels:[],main:'none'})
+  for(const low of [10,-3]){
+    const data={rows:[{time:'2024-01-03',o:12,c:13,h:15,l:low,v:100}],code:'hk00700',basis:'qfq',period:'day'}
+    const host=surface()
+    let label=''
+    const release=tapeChart(host,810,410,data.rows,{data,period:'day',cfg,count:0,onScale:text=>{label=text}})
+    assert.match(label,low>0?/对数/:/线性/)
+    assert.doesNotMatch(host.innerHTML,/NaN|Infinity|undefined/)
+    release()
+  }
+})
 test('A multi-decade index and eight overlays render with full years and finite axes',()=>{
   const raw=sample(8783),src={period:'day',date:raw.at(-1).time,rows:raw,code:'sh000001',index:true}
   const cfg=profile('day',{count:0,lengths:[3,5,10,20,30,60,250,500]},'index')

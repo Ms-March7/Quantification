@@ -14,6 +14,7 @@ import sqlite3
 import time
 import urllib.request
 from .codec import canonical,decode,encode
+from .publicfeed import NoRedirect
 from .paths import BASE, DATA, DB, LOCAL, checked_file, ensure_directory
 
 ASOF = "2026-12-25"
@@ -139,7 +140,11 @@ def download(code, end, start="2021-01-01", *, limit=2_000_000, closed=None):
     end=dt.date.fromisoformat(end).isoformat()
     url = (f"https://q.stock.sohu.com/hisHq?code={key}&start={start}"
            f"&end={end.replace('-','')}&stat=0&order=A&period=d&rt=json")
-    with urllib.request.urlopen(url, timeout=12) as req:
+    # Daily history is a fixed public endpoint. No proxy changes or cross-host redirects.
+    client = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
+    with client.open(url, timeout=12) as req:
+        if req.geturl() != url:
+            raise ValueError("日线请求地址发生变化")
         raw = req.read(limit+1)
     if len(raw)>limit:
         raise ValueError("日线响应超过本次上限")

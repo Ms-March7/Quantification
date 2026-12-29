@@ -423,7 +423,7 @@ export async function renderBlend(focus,target){
         if(!first){tab='rank';filter='all'}
         void calculate()
       }else if(was.running&&!status.running&&!status.error){
-        notify(status.paused?'已暂停，进度已保留':'当前已是最新收盘数据')
+        notify(status.paused?'已暂停，进度已保留':status.through?'可用收盘数据至 '+date(status.through):'暂无更新')
       }
       if(status.busy&&present())timer=setTimeout(()=>exchange(),3000)
     }catch(e){
@@ -599,4 +599,5 @@ export async function renderBlend(focus,target){
   }
   css($('#mixResults',root),loading('检查本地数据…'))
   await check(false,true)
+  if(target==='source'&&present()&&!$('#drawer').open&&status.ready!==undefined)source()
 }

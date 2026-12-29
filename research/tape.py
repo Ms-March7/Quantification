@@ -9,9 +9,9 @@ import time
 from functools import lru_cache
 from urllib.error import HTTPError
 
-from . import hongkong
+from . import chart_history, fund_actions, hongkong
 from .quotes import detail,divisor,fetch,normalize,now,number,session,snapshot
-from .distributions import calendar,local_events,align_dates
+from .distributions import START,calendar,local_events,align_dates,online
 from .market import DB,connect,get,download
 from .preview import has_weekday
 
@@ -33,6 +33,7 @@ def release():
     _local.cache_clear()
     _fresh.cache_clear()
     _hk_amounts.cache_clear()
+    chart_history.release()
     _cn_minutes.cache_clear()
 
 
@@ -221,38 +222,62 @@ def daily_bars(raw,basis,events):
     anchor=factors[-1] if basis=="qfq" else 1.
     rows=[]
     for (day,o,c,h,l,ref,v,amount,turn),factor in zip(raw,factors):
-        change=c/ref-1
+        change=c/ref-1 if ref else None
         scale=factor/anchor
         o,c,h,l=(round(x*scale,6) for x in (o,c,h,l))
-        row=dict(time=day,o=o,c=c,h=h,l=l,v=v,a=round(amount*10000,2),change=change,turn=turn)
+        row=dict(time=day,o=o,c=c,h=h,l=l,v=v,a=round(amount*10000,2) if amount is not None else None,turn=turn)
+        if change is not None:
+            row["change"]=change
         if day in actions:
             row["events"]=actions[day]
         rows.append(row)
     return rows,factors[-1]/anchor
 
 
-def daily_chart(symbol,period,basis):
+def daily_chart(symbol,period,basis,*,full=False):
     code=symbol[2:]
     raw,source,warning=prices(symbol)
-    end=raw[-1][0]
+    initial=raw[0][0]
+    try:
+        raw,state,early,note=chart_history.mainland(symbol,raw,full)
+        if early and source!=early+"日线":
+            source+=" · 早期"+early
+        warning=" · ".join(t for t in (warning,note) if t)
+    except chart_history.ERRORS:
+        state="partial"
+    start,end=raw[0][0],raw[-1][0]
     fund=code[0] in "15"
     issue=""
     if fund:
         events=[]
-        issue="场内基金仅标记参考价变化"
+        changes={b[0] for a,b in zip(raw,raw[1:]) if b[5] and abs(a[2]-b[5])>=.0005}
+        if changes:
+            try:
+                plans=fund_actions.calendar(code,end)
+                events=fund_actions.match(raw,plans,derived={d for d in changes if d<initial})
+            except chart_history.ERRORS:
+                pass
+            if changes-{e["date"] for e in events}:
+                issue="部分参考价变动尚未匹配到基金分红或折算记录"
     else:
         try:
             events=calendar(code,end)
         except (OSError,ValueError,TypeError,LookupError):
             events,_=local_events(code,end)
             issue="分红记录可能不完整，未核实的日期仅标参考价变化"
+        if start<START:
+            until=(dt.date.fromisoformat(START)-dt.timedelta(days=1)).isoformat()
+            try:
+                events=online(code,until,start)+events
+            except chart_history.ERRORS:
+                issue="分红记录可能不完整，未核实的日期仅标参考价变化"
     labels=align_dates(((r[0],r[2],r[5]) for r in raw),events,precision=3 if fund else 2)
     rows,scale=daily_bars(raw,basis,labels)
     if period!="day":
         rows=aggregate(rows,period)
     anchor=raw[0][0] if basis=="hfq" else end if basis=="qfq" else None
     return dict(rows=rows,date=end,source=source,basis=basis,anchor=anchor,
-                scale=scale,warning=warning,actionIssue=issue)
+                scale=scale,warning=warning,actionIssue=issue,history=state,historyStart=start)
 
 
 def aggregate(rows,period):
@@ -301,11 +326,11 @@ def _hk_amounts(symbol,end):
     return older
 
 
-def hk_daily(symbol,period,basis):
+def hk_daily(symbol,period,basis,*,full=False):
     # The HK endpoint returns unadjusted "day" when no adjustment is required.
     feed="https://web.ifzq.gtimg.cn/appstock/app/"
     data=read_json(f"{feed}hkfqkline/get?param={symbol},day,,,1600,{basis if basis!='raw' else 'qfq'}",symbol)
-    rich=data.get("day") or data.get(("qfq" if basis=="raw" else basis)+"day")
+    rich=(data.get("day") or data.get("qfqday")) if basis=="raw" else (data.get(basis+"day") or data.get("day"))
     if not rich:
         raise ValueError("暂无该口径的港股日线")
     bars=rich
@@ -328,12 +353,15 @@ def hk_daily(symbol,period,basis):
         row["turn"]=None
         if record and abs(record[0]-row["v"])<.01:
             row["a"],row["turn"]=record[1:]
+    rows,state=chart_history.hong_kong(symbol,basis,rows,full)
+    start=rows[0]["time"]
     warning="部分历史成交额未核实" if any(r["a"] is None for r in rows) else ""
     end=rows[-1]["time"]
     if period!="day":
         rows=aggregate(rows,period)
     return dict(date=end,rows=rows,basis=basis,source="腾讯港股 · 港元",
-                warning=warning,anchor=None,scale=None,actionIssue="港股分派记录未接入")
+                warning=warning,anchor=None,scale=None,actionIssue="港股分派记录未接入",
+                history=state,historyStart=start)
 
 
 def hk_research_history(symbol):
@@ -512,19 +540,19 @@ def cn_activity(rows,period,points,unit,*,index=False):
             bar["a"]=amount
 
 
-def request(symbol,period,basis):
+def request(symbol,period,basis,*,full=False):
     if symbol.startswith("hk"):
         if period=="line":
             series,note=minute_frame(symbol)
             return dict(**series,basis="raw",source="腾讯港股 · 港元"+note)
         if period in ("day","week","month"):
-            return hk_daily(symbol,period,basis)
+            return hk_daily(symbol,period,basis,full=full)
         return hk_intraday(symbol,period)
     if period=="line":
         series,note=minute_frame(symbol)
         return dict(**series,basis="raw",source="腾讯分时"+note)
     if period in ("day","week","month"):
-        return daily_chart(symbol,period,basis)
+        return daily_chart(symbol,period,basis,full=full)
     blob=read_json(f"{INTRA}{symbol},{period},,360",symbol)
     unit=feed_unit(blob,symbol)
     rows=candles(blob[period],period,{},unit=unit)
@@ -538,12 +566,14 @@ def request(symbol,period,basis):
     return dict(rows=rows,date=rows[-1]["time"][:10],basis="raw",source="腾讯分钟行情",warning=warning)
 
 
-def tape(code,period="line",basis="raw",*,cached=True):
+def tape(code,period="line",basis="raw",*,cached=True,full=False):
     symbol=normalize(code)
     if period not in PERIODS or basis not in ("raw","qfq","hfq"):
         raise ValueError("无效的图表周期或复权方式")
     daily=period in ("day","week","month")
-    key=(symbol,period,basis if daily else "raw")
+    if full and not daily:
+        raise ValueError("仅日、周、月 K 支持读取更早日线")
+    key=(symbol,period,basis if daily else "raw",full)
     ttl=4.0 if period=="line" else 30.0 if daily else 12.0
     hk_minutes=symbol.startswith("hk") and period.startswith("m") and not daily
     if hk_minutes and hongkong.session(now())=="休市日":
@@ -558,14 +588,19 @@ def tape(code,period="line",basis="raw",*,cached=True):
             if hk_minutes and age<3600:
                 backup=v
     try:
-        val=request(symbol,period,basis)
+        val=request(symbol,period,basis,full=True) if full else request(symbol,period,basis)
     except (ValueError,OSError):
         if not backup:
             raise
         return dict(backup,warning="更新失败 · 上次接收 "+backup["received"][:16].replace("T"," "))
     val.update(code=symbol,period=period,received=now().isoformat(timespec="seconds"))
     with _lock:
-        if cached:
+        if cached and val.get("history")!="partial":
+            if full:
+                # Keep a few expanded charts in RAM. The 30-slot cache also holds minute views.
+                expanded=[k for k in _cache if k[-1] is True and k!=key]
+                if len(expanded)>=4:
+                    del _cache[expanded[0]]
             if len(_cache)>=30:
                 del _cache[next(iter(_cache))]
             _cache[key]=(time.monotonic(),val)

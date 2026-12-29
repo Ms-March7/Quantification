@@ -29,8 +29,8 @@ from research.tape import tape
 from research.themes import overview,watchlists,hk_stocks
 from research.preview import evaluate
 from research.rules import Settings,FILTERS,SCOPES,FACTORS
-from research.storage import usage,verify
-from research.paths import LOCAL, ensure_directory
+from research.storage import usage,verify,save_bytes
+from research.paths import LOCAL, ensure_directory, checked_file
 from research import preferences,hk_directory,cn_directory,benchmarks,matcher,instruments,simulation
 from research import breadth, breadth_store, breadth_sync
 from research import etf_monitor,rotation,officials,factor_lab,volume_profile,financials,valuation,blend,fundamentals
@@ -92,7 +92,8 @@ def info():
                    pool=not bool(pools & missing),cases=not missing,replay=not missing,live=True)
     return dict(app=APP,start=FIRST,end=end,referenceEnd=ASOF,settings=Settings(end=end).dump(),available=available,missing=len(missing),historyIssue=issue,
                 models=MODELS | FACTORS,volumeFactors=factor_lab.RULES,blend=blend.info(),breadth={k:breadth.info(k) for k in breadth.MARKETS},quoteDetails=True,valuationHistory=True,disclosedPB=True,shortSeries=short_series,replayRanges=replay_ranges,allocations=rotation.METHODS,trends=MODELS,factors=FACTORS,filters=FILTERS,flows=FLOWS,scopes=SCOPES,
-                fundCenter=True,capitalFlow=True,stockTree=True,seatWatch=True,reportDepth=financials.DETAIL_PERIODS,
+                fundCenter=True,capitalFlow=True,flowSeries=True,stockTree=True,seatWatch=True,seatRefresh=True,
+                reportDepth=financials.DETAIL_PERIODS,
                 symbols=symbols,universe=universe(),groups=watchlists(),hkStocks=hk_stocks(),
                 library=instruments.directory(),benchmarks=list(benchmarks.catalog().values()),fundsAsOf=benchmarks.ASOF,series=count,bars=bars,storage=usage())
 
@@ -147,6 +148,10 @@ def release_memory():
             func.cache_clear()
         charts.release()
         quotes.release()
+        from research import capital, fundroom
+        capital.release()
+        for cache in (fundroom._catalog, fundroom._changes, fundroom._history):
+            cache.clear()
         etf_monitor.release()
         benchmarks.release()
         matcher.release()
@@ -162,6 +167,64 @@ def release_memory():
 
 
 history_updates=HistoryUpdate(work, release_memory)
+
+
+def dataset_dates():
+    """Read published cutoffs only. A pending market may have a newer *target*."""
+    result = {}
+    for region in ("cn", "hk"):
+        try:
+            state = breadth_sync.update.state(region)
+            snapshot = {k: state[k] for k in (
+                "ready", "through", "total", "running", "external", "partial",
+                "pendingEnd", "invalid", "label", "progress", "paused"
+            ) if k in state}
+            coverage = state.get("coverage") or {}
+            snapshot.update(tapes=coverage.get("tapes"), traded=coverage.get("traded"))
+            result[region] = snapshot
+        except (OSError, ValueError, TypeError, AttributeError, sqlite3.Error):
+            result[region] = {"invalid": True}
+    try:
+        status = fundamentals.update.status()
+        result["sample"] = {k:status[k] for k in (
+            "end", "ready", "running", "stocks", "financials", "caps", "label", "progress"
+        ) if k in status}
+    except (OSError, ValueError, TypeError, sqlite3.Error):
+        result["sample"] = {"invalid": True}
+    return result
+
+
+_distribution_lock = threading.Lock()
+
+
+def history_status():
+    from research import distributions
+    info=history_updates.status()
+    if info.get("end") and DB.is_file():
+        try:
+            info["rights"]=dict(distributions.coverage(info["end"]), running=_distribution_lock.locked())
+        except (OSError, ValueError, TypeError, LookupError):
+            info["rights"]={"invalid": True}
+    return info
+
+
+def sync_distributions():
+    from research import distributions, tape as charts
+    if not DB.is_file():
+        raise ValueError("请先准备日线库")
+    if not _distribution_lock.acquire(blocking=False):
+        return history_status()
+    try:
+        if history_updates.status()["phase"] not in ("idle","done","paused","failed"):
+            raise ValueError("请在日线更新完成后再补齐分红")
+        try:
+            distributions.collect()
+        except (LookupError, TypeError, EOFError, OSError, zlib.error, sqlite3.Error) as exc:
+            raise ValueError("分红数据暂时无法核对，已保留原索引") from exc
+        charts.release()
+    finally:
+        _distribution_lock.release()
+    return history_status()
 
 
 def manage(obj):
@@ -182,7 +245,9 @@ def manage(obj):
     if obj=={"action":"historyCancel"}:
         return history_updates.cancel()
     if obj=={"action":"historyStatus"}:
-        return history_updates.status()
+        return history_status()
+    if obj=={"action":"syncDistributions"}:
+        return sync_distributions()
     with settings_lock:
         if obj=={"action":"watchRead"}:
             return preferences.read_watch()
@@ -215,7 +280,7 @@ class LocalHTTP(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version="Guanlan/6"
+    server_version="Guanlan/7"
     sys_version=""
     def log_message(self,*args):
         pass
@@ -287,17 +352,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(stocktree.directory())
             if path in {"/api/funds","/api/fund-changes","/api/fund-history","/api/capital-flow","/api/seats"}:
                 keys={"/api/funds":{"kind"},"/api/fund-changes":set(),"/api/fund-history":{"code"},
-                      "/api/capital-flow":{"code"},"/api/seats":{"date","code"}}
+                      "/api/capital-flow":{"code","series","refresh"},"/api/seats":{"date","code","refresh"}}
                 if set(q)-keys[path] or any(len(row)!=1 for row in q.values()):
                     raise ValueError("查询参数有误")
                 code=q.get("code",[""])[0]
+                if "refresh" in q and q["refresh"]!=["1"]:
+                    raise ValueError("刷新参数无效")
+                params={"refresh":True} if "refresh" in q else {}
                 try:
                     if path=="/api/seats":
                         from research import seats
-                        return self.reply(seats.board(q.get("date",[""])[0],code))
+                        return self.reply(seats.board(q.get("date",[""])[0],code,**params))
                     if path=="/api/capital-flow":
                         from research import capital
-                        return self.reply(capital.history(code))
+                        if "series" in q:
+                            params["series"]=q["series"][0]
+                        return self.reply(capital.history(code,**params))
                     from research import fundroom
                     if path=="/api/funds":
                         return self.reply(fundroom.directory(q.get("kind",["otc"])[0]))
@@ -386,11 +456,12 @@ class Handler(BaseHTTPRequestHandler):
             if path=="/api/storage":
                 with settings_lock:
                     data=usage()
-                    data["history"]=history_updates.status()
+                    data["history"]=history_status()
                     try:
                         data["revision"]=preferences.revision()
                     except (ValueError,OSError):
                         data["revision"]=None
+                data["datasets"]=dataset_dates()
                 return self.reply(data)
             if path=="/api/pool":
                 with work:
@@ -450,8 +521,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply({"error":"已收盘日线暂不可用，请检查证券代码或稍后重试"},502)
                 return self.reply(result)
             if path=="/api/tape":
+                period=q.get("period",["line"])[0]
+                if "history" in q and (q["history"]!=["all"] or period not in benchmarks.DAILY):
+                    return self.reply({"error":"历史范围仅适用于日、周、月 K"},400)
                 try:
-                    data=tape(q.get("code",[""])[0],q.get("period",["line"])[0],q.get("basis",["raw"])[0])
+                    data=tape(q.get("code",[""])[0],period,q.get("basis",["raw"])[0],full="history" in q)
                 except (OSError,ValueError,TypeError,LookupError) as e:
                     hint=str(e)[:80] if isinstance(e,ValueError) else "分时或 K 线源暂时不可用"
                     return self.reply({"error":hint},502)
@@ -623,6 +697,33 @@ def running_version(port):
     return ""
 
 
+DESKTOP_PORTS = (8765, 8766, 8767)
+
+
+def desktop_ports():
+    """Keep the browser origin chosen on this installation, even after a reboot."""
+    try:
+        target = checked_file(LOCAL / "desktop.port")
+        if target.is_file():
+            with target.open("rb") as stream:
+                first = int(stream.read(8))
+            if first in DESKTOP_PORTS and target.stat().st_size <= 6:
+                return (first, *(p for p in DESKTOP_PORTS if p != first))
+    except (OSError, ValueError, RuntimeError):
+        pass
+    return DESKTOP_PORTS
+
+
+def remember_port(port):
+    # A manual non-standard server or a test listener never changes the default.
+    if port not in DESKTOP_PORTS or port == desktop_ports()[0]:
+        return
+    try:
+        save_bytes(ensure_directory(LOCAL) / "desktop.port", (str(port) + "\n").encode("ascii"))
+    except (OSError, ValueError, RuntimeError):
+        pass  # A read-only installation can still use the selected session.
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port",type=int,help="指定本机端口，默认 8765")
@@ -632,7 +733,7 @@ def main():
     view={"flow":"strategies/flow","seats":"strategies/seats","factors":"strategies/factors/relvol","blend":"strategies/blend"}.get(args.view,args.view)
     # A desktop upgrade must not stop an older session or drop a pending backtest.
     # Bind the alternate port only when the previous version owns the default one.
-    ports=(8765,8766,8767) if args.port is None and args.open else (8765 if args.port is None else args.port,)
+    ports=desktop_ports() if args.port is None and args.open else (8765 if args.port is None else args.port,)
     for port in ports:
         try:
             http=LocalHTTP(port)
@@ -642,15 +743,17 @@ def main():
             version=running_version(port)
             if version==Handler.server_version:
                 if args.open:
+                    remember_port(port)
                     webbrowser.open(f"http://127.0.0.1:{port}/"+("#"+view if view else ""))
                 return
-            if version in ("Guanlan/1","Guanlan/2","Guanlan/3","Guanlan/4","Guanlan/5") and port!=ports[-1]:
+            if version in ("Guanlan/1","Guanlan/2","Guanlan/3","Guanlan/4","Guanlan/5","Guanlan/6") and port!=ports[-1]:
                 print(f"端口 {port} 的旧版研究台仍在运行，保留原会话。")
                 continue
             raise SystemExit(f"端口 {port} 已被占用。请指定其他 --port 或保存回测后关闭旧服务。")
     launch=address+("#"+view if view else "")
     print("本地研究台",address,"  按 Ctrl+C 停止。",flush=True)
     if args.open:
+        remember_port(http.server_port)
         webbrowser.open(launch)
     try:
         http.serve_forever(poll_interval=.35)

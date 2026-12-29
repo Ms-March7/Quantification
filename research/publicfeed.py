@@ -14,8 +14,8 @@ from urllib.parse import urlsplit
 from urllib.request import build_opener, ProxyHandler, HTTPRedirectHandler, Request
 
 CN = dt.timezone(dt.timedelta(hours=8))
-HOSTS = {"fund.eastmoney.com", "api.fund.eastmoney.com", "push2his.eastmoney.com",
-         "stock.quote.stockstar.com", "web.ifzq.gtimg.cn"}
+HOSTS = {"fund.eastmoney.com", "fundf10.eastmoney.com", "api.fund.eastmoney.com", "push2his.eastmoney.com",
+         "stock.quote.stockstar.com", "web.ifzq.gtimg.cn", "vip.stock.finance.sina.com.cn"}
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -45,6 +45,8 @@ def read(url, referer, *, limit=2_000_000, timeout=9):
 
 
 def number(value):
+    if isinstance(value, bool):
+        return None
     try:
         n = float(value)
         if math.isfinite(n):
@@ -75,11 +77,16 @@ class Snapshots:
         self.lock = Lock()
         self.workers = [Lock() for _ in range(min(6, capacity))]
 
-    def get(self, key, load):
+    def clear(self):
+        with self.lock:
+            self.cache.clear()
+
+    def get(self, key, load, *, refresh=False):
         with self.workers[hash(key) % len(self.workers)]:
             with self.lock:
                 saved = self.cache.get(key)
-                if saved and monotonic() - saved[0] < self.ttl:
+                # Coalesce rapid manual refreshes as well as ordinary requests.
+                if saved and monotonic() - saved[0] < (min(self.ttl, 8) if refresh else self.ttl):
                     self.cache.move_to_end(key)
                     return saved[1]
             try:

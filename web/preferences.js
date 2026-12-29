@@ -81,6 +81,7 @@ function chartPage(target){
     <button type="button" data-edit="all" aria-pressed="${!cfg.count}">全部</button></div>`
   return `<div class="setting-scope"><h3>图表布局</h3>${picker('layout',id,choices,'选择图表布局')}</div>
     ${intra||close?'':row('K 线样式',radios('style',cfg.style,styles,'K 线样式'))}
+    ${['day','week','month','replay'].includes(scope)?row('对数坐标',toggle('logPrice',cfg.logPrice,'对数坐标'),'相同比例的涨跌占相同高度，便于看长周期'):''}
     ${intra?'':row('可见根数',count,'超出已有数据时显示全部')}
     ${allowedBasis(scope,fund)?row('价格口径',radios('basis',S.adjust,bases,'价格口径')):''}
     ${allowedBasis(scope,fund)&&!target.hk?row('分红与除权标记',toggle('marks',S.marks,'分红与除权标记'),'适用于提供分派记录的沪深证券'):''}
@@ -207,6 +208,7 @@ export function showPreferences(initial,setTheme){
     if(name==='theme')setTheme(value)
     else if(name==='count')return setCount(el)
     else if(name==='style')return changeChart({style:value})
+    else if(name==='logPrice')return changeChart({logPrice:el.checked})
     else if(name==='basis'||name==='marks'){
       setPriceView(name==='basis'?value:S.adjust,name==='marks'?el.checked:S.marks)
       const active=currentChart()

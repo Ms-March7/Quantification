@@ -12,7 +12,7 @@ import tempfile
 import zlib
 
 from .codec import decode, digest
-from .paths import ACTIONS, BASE, DATA, DB, FUNDAMENTALS, LOCAL, PREFERENCES, WATCHLIST, REPORTS, checked_file, linked_entry
+from .paths import ACTIONS, BASE, CAPITAL, DATA, DB, FUNDAMENTALS, LOCAL, PREFERENCES, WATCHLIST, REPORTS, checked_file, linked_entry
 
 MIB = 1024**2
 DATA_CAP = 32*MIB
@@ -45,7 +45,7 @@ def _project_files():
 
 
 def usage():
-    breakdown = dict(market=0, actions=0, fundamentals=0, reports=0, settings=0, watchlist=0,
+    breakdown = dict(market=0, actions=0, capital=0, fundamentals=0, reports=0, settings=0, watchlist=0,
                      breadth_cn=0, breadth_hk=0, localOther=0, evidence=0, other=0)
     report_count = 0
     for folder, name, size in _project_files():
@@ -55,6 +55,8 @@ def usage():
         elif (folder == LOCAL and name.partition(".")[0] in ("breadth_cn","breadth_hk") and
               name.partition(".")[2].split("-")[0] in ("sqlite3","partial","sources")):
             section = name.partition(".")[0]
+        elif f == CAPITAL:
+            section = "capital"
         elif f == FUNDAMENTALS:
             section = "fundamentals"
         elif f == ACTIONS:

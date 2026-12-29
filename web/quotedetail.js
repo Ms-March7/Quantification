@@ -135,10 +135,10 @@ export function financialSeries(reports,index,key,mode='same'){
   }).sort((a,b)=>a.end.localeCompare(b.end))
   // Preserve spacing even if an intermediate disclosure is absent or in a
   // different currency. Never interpolate the missing monetary amount.
-  let visible=points.slice(-12)
+  let visible=points
   if(visible.length&&['quarter','ttm'].includes(mode)){
     const ordinal=p=>+p.end.slice(0,4)*4+quarters.indexOf(p.end.slice(5))
-    const last=ordinal(visible.at(-1)),count=Math.min(12,last-ordinal(visible[0])+1)
+    const last=ordinal(visible.at(-1)),count=last-ordinal(visible[0])+1
     visible=Array.from({length:count},(_,i)=>{
       const n=last-count+i+1,year=Math.floor(n/4),q=n%4
       return points.find(p=>ordinal(p)===n)||{end:year+'-'+quarters[q],label:year+' Q'+(q+1),value:null}
@@ -151,9 +151,9 @@ export function financialSeries(reports,index,key,mode='same'){
   })
 }
 
-function financialChart(points,key,unit){
+function financialChart(points,key,unit,windowButton){
   const values=points.map(p=>p.value).filter(Number.isFinite)
-  if(!values.length)return '<p class="fin-empty">当前报告期内没有可比数据，请切换指标或报告期。</p>'
+  if(!values.length)return '<p class="fin-empty">当前区间没有可比数据，请切换指标或报告期。'+windowButton+'</p>'
   const amount=flowKeys.includes(key)
   const format=v=>amount?units(v,''):rate(v)
   const high=Math.max(0,...values),low=Math.min(0,...values),span=high-low||1
@@ -161,21 +161,23 @@ function financialChart(points,key,unit){
   const ticks=(high&&low?[high,0,low]:[high,(high+low)/2,low])
     .filter((v,i,a)=>a.indexOf(v)===i&&(v===0||Math.abs(v)/span>=.14))
   const mark=ticks.map(v=>`<span class="fin-tick${v===0?' baseline':''}" style="top:${y(v)}%"><i>${v===0?'0':format(v)}</i></span>`).join('')
-  const end=points.length-1, dense=points.length>6
+  const end=points.length-1, dense=points.length>6,long=points.length>12
   const columns=points.map((p,i)=>{
     const v=p.value,label=format(v)
     const detail=`${date(p.end)} · ${financialMetrics[key]} ${label}${amount?' '+unit:''} · 同比 ${p.change}`
     const h=v==null?0:Math.abs(v)/span*100
     const cls=v==null?'missing':v===0?'zero':v<0?'negative':''
     const tick=dense&&p.label.includes('Q')?p.label.slice(2).replace(' ',''):p.label
+    const labelAt=n=>Math.round(n*end/5)
+    const markX=!long||[0,1,2,3,4,5].some(n=>i===labelAt(n))
     return `<button type="button" class="fin-point ${cls}" aria-pressed="${i===end}" tabindex="${i===end?0:-1}"
       aria-label="${esc(detail)}" data-point="${i}" style="--start:${y(Math.max(0,v))}%;--size:${h}%">
-      <i></i>${dense?'':`<b>${label}</b>`}<span>${tick}</span></button>`
+      <i></i>${dense?'':`<b>${label}</b>`}${markX?`<span>${tick}</span>`:''}</button>`
   }).join('')
   const readouts=points.map((p,i)=>`<span data-readout="${i}"${i===end?'':' hidden'}>
     ${date(p.end)}<b>${format(p.value)}</b>同比 ${p.change}</span>`).join('')
-  return `<div class="fin-readout">${readouts}<small>${esc(amount?unit:'百分比')}</small></div>
-    <div class="fin-plot ${dense?'dense':''}" role="group" aria-label="${financialMetrics[key]}趋势，使用左右方向键逐期查看">
+  return `<div class="fin-readout">${readouts}<small>${esc(amount?unit:'百分比')}</small>${windowButton}</div>
+    <div class="fin-plot ${dense?'dense':''} ${long?'long':''}" role="group" aria-label="${financialMetrics[key]}趋势，使用左右方向键逐期查看">
       ${mark}${columns}</div>`
 }
 
@@ -191,7 +193,7 @@ function periodsTable(reports,index,key,mode,keys,points,unit){
     return `<td${k===key?' class="current"':''} title="${num(v)}${v==null?'':amount?esc(unit):'%'}">${amount?units(v,''):rate(v)}</td>`
   }).join('')}</tr>`).reverse().join('')
   const note={same:'匹配各年相同起止月日',annual:'按完整财年列示',quarter:'首季用原值，其余取相邻累计值之差',ttm:'截至每季末的近 12 个月合计'}[mode]
-  return `<details class="fin-history"><summary><span>逐期对照 ${icon('down',13)}</span>
+  return `<details class="fin-history"><summary><span>逐期对照 · ${valid} 期有值 ${icon('down',13)}</span>
     <small>${note}${valid===1?' · 仅一期有数据':''}${points.length!==valid?' · 缺报留空':''}</small></summary>
     <div><table aria-label="${trendModes[mode]} · ${esc(amount?unit:'百分比')}"><thead><tr><th scope="col">期末</th>${head}</tr></thead>
     <tbody>${rows}</tbody></table></div></details>`
@@ -209,13 +211,19 @@ function trend(reports,index,hk,options={}){
   }
   const mode=modes.includes(options.mode)?options.mode:'same'
   const points=financialSeries(reports,index,key,mode)
+  // Older annual-only disclosures cannot yield a single quarter. Keep those
+  // gaps in the comparison table without drawing years of empty leading bars.
+  const first=points.findIndex(p=>Number.isFinite(p.value))
+  const available=points.slice(Math.max(0,first))
+  const shown=options.expanded?available:points.slice(-12)
+  const more=available.length>12?`<button type="button" class="link fin-window" data-window aria-pressed="${!!options.expanded}">${options.expanded?'近 12 期':'全部区间'}</button>`:''
   const unit=money[r.currency]||r.currency
   const buttons=modes.map(k=>`<button type="button" data-trend="${k}" aria-pressed="${mode===k}">${trendModes[k]}</button>`).join('')
   const choices=Object.fromEntries(keys.map(k=>[k,financialMetrics[k]]))
   return `<section class="fin-trend" aria-label="财务趋势">
     <div class="fin-controls"><select id="qdMetric" aria-label="财务趋势指标">${opts(choices,key)}</select>
       <div role="group" aria-label="趋势口径">${buttons}</div></div>
-    ${financialChart(points,key,unit)}${periodsTable(reports,index,key,mode,keys,points,unit)}</section>`
+    ${financialChart(shown,key,unit,more)}${periodsTable(reports,index,key,mode,keys,points,unit)}</section>`
 }
 
 const trailing=[
@@ -375,13 +383,16 @@ export function showDetails(initial,type,selected,apply,status,history,peers){
     chart.mode=$('[data-trend][aria-pressed=true]',root).dataset.trend
     function change(patch,focus){
       const expanded=$('.fin-history',root)?.open
-      root.outerHTML=trend(reports,period,hk,{...chart,...patch})
+      Object.assign(chart,patch)
+      root.outerHTML=trend(reports,period,hk,chart)
       bindTrend()
       const table=$('.fin-history',body)
       if(expanded&&table)table.open=true
       if(focus)$(focus,body)?.focus({preventScroll:true})
     }
     metric.onchange=()=>change({key:metric.value},'#qdMetric')
+    const horizon=$('[data-window]',root)
+    if(horizon)horizon.onclick=()=>change({expanded:!chart.expanded},'[data-window]')
     $$('[data-trend]',root).forEach(b=>b.onclick=()=>change({mode:b.dataset.trend},'[data-trend][aria-pressed=true]'))
     $$('[data-fin-key]',body).forEach(b=>{
       b.setAttribute('aria-pressed',String(b.dataset.finKey===chart.key))
@@ -404,18 +415,33 @@ export function showDetails(initial,type,selected,apply,status,history,peers){
     })
   }
   function paintFinance(){
+    const expanded=$('.fin-history',body)?.open
     css($('.qd-fin',body),statements(book,reports,period,chart))
     bindTrend()
+    const table=$('.fin-history',body)
+    if(expanded&&table)table.open=true
   }
   function renderReports(){
     const choices=Object.fromEntries(reports.map(r=>[r.end,periodName(r)]))
-    css(body,`<div class="qd-fin-head"><h3>关键指标 <small>${reports.length} 期</small></h3><select aria-label="选择报告期" id="qdPeriod">${opts(choices,reports[period].end)}</select></div>
+    css(body,`<div class="qd-fin-head"><h3>关键指标 <small>${reports.length} 期</small></h3>
+      <div class="fin-period"><button type="button" data-step="1" title="上一报告期" aria-label="上一报告期">${icon('left',16)}</button>
+      <select aria-label="选择报告期" id="qdPeriod">${opts(choices,reports[period].end)}</select>
+      <button type="button" data-step="-1" title="下一报告期" aria-label="下一报告期">${icon('right',16)}</button></div></div>
+      ${chart.short?'<div class="fin-warning">长历史暂不可用，显示近期报表。<button type="button" class="link" data-full>重试长历史</button></div>':''}
       <div class="qd-fin"></div>`)
-    $('#qdPeriod',body).onchange=e=>{
-      const i=reports.findIndex(r=>r.end===e.target.value)
-      if(i>=0){period=i;paintFinance()}
+    const field=$('#qdPeriod',body),steps=$$('[data-step]',body)
+    const select=i=>{
+      if(!reports[i])return
+      period=i
+      field.value=reports[period].end
+      for(const b of steps)b.disabled=!reports[i+Number(b.dataset.step)]
+      paintFinance()
     }
-    paintFinance()
+    field.onchange=()=>select(reports.findIndex(r=>r.end===field.value))
+    for(const b of steps)b.onclick=()=>select(period+Number(b.dataset.step))
+    const retryLong=$('[data-full]',body)
+    if(retryLong)retryLong.onclick=()=>loadReports(true)
+    select(period)
     if(showCheck){
       showCheck=false
       const check=$('.qd-check',body)
@@ -425,14 +451,27 @@ export function showDetails(initial,type,selected,apply,status,history,peers){
       }else notify('当前缺少可核对的近 12 个月数据或报价')
     }
   }
-  async function loadReports(){
-    if(reports){renderReports();return}
+  async function loadReports(reload=false){
+    if(reports&&!reload){renderReports();return}
+    const old=reports?.[period]?.end
     const id=++request
     css(body,loading('正在核对报告期和财报币种…'))
     try{
-      const data=await financialData(code,undefined,!!S.info?.reportDepth)
+      const full=!!S.info?.reportDepth
+      let data
+      try{
+        data=await financialData(code,undefined,full)
+        if(!current(id))return
+        chart.short=false
+      }catch(error){
+        if(!full||!current(id))throw error
+        data=reports?{reports}:await financialData(code)
+        if(!current(id))return
+        chart.short=true
+      }
       if(!current(id))return
       reports=data.reports
+      period=Math.max(0,reports.findIndex(r=>r.end===old))
       renderReports()
     }catch(e){
       if(current(id))css(body,retry('暂未取得财务数据',e.message))
@@ -444,11 +483,11 @@ export function showDetails(initial,type,selected,apply,status,history,peers){
       css(body,loading('读取基金净值…'))
       const data=await api('fund-history?code='+code).catch(()=>null)
       if(!current(id))return
-      const r=data?.rows?.at(-1)
+      const r=data?.code===code&&!data.money?data.rows?.at(-1):null
       const values=r?grid(cell('单位净值',num(r[1],4))+cell('累计净值',num(r[2],4))+cell('净值日涨幅',rate(r[3],true),tone(r[3]))):
-        '<p class="qd-source">暂无净值记录</p>'
+        '<p class="qd-source">暂时无法核对该份额的净值。<button type="button" class="link" data-retry>重试</button></p>'
       css(body,section('场内 LOF · 基金净值',values,r?date(r[0]):'')+
-        '<p class="qd-source">天天基金披露净值，日期可能早于场内报价。</p>'+
+        '<p class="qd-source">'+(data?.stale?'上次成功读取的快照。':data?.recentUnavailable?'近期披露暂未核对。':'')+'天天基金披露净值，日期可能早于场内报价。</p>'+
         button('page','funds/lof/'+code,'查看基金走势'+icon('right',14),'btn'))
       return
     }
@@ -534,6 +573,7 @@ export function showDetails(initial,type,selected,apply,status,history,peers){
     else if(part==='value')valuation?.refresh()
     else if(part==='report'&&reports&&period===0){
       const block=$('.qd-roll',body),ratios=trailingMultiples(book,reports[0])
+      if(!block)return
       if(!ratios||!$('.qd-check',block))css(block,multiples(book,reports))
       else{
         $('h3 small',block).textContent='总市值 '+num(book.market_cap)+' 亿'

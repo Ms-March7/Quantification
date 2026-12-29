@@ -80,8 +80,8 @@ class Disclosures(unittest.TestCase):
         def fetch(url, **kwargs):
             query = parse_qs(urlsplit(url).query)
             if query["columns"] == ["TRADE_DATE"]:
-                if "filter" in query:
-                    self.assertEqual(query["filter"], ['(SECURITY_CODE="000001")'])
+                self.assertIn(query["filter"][0], ['(SECURITY_TYPE_CODE="058001001")',
+                                                  '(SECURITY_TYPE_CODE="058001001")(SECURITY_CODE="000001")'])
                 rows = [dict(TRADE_DATE=DAY)] * 2
             else:
                 self.assertEqual(query["filter"], [f"(TRADE_DATE='{DAY}')"])
@@ -132,6 +132,37 @@ class Disclosures(unittest.TestCase):
         with patch.object(s, "_request", side_effect=[(rows[:500], 730), (rows[500:729], 729)]):
             with self.assertRaises(LookupError):
                 s._records(DAY, s.BUY)
+
+    def test_market_coverage_counts_codes_and_respects_short_buy_ranking(self):
+        ordinary = filing(1)
+        multi = filing(2, reason="连续三个交易日内，涨幅偏离值累计达到20%")
+        sh = dict(filing(3, "600000"), SECUCODE="600000.SH")
+        docs = [ordinary, multi, sh]
+        packet = s._combine(DAY, docs, [seat(row) for row in docs], [seat(row) for row in docs])
+        self.assertEqual(packet["markets"], {"SZ": 1, "SH": 1, "BJ": 0})
+        self.assertEqual(packet["incomplete"], 0)
+
+    def test_market_rollout_refresh_cooldown_and_same_date_fallback(self):
+        first = dict(day=DAY, rows=[1], markets={"SZ": 1})
+        second = dict(day=DAY, rows=[1, 2], markets={"SZ": 1, "SH": 1})
+        empty = dict(day=DAY, rows=[], markets={})
+        with patch.object(s, "_dates", return_value=[DAY]), patch.object(s.time, "monotonic") as clock, \
+                patch.object(s, "_load", side_effect=[first, second, first, empty, second]) as load:
+            clock.return_value = 1
+            self.assertEqual(s.board()["rows"], [1])
+            clock.return_value = 10
+            self.assertEqual(s.board(refresh=True)["rows"], [1])
+            self.assertEqual(load.call_count, 1)
+            clock.return_value = 18
+            self.assertEqual(s.board(refresh=True)["rows"], [1, 2])
+            for now in [35, 51]:
+                clock.return_value = now
+                old = s.board(refresh=True)
+                self.assertTrue(old["stale"])
+                self.assertEqual(old["rows"], [1, 2])
+            clock.return_value = 70
+            self.assertFalse(s.board(refresh=True)["stale"])
+            self.assertEqual(load.call_count, 5)
 
     def test_bad_dates_cross_ticker_and_partial_page_are_rejected(self):
         for day, code in (("2025-02-31", ""), ("2025-01-07", ""), ("20250103", ""),

@@ -11,8 +11,10 @@ import math
 import re
 import time
 import urllib.request
+from urllib.parse import urlsplit
 
 from . import hongkong
+from .publicfeed import NoRedirect
 
 CN = dt.timezone(dt.timedelta(hours=8))
 SAMPLE = ("sh600519", "sz000001", "sz300750", "sh510300")
@@ -177,8 +179,14 @@ def fetch(url,timeout=7,*,compressed=False,referer=None):
     if referer:
         headers["Referer"]=referer
     request=urllib.request.Request(url,headers=headers) if headers else url
-    with urllib.request.urlopen(request, timeout=timeout) as resp:
-        if not resp.geturl().startswith("https://"):
+    parts=urlsplit(url)
+    public=parts.scheme=="https" and parts.netloc in (
+        "qt.gtimg.cn", "datacenter.eastmoney.com", "datacenter-web.eastmoney.com", "web.ifzq.gtimg.cn",
+        "vip.stock.finance.sina.com.cn")
+    open_request=(urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect).open
+                  if public else urllib.request.urlopen)
+    with open_request(request, timeout=timeout) as resp:
+        if not resp.geturl().startswith("https://") or public and resp.geturl()!=url:
             raise ValueError("非 HTTPS 响应")
         if compressed and resp.headers.get("Content-Encoding","").lower()=="gzip":
             try:

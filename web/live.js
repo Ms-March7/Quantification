@@ -3,14 +3,14 @@ import {bindBoard,bindQuoteTable} from './layout.js'
 import {recordPacket,acceptQuote,quoteIssue,quoteAge,staleAfter,snapshotDays} from './quoteclock.js'
 import {watchPlot} from './charts.js'
 import {bases,priceMenu,eventDialog,setPriceView} from './rights.js'
-import {tapeChart,lots,digits,buildTape,coversHistory} from './livechart.js'
+import {tapeChart,lots,digits,buildTape,coversHistory,historyRefreshDelay} from './livechart.js'
 
 import {centered,windowOf} from './viewport.js'
 import {overlays,inks} from './technicals.js'
 import {bindViewer,bindSize,chartTools,expandChart,paneButtons,loadProfile,saveProfile,profile,scrubBar,zoomBar,updateZoom,zoomCount} from './chartprefs.js'
 
 import {personal,members,valid,hk,hkGroup,symbol,quoteBatches,liveGroups,marketCodes,visibleMode,matchingSymbols} from './watchlist.js'
-import {labels,readGrid,saveGrid,readPoll,pollKey,speeds,fields,nextSort,ordered,reading,freshness,ageSlot,patchGrid,folderButton,watchTools,gridBar,gridFooter,gridHead,gridRows,compactHeading,configureGrid,valueSide,extraFields,fieldLabel,returns,metric,recordHistory} from './watchgrid.js'
+import {ColumnOrder,labels,readGrid,saveGrid,readPoll,pollKey,speeds,fields,nextSort,ordered,reading,sideReading,freshness,ageSlot,patchGrid,folderButton,watchTools,gridBar,gridFooter,gridHead,gridRows,compactHeading,configureGrid,valueSide,extraFields,fieldLabel,returns,metric,recordHistory} from './watchgrid.js'
 
 import {HKMarket,marketHeading,marketFooter,marketEmpty,marketSearch,pageSize,scopes as hkScopes} from './hkmarket.js'
 
@@ -30,6 +30,7 @@ I.paintStrip=indexStrip
 I.reorderFunds=ids=>editWatch('reorder',ids)
 const HK=new HKMarket()
 const watch=personal.codes
+const columnOrder=new ColumnOrder()
 const L={watch,personal:[...watch],group:'我的自选',selected:watch[0],books:new Map(),packet:null,period:globalThis.GuanlanMobile?'day':'line',delay:5,auto:true,
     grid:null,armed:new Set(),positions:new Map(),lastOpened:new Map(),known:new Map(),
     cfg:null,raw:null,data:null,busy:false,seq:0,nonce:0,time:0,skip:0,
@@ -62,6 +63,7 @@ const securityName=code=>L.known.get(code)||S.info.library?.funds[code]?.[0]||S.
 const inMarket=()=>L.group===hkGroup&&!L.hkCustom
 const readingMarket=()=>inMarket()&&!HK.ready&&!HK.failure
 function viewGrid(){
+  if(L.paged&&columnOrder.sort)return {...L.grid,...columnOrder.sort}
   if(!inMarket())return L.grid
   const grid={...L.grid,...HK.sort,hkOnly:true}
   if(!wide()){
@@ -139,7 +141,9 @@ function hydratePagedNames(){
   }).catch(()=>{}).finally(()=>{L.localNames=null})
 }
 function rebuildWatch(k,page){
+  cancelPageTurn()
   if(inMarket()){
+    columnOrder.attach('',[])
     L.paged=null
     if(!includeHK())setMarket('all')
     HK.arrange(k)
@@ -155,7 +159,7 @@ function rebuildWatch(k,page){
   L.total=codes.length
   const visible=marketCodes(codes,L.grid.market)
   const scope=L.group+'/'+(activeFolder()?.id||'')+'/'+L.grid.market
-  L.paged=globalThis.GuanlanMobile?null:quotePage(visible,scope,L.paged,k,page)
+  L.paged=globalThis.GuanlanMobile?null:quotePage(columnOrder.attach(scope,visible),scope,L.paged,k,page)
   L.watch=L.paged?.visible||visible
   if(L.paged)hydratePagedNames()
 }
@@ -232,15 +236,18 @@ function groupNav(){
     (L.index||L.lookup?'':button('groupInfo','',icon('book',15)+'预选依据','subtle','查看预选依据'))+'</div>'
 }
 function groupStats(){
+  if(L.paged&&columnOrder.counts)return breadth(...columnOrder.counts,'全栏有效报价 · '+columnOrder.snapshot.dates+' · 读取时间 '+columnOrder.snapshot.asof)
   const list=L.watch.map(k=>L.books.get(k)).filter(b=>b?.last>0&&b.prev>0)
   if(!L.watch.length)return L.hkCount?'已隐藏 '+L.hkCount+' 只港股':'暂无成员'
   if(!list.length)return '等待报价'
   const up=list.filter(b=>b.last>b.prev).length,down=list.filter(b=>b.last<b.prev).length
-  if(!globalThis.GuanlanMobile)return breadth(up,list.length-up-down,down)
+  if(!globalThis.GuanlanMobile)return breadth(up,list.length-up-down,down,L.paged?'按本页有效报价统计':undefined)
   return `<span class="up">涨 ${up}</span><span>平 ${list.length-up-down}</span><span class="down">跌 ${down}</span>`
 }
-function setGroup(g,k,marketChanged=false,page){
+function setGroup(g,k,marketChanged=false,page,packet){
   if(g!=='我的自选'&&!groups(true)[g])return
+  columnOrder.cancel()
+  const fromList=wide()&&!marketChanged&&g===L.group&&L.paged?.codes.includes(k)
   if(!marketChanged)savePosition()
   HK.cancel();clearTimeout(L.hkInput)
   if(g===hkGroup&&L.group!==hkGroup)L.previousGroup=L.group
@@ -252,8 +259,10 @@ function setGroup(g,k,marketChanged=false,page){
   setDetail(!!k&&L.watch.includes(k),true)
   redrawNav()
   try{localStorage.setItem('gl.group',g)}catch{}
-  restart()
+  if(fromList)address(true)
+  restart(packet)
   if(wide())restorePosition()
+  else revealSelected()
 }
 function describeGroup(){
   const shown=liveGroups(S.info.groups||{},S.info.hkStocks,includeHK()),n=Object.keys(shown).length,total=new Set(Object.values(shown).flat().map(r=>r.code)).size
@@ -514,9 +523,11 @@ function detailHeader(){
     ${button('refresh','',icon('refresh',17),'iconbtn','刷新行情')}</div></div>`
 }
 function setDetail(active,force=false){
+  cancelPageTurn()
   const changed=L.detail!==!!active
-  if(changed&&active&&!force)savePosition()
+  if(changed&&active&&!force){columnOrder.cancel();savePosition()}
   L.detail=!!active
+  L.alignAfterQuotes=active&&L.paged&&(L.busy||!liveBook())?L.selected:null
   if(active)mini.clear()
   $('.alert-bell')?.classList.toggle('armed',alerts.armed(L.selected))
   if(active)L.lastOpened.set(L.group,L.selected)
@@ -545,10 +556,49 @@ function searchInput(){
   return `<form id="addStock" class="search">${icon('search',16)}<input id="watchInput" type="search" aria-label="输入沪深六位代码、港股五位代码或名称" placeholder="代码或名称" maxlength="24" autocomplete="off">
     <button aria-label="查找或添加自选" title="查找或添加自选" type="submit">${icon('plus',17)}</button><div id="suggest" hidden></div></form>`
 }
+function columnFooter(){
+  const {pending,sort,snapshot,coverage}=columnOrder
+  const {codes}=L.paged
+  if(pending)return `<span class="column-progress" role="status">正在读取 ${num(pending.done,0)} / ${num(pending.total,0)}
+    ${button('columnOrder','cancel','取消','link')}</span>`+pageButtons()
+  const key=sort?.order||L.grid.order||'change'
+  const title=labels[key]||({name:'名称',code:'代码'})[key]
+  const numeric=key!=='name'&&key!=='code'
+  const control=sort?button('columnOrder','local','改为本页排序','link'):
+    button('columnOrder','full','全栏排序','link column-go','按'+title+'排列全部 '+codes.length+' 只，'+(numeric?'按需分批读取快照':'使用本机目录'))
+  const refresh=sort&&numeric?button('columnOrder','refresh',icon('refresh',14)+'重新排名','link'):''
+  const info=sort?(title+' '+(sort.asc?'↑':'↓')+(numeric?' · '+num(coverage,0)+' / '+num(codes.length,0)+' 有效 · '+snapshot.asof:' · 本机目录')):
+    (L.grid.order?title+' · ':'')+'当前按页排序'
+  const hint=sort&&numeric?'行情日期 '+snapshot.dates+'。按分批快照排定顺序，表内报价继续刷新。缺失及旧交易日的报价排在末尾。涨跌家数按全栏有效快照统计。':
+    '点表头选择指标，涨跌统计限本页。全栏排序只改变当前视图。'
+  const mixed=L.paged.codes.some(hk)&&L.paged.codes.some(k=>!hk(k))
+  const infoText=info+(mixed?' · 未换汇':'')
+  return `<span class="column-sort" title="${esc(hint)}"><span>${esc(infoText)}</span>${control}${refresh}</span>
+    <span class="column-notes">${sort&&numeric?'全栏涨跌快照 · 本页报价刷新':'涨跌统计限本页'}</span>${pageButtons()}`
+}
+function paintColumnFooter(){
+  if(wide()&&L.paged&&document.activeElement?.id!=='stockPage')css($('#gridFoot'),columnFooter())
+}
+async function sortColumn(action,grid={...viewGrid()}){
+  const p=L.paged
+  if(!p)return
+  cancelPageTurn()
+  if(action==='cancel'){columnOrder.cancel();paintColumnFooter();return}
+  if(action==='local')grid.order=''
+  else if(action==='full'&&!grid.order)Object.assign(grid,{order:'change',metric:'change',asc:false})
+  const viewing=L.detail?L.selected:''
+  try{
+    if(!await columnOrder.apply(grid,{request:api,names:securityName,paint:paintColumnFooter,force:action==='refresh'})
+      ||L.stopped||L.paged!==p)return
+    if(!viewing)L.positions.delete(posKey())
+    setGroup(L.group,viewing,false,1)
+    if(!viewing&&$('#quoteScroll'))$('#quoteScroll').scrollTop=0
+  }catch(err){if(!L.stopped&&L.paged===p)notify(err.message)}
+}
 function pageButtons(){
   const {page,pages}=L.paged
-  return `<span class="stock-page" title="行情、排序及涨跌统计范围为当前页">
-    <span>本页排序</span>
+  return `<span class="stock-page" title="${columnOrder.counts?'按全栏快照排序，报价按页刷新':'按页刷新报价和涨跌家数'}">
+    <span>${wide()?'':columnOrder.counts?'全栏快照':columnOrder.sort?'全栏排序':'本页排序'}</span>
     <button class="iconbtn" data-a="stockPage" data-v="-1" aria-label="上一页行情" ${page<=1?'disabled':''}>${icon('left',15)}</button>
     ${pageMenu('stockPage',page,pages,'跳转行情页码')}
     <button class="iconbtn" data-a="stockPage" data-v="1" aria-label="下一页行情" ${page>=pages?'disabled':''}>${icon('right',15)}</button>
@@ -572,6 +622,7 @@ function watchHTML(){
     </aside>`
 }
 function watchOrder(){
+  if(L.paged&&columnOrder.sort)return L.watch.slice()
   if(inMarket()&&!L.hkSide&&HK.count>pageSize)return L.watch.slice()
   return ordered(L.watch,L.books,viewGrid(),securityName)
 }
@@ -603,8 +654,8 @@ function watchRows(){
     box.scrollLeft=x;box.scrollTop=y
     mini.sync(spark?box:null,L.books,L.auto&&!L.error)
     if(inMarket())paintHKFooter()
-    else if(document.activeElement?.id!=='stockPage')
-      css($('#gridFoot'),gridFooter(grid,L.watch.some(hk),Object.keys(issues).length,L.days?.brief)+(L.paged?pageButtons():''))
+    else if(L.paged)paintColumnFooter()
+    else css($('#gridFoot'),gridFooter(grid,L.watch.some(hk),Object.keys(issues).length,L.days?.brief))
     return
   }
   const grid=viewGrid(),valuation=valueSide(grid),cell=valuation?'pb':grid.metric
@@ -617,15 +668,16 @@ function watchRows(){
   css(box,watchOrder().map(k=>{
     const b=L.books.get(k),ok=b?.last>0&&b?.prev>0,diff=ok?(b.last/b.prev-1)*100:0
     const missing=issues[symbol(k)]
-    const metric=missing?(L.packet?.offline?'无日线':'缺报'):
-      cell==='quote_at'?b?.quote_at.slice(11,19)||'—':reading(b,cell)
+    const exact=missing?(L.packet?.offline?'无日线':'缺报'):reading(b,cell)
+    const metric=missing?exact:sideReading(b,cell,exact)
+    const hint=esc(labels[cell]+' '+exact)
     const color=['change','move'].includes(cell)?tone(diff):returns.includes(cell)&&metric!=='—'?tone(b?.[cell]):''
     const full=b?.name||securityName(k)
     const brief=full.replace(/ETF.+$/,'ETF')
     return `<div class="watchrow ${L.selected===k?'active':''}">
        <button data-a="selectTicker" data-v="${k}" aria-current="${k===L.selected}" title="${esc(full)}"><span class="stockname"><b>${esc(brief)}</b><small>${hk(k)?'HK ':''}${k}${b?.offline&&b.quote_at.slice(0,10)!==S.info.end?' · '+b.quote_at.slice(0,10):''}${groupRow(k)?.weight?" · "+groupRow(k).weight+"%":""}${missing?'':ageSlot(k,b)}</small></span>
        <strong class="${valuation?'':tone(diff)}">${valuation?reading(b,'pe'):b?.last>0?num(b.last,digits(b)):'—'}</strong>
-       <span class="delta ${color} ${cell==='change'?'':'plain'}">${esc(metric)}</span></button>
+       <span class="delta ${color} ${cell==='change'?'':'plain'}" title="${hint}" aria-label="${hint}">${esc(metric)}</span></button>
        ${L.edit?button('remove',k,icon('close',15),'remove','删除自选 '+k):''}
     </div>`
   }).join(''))
@@ -852,6 +904,9 @@ function tickClock(){
 function display(){
   state();watchRows()
   if(listing())return
+  // The toolbar outlives the quote panel when changing rows or pages.
+  const volume=$('.detail-nav .pv-launch')
+  if(volume)volume.dataset.v=L.selected
   const b=liveBook()
   const missing=L.error||Object.keys(L.packet?.issues||{}).some(k=>k.slice(2)===L.selected)
   const panel=$('#drawer[open] #quoteDetails')
@@ -915,14 +970,14 @@ function configure(trial=null){
 }
 function chartControls(){
   if(!$('#chartControls'))return
-  const basis=!isDay()||primary()?'':selectedHK()?`<select id="basis" class="compact" aria-label="港股复权方式">${opts(bases,S.adjust)}</select>`:priceMenu('basis',S.adjust,S.marks)
+  const basis=!isDay()||primary()?'':selectedHK()?`<select id="basis" class="compact" aria-label="港股复权方式">${opts(bases,S.adjust)}</select>`:priceMenu('basis',S.adjust,S.marks,fund())
   const bars={line:'分时',day:'日 K',week:'周 K',month:'月 K'}
   if(primary()&&L.index.mode==='daily')delete bars.line
   if(primary()&&L.index.closeOnly)Object.assign(bars,{day:'日线',week:'周线',month:'月线'})
   const minutes={'':'分钟',m1:'1 分',m5:'5 分',m15:'15 分',m30:'30 分',m60:'60 分'}
   const minute=primary()&&L.index.mode!=='cn'?'':`<select id="minute" class="compact ${/^m\d/.test(L.period)?'selected':''}" aria-label="分钟周期">${opts(minutes,L.period)}</select>`
   const toggle=L.period==='day'&&!fund()?`<button class="gs-switch" data-a="toggleStudy" aria-pressed="${showSignals()}" title="在日 K 叠加趋势标记并显示策略试算">G/S</button>`:''
-  css($('#chartControls'),`<div class="periodline">${segment('period',bars,L.period)}${minute}${toggle}${basis&&!selectedHK()?button('distribution','','分红送转','dividend-link'):''}${basis}</div>${chartTools()}`)
+  css($('#chartControls'),`<div class="periodline">${segment('period',bars,L.period)}${minute}${toggle}${basis&&!selectedHK()?button('distribution','',fund()?'分红折算':'分红送转','dividend-link'):''}${basis}</div>${chartTools()}`)
   if($('.middle')?.classList.contains('expanded'))expandChart($('.middle'),true)
   const intra=L.period==='line'
   css($('#chartActions'),paneButtons(L.period,L.cfg,fund())+(intra?'':zoomBar()))
@@ -940,7 +995,7 @@ function liveView(){
 }
 function earlierHistory(manual=false){
   const view=liveView()
-  if(!primary()||!view||L.loading||!isDay())return
+  if(!view||L.loading||!isDay())return
   if((view.history==='recent'&&(manual||view.start===0))||(manual&&view.history==='partial'))loadTape(true,true)
 }
 function move(next,all=false,requested=0){
@@ -988,7 +1043,7 @@ function paint(reuse=false){
   if(listing()||!host||!L.data||(L.data.index?L.data.code:L.data.code.slice(2))!==L.selected||L.period!==L.data.period||chartBasis()!==L.data.basis)return
   S.stopPlot?.()
   const b=liveBook()
-  if(!reuse||!L.raw)L.raw=buildTape(L.data,b,activeTrace(),L.cfg.lengths)
+  if(!reuse||!L.raw)L.raw=buildTape(L.data,b,activeTrace(),L.cfg.lengths,L.cfg)
   const raw=L.raw
   const view=liveView()
   if(view){L.skip=view.skip;updateZoom(view)}
@@ -1004,11 +1059,12 @@ function paint(reuse=false){
   const progress=L.data.history==='loading'?'<span role="status">正在加载更早的日线…</span>':
     L.data.refreshFailed?'<span class="warntext">更新失败，保留上次读数　'+button('retryTape','','重试','link')+'</span>':
     L.data.history==='partial'?'<span class="warntext">早期日线未取全　'+button('retryHistory','','重试','link')+'</span>':''
-  css($('#chartSource'),`<span>${esc(source)} · ${range}</span>${progress}${scale?'<span class="basis-note">'+esc(scale)+'</span>':''}${extra?'<span class="warntext">'+esc(extra)+'</span>':''}`)
+  css($('#chartSource'),`<span>${esc(source)} · ${range}</span>${progress}${L.cfg.logPrice?'<span id="priceScaleNote"></span>':''}${scale?'<span class="basis-note">'+esc(scale)+'</span>':''}${extra?'<span class="warntext">'+esc(extra)+'</span>':''}`)
   S.stopPlot=watchPlot(host,(el,w,h)=>{
     const focusTime=L.focusTime
     L.focusTime=null
     return tapeChart(el,w,h,raw,{book:b,period:L.period,cfg:L.trial?{...L.cfg,signals:true}:L.cfg,focusTime,count:L.cfg.count,
+      onScale:label=>{const note=$('#priceScaleNote');if(note)note.textContent=label},
       data:L.data,marks:!primary()&&S.marks,onHover:legend,offset:L.skip,threshold:p.activity,flowLabel:S.info.flows[p.flow],floor:p.floor})
   })
 }
@@ -1016,11 +1072,12 @@ async function loadTape(force=false,earlier=false){
   if(L.stopped||document.hidden||listing())return
   const code=L.selected,p=L.period,basis=chartBasis()
   const key=code+p+basis
-  const throttle=p==='line'?4000:isDay()?30000:12000
+  const quoted=liveBook()?.quote_at
+  const throttle=p==='line'?4000:isDay()?historyRefreshDelay(L.data,quoted):12000
   if(!force&&L.failedChart?.key===key&&L.failedChart.until>Date.now()&&(!L.data||L.data.key===key))return
   if(L.loading===key){if(L.data?.key===key)paint();return}
   if(!force&&L.data&&L.data.key===key&&(Date.now()-L.time)<throttle){paint();return}
-  const full=primary()&&isDay()&&L.data?.key===key&&(earlier||L.data.extended)
+  const full=isDay()&&L.data?.key===key&&(earlier||L.data.extended)
   L.loading=key
   const id=++L.nonce
   if(earlier&&full){
@@ -1039,7 +1096,7 @@ async function loadTape(force=false,earlier=false){
     const tape=await api((primary()?'index-tape':'tape')+'?code='+code+'&period='+p+'&basis='+basis+(full?'&history=all':''))
     if(id!==L.nonce||L.stopped)return
     if(full&&!coversHistory(tape,L.data))throw Error('早期日线暂不可用')
-    L.failedChart=null;L.data={...tape,key,extended:full};L.time=Date.now()
+    L.failedChart=null;L.data={...tape,key,quoted,extended:full};L.time=Date.now()
     if(!primary()&&recordHistory(tape))display()
     if(!S.info.mobile&&p==='line'&&L.grid.showSpark&&isFavorite(code)&&!primary())mini.seed(code,tape)
     if(primary()&&tape.reference){
@@ -1052,7 +1109,10 @@ async function loadTape(force=false,earlier=false){
     if(id!==L.nonce||L.stopped)return
     L.failedChart={key,until:Date.now()+30000}
     if(full&&L.data?.key===key){
-      if(earlier)L.data.history='partial'
+      if(earlier){
+        Object.assign(L.data,{history:'partial',extended:true,quoted})
+        L.time=Date.now()
+      }
       else L.data.refreshFailed=true
       paint(true)
       return
@@ -1121,15 +1181,15 @@ function partialQuotes(n){
     },Math.max(0,220-(performance.now()-painted)))
   }
 }
-async function requestQuotes(path){
-  const packet=recordPacket(await api(path))
+async function requestQuotes(path,signal){
+  const packet=recordPacket(await api(path,undefined,signal))
   if(packet.indices?.length){
     const previous=new Map((L.packet?.indices||[]).map(q=>[q.code,q]))
     packet.indices=packet.indices.map(q=>acceptQuote(q,previous.get(q.code)))
   }
   return packet
 }
-async function refresh(force=true){
+async function refresh(force=true,prepared){
   alerts.sync()
   if(L.stopped||document.hidden||L.busy||!quotesVisible())return
   clearTimeout(L.timer)
@@ -1138,7 +1198,7 @@ async function refresh(force=true){
   const waitForBook=S.info.mobile&&isDay()
   if(!waitForBook&&(force||!L.data))loadTape(force)
   try{
-    const p=L.index?await requestQuotes('index-snapshot?code='+L.index.symbol):await quoteBatches(L.watch,requestQuotes,()=>!L.stopped&&n===L.seq,requestIndices(),S.info.mobile?null:partialQuotes(n))
+    const p=prepared||(L.index?await requestQuotes('index-snapshot?code='+L.index.symbol):await quoteBatches(L.watch,requestQuotes,()=>!L.stopped&&n===L.seq,requestIndices(),S.info.mobile?null:partialQuotes(n)))
     if(L.stopped||n!==L.seq)return
     L.packet=p;L.receivedAt=performance.now();L.error=''
     if(L.index){
@@ -1160,23 +1220,52 @@ async function refresh(force=true){
     if(n===L.seq&&!L.stopped){
       L.busy=false
       display()
+      if(L.alignAfterQuotes===L.selected&&L.detail)revealSelected()
+      L.alignAfterQuotes=null
       nextPoll()
     }
   }
 }
+// Folder IDs start with g. A separate p segment preserves the search origin
+// across browser Back, refreshes and jumps outside the current column.
+// Links from research panels should keep the watchlist available for ↑ and ↓.
+// Searches within the quote board have a specific return path of their own.
+export function linkedWatch(hash,codes=L.personal,market=L.grid?.market||'all'){
+  const match=/^#live\/quote\/(\d{5,6})\/([a-z0-9]+)$/.exec(hash)
+  if(!match||!valid(match[1])||!Object.hasOwn(periods,match[2])||!codes.includes(match[1])
+     ||!marketCodes([match[1]],market).length)return hash
+  return '#live/'+match[1]+'/'+match[2]+'/my'
+}
+export function listLocation(id,child){
+  const folder=/^g[a-z0-9]{1,32}$/.test(id||'')?id:''
+  const page=/^p([1-9]\d{0,4})$/.exec((folder?child:id)||'')
+  return {folder,page:page?Number(page[1]):1}
+}
+function listOrigin(){
+  return L.paged&&location.hash.startsWith('#live/list/')?location.hash:null
+}
+function followQuoteLink(hash){
+  const origin=wide()&&listOrigin()
+  location.hash=hash
+  if(origin)history.replaceState({stockList:origin},'',location.hash)
+}
 function address(push=false){
   const id=(sectionId(L.group)||'my')+(activeFolder()?'/'+L.folder:'')
-  const scope=inMarket()&&(HK.scope!=='all'||HK.page>1)?'/'+HK.scope+(HK.page>1?'/'+HK.page:''):''
+  const scope=inMarket()&&(HK.scope!=='all'||HK.page>1)?'/'+HK.scope+(HK.page>1?'/'+HK.page:''):
+    L.paged?.page>1?'/p'+L.paged.page:''
   const route=L.index?indexRoute(L.index,L.period,L.selected):L.lookup?'#live/quote/'+L.selected+'/'+L.period:wide()?'#live/list/'+id+scope:mobileList()?'#live':'#live/'+L.selected+'/'+L.period+'/'+id
-  if(!L.stopped&&S.page==='live'&&location.hash!==route)history[push?'pushState':'replaceState'](null,'',route)
+  if(!L.stopped&&S.page==='live'&&location.hash!==route){
+    const origin=push?listOrigin():L.detail&&history.state?.stockList
+    history[push?'pushState':'replaceState'](origin?{stockList:origin}:null,'',route)
+  }
 }
-function restart(){
+function restart(packet){
   address()
   clearTimeout(L.timer)
   L.busy=false;L.seq++;L.skip=0
   if(!listing())configure()
   display()
-  refresh(true)
+  refresh(true,packet)
 }
 function revealSelected(){
   const box=$('#watchRows'),item=$('.watchrow.active')
@@ -1226,7 +1315,7 @@ function openIndex(value){
     if(selected!==L.selected)select(selected)
     return
   }
-  location.hash=indexRoute(item,L.index?L.period:'day',selected)
+  followQuoteLink(indexRoute(item,L.index?L.period:'day',selected))
 }
 function matches(value){
   const current=Object.fromEntries(Object.values(S.info.groups).flat().map(r=>[r.code,r.name]))
@@ -1287,10 +1376,58 @@ function turnMarketPage(page){
   L.positions.delete(posKey())
   updateMarket()
 }
-function turnStockPage(page){
+// Decide the destination from exactly the snapshot that will be displayed.
+// For quote-dependent orders, choosing a code before the final batch arrives
+// can jump to the last row instead of the first, skipping the entire page.
+export async function pageLanding(codes,grid,{backward=false,names,request,active,indices}){
+  const needsBook=grid.order&&grid.order!=='code'
+  const packet=needsBook?await quoteBatches(codes,request,active,indices):null
+  if(!active()||needsBook&&!packet)return null
+  const books=new Map((packet?.books||[]).map(b=>[b.code.slice(2),b]))
+  const order=ordered(codes,books,grid,names)
+  return {code:order.at(backward?-1:0),packet}
+}
+function cancelPageTurn(){
+  if(!L.pageTurn)return
+  L.pageTurn.abort()
+  L.pageTurn=null
+  const picker=$('#stockPage')
+  if(picker){
+    picker.removeAttribute('aria-busy')
+    picker.closest('.stock-page').firstElementChild.textContent=columnOrder.counts?'全栏快照':columnOrder.sort?'全栏排序':'本页排序'
+  }
+}
+async function turnStockPage(page,backward=false){
   const p=L.paged
-  if(!p||!Number.isInteger(page)||page===p.page||page<1||page>p.pages)return
-  setGroup(L.group,L.detail?p.codes[(page-1)*p.size]:'',false,page)
+  if(!p||!Number.isInteger(page)||page<1||page>p.pages)return
+  cancelPageTurn()
+  if(page===p.page)return
+  if(!L.detail){columnOrder.cancel();setGroup(L.group,'',false,page);return}
+  if(columnOrder.sort){
+    const rows=p.codes.slice((page-1)*p.size,page*p.size)
+    setGroup(L.group,rows.at(backward?-1:0),false,page)
+    return
+  }
+  const pending=L.pageTurn=new AbortController()
+  const active=()=>L.pageTurn===pending&&!L.stopped&&L.detail&&L.paged===p
+  const picker=$('#stockPage')
+  if(picker){
+    picker.value=String(p.page)
+    picker.setAttribute('aria-busy','true')
+    picker.closest('.stock-page').firstElementChild.textContent='加载中…'
+  }
+  const codes=p.codes.slice((page-1)*p.size,page*p.size)
+  try{
+    const result=await pageLanding(codes,viewGrid(),{
+      backward,names:securityName,active,indices:requestIndices(),
+      request:path=>requestQuotes(path,pending.signal)
+    })
+    if(result&&active())setGroup(L.group,result.code,false,page,result.packet)
+  }catch(err){
+    if(active())notify('翻页失败 · '+err.message)
+  }finally{
+    if(L.pageTurn===pending)cancelPageTurn()
+  }
 }
 async function sortMarket(key,force=false){
   if(!inMarket()||!wide()||!HK.count)return
@@ -1337,7 +1474,7 @@ function openResult(k){
     savePosition()
     if(!L.index||!I.back.startsWith('#live/quote/'))L.lookupBack=liveOrigin()
   }
-  location.hash='#live/quote/'+k+'/'+(L.detail&&!L.index?L.period:preferredPeriod())
+  followQuoteLink('#live/quote/'+k+'/'+(L.detail&&!L.index?L.period:preferredPeriod()))
 }
 async function saveResult(k){
   if(!valid(k))return
@@ -1499,18 +1636,20 @@ export function liveChange(key,v){
   }
   if(key==='showHK'){changeMarket(v?'all':'cn');return}
   if(key==='hkPage'){turnMarketPage(+v);return}
-  if(key==='stockPage'){turnStockPage(+v);return}
+  if(key==='stockPage')return turnStockPage(+v)
   if(key==='hkQuery'){
     clearTimeout(L.hkInput)
     L.hkInput=setTimeout(()=>filterMarket(v),220)
     return
   }
   if(key==='compactMetric'&&Object.hasOwn(labels,v)&&v!=='price'){
+    cancelPageTurn()
     const grid=viewGrid()
     grid.metric=v;grid.order=v;grid.asc=false
+    if(L.paged&&columnOrder.sort)return sortColumn('change',grid)
     if(inMarket())L.hkSide=grid
     else saveGrid(L.grid)
-    watchRows();return
+    watchRows();revealSelected();return
   }
   if(key==='minute'&&v){liveAction('period',v);return}
   if(['quickDelay','detailDelay','delay'].includes(key)){
@@ -1553,6 +1692,11 @@ export function liveAction(action,v){
     case 'resetIndex':I.change(L,'resetIndex','');closeResults();break
     case 'fundTab':I.bookOpen=v==='depth';I.right(L,liveBook(),depth);break
     case 'watchHome':
+      if(L.detail&&globalThis.history?.state?.stockList){
+        cancelPageTurn()
+        history.back()
+        break
+      }
       if(L.index){location.hash=I.back;break}
       if(L.lookup){location.hash=L.lookupBack||'#live/list/my';break}
       setDetail(false);address();state();break
@@ -1565,7 +1709,8 @@ export function liveAction(action,v){
     case 'hkReload':
       if(inMarket()){L.namesRetry=0;HK.failure=false;loadHKNames();paintHKFooter()}
       break
-    case 'stockPage':if(L.paged)turnStockPage(L.paged.page+Number(v));break
+    case 'columnOrder':return sortColumn(v)
+    case 'stockPage':if(L.paged)return turnStockPage(L.paged.page+Number(v));break
     case 'hkStep':turnMarketPage(HK.page+Number(v));break
     case 'hkCancel':HK.cancel();paintHKFooter();break
     case 'hkRerank':return sortMarket(HK.sort.order,true)
@@ -1582,8 +1727,7 @@ export function liveAction(action,v){
       const xs=inMarket()&&!L.hkSide&&HK.count>pageSize?HK.rows:watchOrder(),i=xs.indexOf(L.selected)
       if(L.paged&&(i+Number(v)<0||i+Number(v)>=xs.length)){
         const p=L.paged,next=(p.page-1+Number(v)+p.pages)%p.pages
-        const at=Number(v)>0?next*p.size:Math.min((next+1)*p.size,p.codes.length)-1
-        setGroup(L.group,p.codes[at]);break
+        return turnStockPage(next+1,Number(v)<0)
       }
       const target=xs[(i+Number(v)+xs.length)%xs.length]
       if(inMarket()&&!L.watch.includes(target))updateMarket(target)
@@ -1636,12 +1780,20 @@ export function liveAction(action,v){
     case 'sideMode':{
       const grid=viewGrid()
       grid.metric=grid.order=v==='pe'?'pe':'change';grid.asc=grid.metric==='pe'
+      if(L.paged&&columnOrder.sort)return sortColumn('change',grid)
       if(inMarket())L.hkSide=grid
       else saveGrid(L.grid)
       watchRows()
       break
     }
     case 'watchSort':
+      cancelPageTurn()
+      columnOrder.cancel()
+      if(L.paged&&columnOrder.sort){
+        const grid=viewGrid()
+        nextSort(grid,v)
+        return sortColumn('change',grid)
+      }
       if(inMarket()&&wide())return sortMarket(v)
       if(inMarket()){
         const grid=viewGrid()
@@ -1649,6 +1801,7 @@ export function liveAction(action,v){
       }else{nextSort(L.grid,v);saveGrid(L.grid)}
       watchRows()
       if($('#quoteScroll'))$('#quoteScroll').scrollTop=0
+      else revealSelected()
       break
     case 'market':if(['all','hk','cn'].includes(v))changeMarket(v);break
     case 'group':
@@ -1727,7 +1880,8 @@ export function renderLive(){
   I.customList=L.sections?.find(r=>r.id==='index')?.codes
   if(S.revealIndexList){I.showStars(false);I.section=I.query='';S.revealIndexList=false}
   I.choices=readChoices()
-  L.folder=route==='list'&&p==='my'?id:id==='my'?child:''
+  const requested=listLocation(id,child)
+  L.folder=route==='list'&&p==='my'?requested.folder:id==='my'?child:''
   const next=route==='index'?I.get(p):null
   const lookup=route==='quote'&&I.items.length>0&&valid(p)
   const reset=!!L.index||!!next||!!L.lookup||lookup
@@ -1779,7 +1933,7 @@ export function renderLive(){
     }
     const prev=L.watch
     const groupChanged=g!==L.group
-    L.group=g;rebuildWatch(code)
+    L.group=g;rebuildWatch(code,list?requested.page:undefined)
     if(groupChanged||prev.join()!==L.watch.join()){
       L.books.clear();L.packet=null;L.data=null;L.skip=0
     }
@@ -1806,6 +1960,7 @@ export function renderLive(){
    <aside class="panel depth" id="depth"></aside></section>
    <div class="hint-line live-note"><span id="snapAt">腾讯公开行情</span><span>北京时间 · 仅在连续竞价时自动刷新</span></div>`
   setDetail(L.detail);revealGroup()
+  if(wide()&&(L.paged||requested.page>1))address()
   const unbindBoard=bindBoard($('.board'))
   $('#studyToggle').addEventListener('toggle',e=>{
     if(L.stopped||e.currentTarget!==$('#studyToggle'))return
@@ -1841,7 +1996,7 @@ export function renderLive(){
     startClock()
     tickClock()
     alerts.sync()
-    if(document.hidden||L.stopped){mini.clear();HK.cancel();paintHKFooter();return}
+    if(document.hidden||L.stopped){mini.clear();HK.cancel();columnOrder.cancel();cancelPageTurn();paintHKFooter();paintColumnFooter();return}
     if(wide()&&own()&&L.grid.showSpark)mini.sync($('#quoteScroll'),L.books,L.auto&&!L.error)
     if(await syncWatch())return
     if(L.auto||!L.packet)refresh()
@@ -1920,6 +2075,9 @@ export function renderLive(){
   document.addEventListener('visibilitychange',visible)
   document.addEventListener('keydown',back,true)
   S.stopLive=()=>{
+    columnOrder.cancel()
+    if(S.page!=='live')columnOrder.attach('',[])
+    cancelPageTurn()
     clearInterval(clock);mini.clear()
     unbindBoard();savePosition();L.pin?.disconnect();HK.cancel();clearTimeout(L.hkInput)
     L.trial=null;L.stopped=true;L.previewID=(L.previewID||0)+1;clearTimeout(L.timer);L.seq++;L.nonce++;L.busy=false;L.loading=null

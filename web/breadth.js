@@ -75,9 +75,11 @@ const action=(key,label,cls='link',disabled=false)=>`<button type="button" data-
 const mb=n=>n>=1073741824?num(n/1073741824,2)+' GiB':num((n||0)/1048576,1)+' MiB'
 export function updateView(s){
   const sync=s.partial?'继续同步':s.version===1?'扩展历史数据':s.ready?'检查收盘更新':'同步收盘数据'
+  const current=s.ready&&s.through?'可用至 '+date(s.through):'等待首批数据'
+  const pending=s.pendingEnd&&s.pendingEnd!==s.through?' · 目标 '+date(s.pendingEnd):''
   return `<div class="mix-update" role="status">
-    ${s.running||s.external?`<div class="mix-sync"><i class="spinner"></i>${esc(s.external?'本机正在同步'+(s.label?' · '+s.label:'收盘数据'):s.label||'检查交易日历')}${s.progress?' · '+num(s.progress,1)+'%':''}${s.external?'':action('pause','暂停','btn')}</div>
-      <progress aria-label="收盘数据同步进度" max="100" ${s.progress?`value="${Number(s.progress)}"`:''}></progress>`:
+    ${s.running||s.external?`<div class="mix-sync"><i class="spinner"></i>${esc(s.external?'本机正在同步'+(s.label?' · '+s.label:'收盘数据'):s.label||'检查交易日历')}${s.progress?' · 本步 '+num(s.progress,1)+'%':''}${s.external?'':action('pause','暂停','btn')}</div>
+      <progress aria-label="当前步骤进度" max="100" ${s.progress?`value="${Number(s.progress)}"`:''}></progress><p>${esc(current+pending)}。校验通过后切换。</p>`:
       `<div class="mix-sync">${s.invalid?'':action('sync',icon('refresh',16)+(s.busy?'另一市场正在同步':sync),'btn primary',s.busy)}
         ${s.size&&!s.busy?action('clear','清理该市场缓存'):''}</div>`}
     ${s.error?'<p class="warntext">'+esc(s.error)+'</p>':''}

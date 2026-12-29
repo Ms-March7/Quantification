@@ -348,6 +348,25 @@ html:has(.expanded){overflow:hidden}
 .storage-panel .storage-lead small{color:var(--mid);font-size:13px}
 .storage-number{margin-top:4px;font:650 31px/1.2 var(--num);letter-spacing:-1px;font-variant-numeric:tabular-nums}
 .storage-number small{font-weight:500;letter-spacing:0}
+.storage-files{margin-top:12px}
+.storage-files summary,.store-data-row,.store-data-name,.store-data-head{display:flex;align-items:center;gap:8px}
+.storage-files summary{list-style:none;cursor:pointer;color:var(--mid);font-size:13px;padding-block:4px}
+.storage-files summary::-webkit-details-marker{display:none}
+.storage-files summary span{margin-left:auto;font:12px var(--num);color:var(--muted)}
+.storage-files[open] summary .icon:last-child{transform:rotate(180deg)}
+.storage-files summary:hover,.store-data-row:hover,.store-data-row:focus-visible{color:var(--blue)}
+.store-rights{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.store-rights .link{font-size:13px;min-height:25px}
+.store-data-head{margin-top:16px;justify-content:space-between;border-top:1px solid var(--line);padding:15px 0 6px}
+.store-data-head b{font-size:14px}
+.store-data-head small,.store-data-info small{font-size:12px;color:var(--muted)}
+.store-data-row{width:100%;text-align:left;padding:8px 9px;font-size:13px;line-height:1.4;border-radius:8px;white-space:normal}
+.store-data-name{flex:0 0 100px;color:inherit}
+.store-data-info{flex:1;display:grid;gap:2px;font-variant-numeric:tabular-nums}
+.store-data-row>.icon{color:var(--dim);margin-left:auto}
+.store-data-info b{font:600 14px var(--num)}
+.store-data-row.updating small{color:var(--blue)}
+.store-data-row:hover,.store-data-row:focus-visible{background:var(--sunken)}
 .storage-meter{font:12.5px var(--font);color:var(--mid);margin-top:18px}
 .storage-panel progress{appearance:none;display:block;width:100%;height:6px;border:none;border-radius:5px;overflow:hidden;margin:9px 0 17px;color:var(--blue);background:var(--line)}
 .storage-panel progress::-webkit-progress-bar{background:var(--line)}
@@ -360,6 +379,12 @@ html:has(.expanded){overflow:hidden}
 .storage-item span{margin-left:auto;text-align:right}
 .storage-total{padding-top:13px;border-top:1px dashed var(--line);color:var(--mid);font-size:12.5px}
 .storage-summary{color:var(--mid);font-size:13px}
+.restore-scope{display:grid;gap:8px;margin:14px 0}
+.storage-panel .restore-scope label{display:flex;flex-direction:row;align-items:flex-start;gap:10px;margin:0;border:1px solid var(--line);border-radius:10px;padding:12px 14px;cursor:pointer}
+.storage-panel .restore-scope input{flex:0 0 16px;width:16px;height:16px;padding:0;margin:2px 0 0;accent-color:var(--blue);cursor:pointer}
+.restore-scope b{font-size:14px}
+.restore-scope small{display:block;color:var(--mid);font-size:12.5px;line-height:1.65;margin-top:4px}
+.storage-panel .restore-scope label:has(:checked){color:var(--blue);background:var(--accent);border-color:color-mix(in srgb,var(--blue) 32%,var(--line))}
 .storage-panel .storage-actions{justify-content:flex-start;margin-top:14px}
 .storage-actions .btn{min-height:36px}
 .storage-panel .storage-tools h3{margin-bottom:0}
@@ -457,7 +482,7 @@ html:has(.expanded){overflow:hidden}
 .q-field button{min-width:0}
 .watchcapt .q-dir{font-size:10px}
 .watchcapt button:not(.sorted) .q-dir{display:none}
-.watchrow .delta.plain{background:none;font-weight:500;overflow:hidden;text-overflow:ellipsis}
+.watchrow .delta.plain{padding-inline:0;font-variant-numeric:tabular-nums;background:none;font-weight:500;overflow:hidden;text-overflow:ellipsis}
 .quote-editor section{padding:15px 0;border-bottom:1px solid var(--line)}
 .quote-editor h3{font-size:14px;margin:0 0 12px}
 .quote-editor p,.hk-hint{font-size:12px;line-height:1.8;color:var(--muted);margin:10px 0}

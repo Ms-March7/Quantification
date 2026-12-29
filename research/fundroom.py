@@ -13,14 +13,16 @@ HOME = "https://fund.eastmoney.com/"
 CODES = HOME + "js/fundcode_search.js"
 DAILY = HOME + ("Data/Fund_JJJZ_Data.aspx?t=1&lx=1&letter=&gsid=&text=&sort=zdf,desc"
                 "&page=1,50000&dt=&atfc=&onlySale=0")
-RANK = (HOME + "data/rankhandler.aspx?op=ph&dt=kf&ft=all&rs=&gs=0&sc=rzdf&st=desc&sd=&ed="
-        "&qdii=&tabSubtype=,,,,,&pi=1&pn=45000&dx=1")
+RANK = (HOME + "data/rankhandler.aspx?op=ph&dt=kf&ft=all&rs=&gs=0&sc=dm&st=asc&sd=&ed="
+        "&qdii=&tabSubtype=,,,,,&pi={}&pn={}&dx=1")
+RANK_SIZE = 11_000
+MAX_RANK_PAGES = 5
 MONEY = ("https://api.fund.eastmoney.com/FundRank/GetHbRankList?intCompany=0&MinsgType="
          "&IsSale=0&strSortCol=SYL_1N&orderType=desc&pageIndex=1&pageSize=2000")
 RECENT = "https://api.fund.eastmoney.com/f10/lsjz?fundCode={}&pageIndex=1&pageSize=20"
 _CODE = re.compile(r"[0-9]{6}")
 _catalog = Snapshots(1, 30 * 60, 24 * 3600)
-_changes = Snapshots(1, 30 * 60, 60 * 60)
+_changes = Snapshots(MAX_RANK_PAGES, 30 * 60, 60 * 60)
 _history = Snapshots(12, 20 * 60, 24 * 3600)
 # Keep only compact directory rows and a few recently opened series in memory.
 # The embedded data is read as JSON, never executed as JavaScript.
@@ -62,8 +64,12 @@ def _daily(src):
 
 def _supplement(rows, source):
     """Only transfer a reported change for an identical share, day and NAV."""
+    return _matching_changes(rows, _value(source, "datas", prop=True) or [])
+
+
+def _matching_changes(rows, records):
     result = {}
-    for item in _value(source, "datas", prop=True) or []:
+    for item in records:
         if not isinstance(item, str):
             continue
         fields = item.split(",", 7)
@@ -83,19 +89,70 @@ def _supplement(rows, source):
     return result
 
 
+def _rank_page(rows, stamp, page):
+    """Read a bounded code-ordered page. Never depend on a fund's position in the list."""
+    def load():
+        source = read(RANK.format(page, RANK_SIZE), HOME + "data/fundranking.html",
+                      limit=3_000_000, timeout=13)
+        records = _value(source, "datas", prop=True)
+        total, index, pages = (_value(source, k, prop=True) for k in ("allRecords", "pageIndex", "allPages"))
+        if not isinstance(records, list) or not records or len(records) > RANK_SIZE:
+            raise LookupError("基金涨幅页无有效记录")
+        if (total, index, pages) == (None, None, None) and page == 1 and len(records) < RANK_SIZE:
+            total, index, pages = len(records), 1, 1
+        if (any(type(n) is not int for n in (total, index, pages)) or index != page
+                or not 1 <= page <= pages <= MAX_RANK_PAGES or (total+RANK_SIZE-1)//RANK_SIZE != pages
+                or len(records) != min(RANK_SIZE, total-(page-1)*RANK_SIZE)):
+            raise LookupError("基金涨幅分页数量不符")
+        codes = [s.split(",", 1)[0] for s in records if isinstance(s, str)]
+        if (len(codes) != len(records) or not all(_CODE.fullmatch(c) for c in codes)
+                or any(a >= b for a,b in zip(codes,codes[1:]))):
+            raise LookupError("基金涨幅页份额代码不符")
+        return dict(stamp=stamp, values=_matching_changes(rows, records),
+                    total=total, pages=pages, first=codes[0], last=codes[-1])
+
+    # A timeout on one page must not discard another page or require downloading it again.
+    return _changes.get((stamp, page), load)
+
+
 def changes():
-    # A slow optional lookup must not delay the directory or the charts.
     doc = _catalog.get("public", _load)
     stamp = doc["fetched"]
     if not doc.get("supplement"):
         return dict(stamp=stamp, values={})
-
-    def load():
-        source = read(RANK, HOME + "data/fundranking.html", limit=7_000_000, timeout=14)
-        values = _supplement(doc["otc"] | doc["lof"], source)
-        return dict(stamp=stamp, values=values)
-
-    return _changes.get(stamp, load)
+    rows = doc["otc"] | doc["lof"]
+    if len(rows) <= RANK_SIZE:
+        first = _rank_page(rows, stamp, 1)
+        if first["pages"] == 1:
+            return first
+    # The public ranking currently spans two pages. Read the second while the first
+    # loads, then use the published count. Keep at most two requests in flight.
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="fund-rank") as pool:
+        jobs = {i: pool.submit(_rank_page, rows, stamp, i) for i in (1, 2)}
+        result = {}
+        for page in range(1, MAX_RANK_PAGES + 1):
+            if page not in jobs:
+                break
+            try:
+                part = jobs[page].result()
+            except LookupError:
+                continue
+            result[page] = part
+            if len(result) == 1:
+                for i in range(3, part["pages"]+1):
+                    jobs[i] = pool.submit(_rank_page, rows, stamp, i)
+    if not result:
+        raise LookupError("暂时无法核对基金涨幅")
+    anchor = next(iter(result.values()))
+    values, last = {}, ""
+    complete = len(result) == anchor["pages"]
+    for part in result.values():
+        if part["total"] != anchor["total"] or part["first"] <= last or part.get("stale"):
+            complete = False
+            continue
+        values.update(part["values"])
+        last = part["last"]
+    return dict(stamp=stamp, values=values, incomplete=not complete)
 
 
 def _money(src):
@@ -203,6 +260,12 @@ def _pairs(data):
     return result
 
 
+def _event(value):
+    """Blank numeric placeholders in a distribution field are not events."""
+    text = str(value or "").strip()
+    return "" if re.fullmatch(r"(?:0+(?:\.0+)?|--?|无|无分红|null|none)", text, re.I) else text[:120]
+
+
 def _trend(code, source):
     if _value(source, "fS_code") != code:
         raise LookupError("基金代码不匹配")
@@ -220,26 +283,30 @@ def _trend(code, source):
             nav = number(rec.get("y"))
             if when and nav is not None and nav > 0:
                 rows[when] = [nav, cumulative.get(when), number(rec.get("equityReturn")),
-                              str(rec.get("unitMoney") or "")[:120]]
+                              _event(rec.get("unitMoney"))]
     if not rows:
         raise LookupError("暂无净值趋势")
     return money, rows
 
 
-def _recent(source):
+def _recent(source, code=None):
     doc = json.loads(source)
     meta = doc.get("Data")
     if doc.get("ErrCode") or not meta or not meta.get("LSJZList"):
         raise LookupError("暂无近期披露")
+    if code and meta.get("FCODE") and meta["FCODE"] != code:
+        raise LookupError("近期披露份额代码不符")
     money = meta.get("FundType") == "005" and not meta.get("isNewType")
     records = {}
     for r in meta["LSJZList"]:
+        if code and r.get("FCODE") and r["FCODE"] != code:
+            raise LookupError("近期披露份额代码不符")
         when = day(r.get("FSRQ"))
         nav = number(r.get("DWJZ"))
         if not when or nav is None or (not money and nav <= 0):
             continue
         row = [nav, number(r.get("LJJZ")), None if money else number(r.get("JZZZL")),
-               str(r.get("FHSP") or r.get("FHFCZ") or "")[:120]]
+               _event(r.get("FHSP")) or _event(r.get("FHFCZ"))]
         records[when] = (row, str(r.get("SGZT") or "")[:40], str(r.get("SHZT") or "")[:40])
     if not records:
         raise LookupError("暂无净值记录")
@@ -252,7 +319,7 @@ def _load_history(code):
                                  limit=3_000_000))
 
     def recent():
-        return _recent(read(RECENT.format(code), "https://fundf10.eastmoney.com/", limit=125_000))
+        return _recent(read(RECENT.format(code), "https://fundf10.eastmoney.com/", limit=125_000), code)
 
     with ThreadPoolExecutor(max_workers=2, thread_name_prefix="fund-chart") as pool:
         a, b = pool.submit(trend), pool.submit(recent)
@@ -269,16 +336,23 @@ def _load_history(code):
         money = is_money
     if money != is_money:
         records = {}
+    conflicts = []
     for when, (row, _, _) in records.items():
         if when in rows:
             old = rows[when]
-            row = [v if v not in (None, "") else old[i] for i, v in enumerate(row)]
+            # Keep the newer disclosure intact after a correction. Never pair
+            # a revised price with a different price's return or distribution.
+            if any(a is not None and b is not None and a != b for a, b in zip(old[:2], row[:2])):
+                conflicts.append(when)
+            else:
+                row = [v if v not in (None, "") else old[i] for i, v in enumerate(row)]
         rows[when] = row
     if not rows:
         raise LookupError("未取得该基金净值")
     last = max(rows)
     status = records[last][1:] if last in records else None
     return dict(code=code, money=money, short=short, status=status,
+                recentUnavailable=not records, revised=sorted(conflicts),
                 rows=[[when, *rows[when]] for when in sorted(rows)])
 
 

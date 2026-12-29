@@ -5,6 +5,15 @@
 .desktop #stamp .quote-links :is(.quote-finance,.quote-flow):is(:hover,:focus-visible){text-decoration:underline}
 .desktop #stamp .quote-links:has(.quote-finance) .quote-more{padding-left:11px;border-left:1px solid var(--line);font-weight:500}
 #drawer:has(#quoteDetails[data-finance=true]){width:min(642px,100vw)}
+#quoteDetails .fin-period{display:flex;align-items:center;gap:3px;min-width:0}
+#quoteDetails .fin-period button{height:29px;width:25px;border-radius:6px;color:var(--mid);padding:0}
+#quoteDetails .fin-period button:enabled:hover{background:var(--sunken);color:var(--blue)}
+#quoteDetails .fin-period button:disabled{opacity:.3}
+#quoteDetails .fin-period #qdPeriod{max-width:unset;width:auto;min-width:74px}
+#quoteDetails .fin-warning{font-size:12px;color:var(--warn);margin-top:8px}
+#quoteDetails .fin-warning button{font-size:inherit;margin-left:5px}
+#quoteDetails .fin-window{font-size:12px;line-height:20px;padding:0 4px 0 9px;border-left:1px solid var(--line)}
+#quoteDetails .fin-readout small{margin-left:auto}
 #quoteDetails .qd-stats .qd-metric{
   text-align:left;justify-content:stretch;color:var(--text);border:1px solid transparent;position:relative;
 }
@@ -50,6 +59,8 @@
 .fin-point.negative[aria-pressed=true] b{color:var(--down)}
 .fin-plot.dense{margin-block:19px 31px}
 .fin-plot.dense .fin-point span{top:calc(100% + 9px)}
+.fin-plot.long .fin-point i{width:74%;border-radius:2px}
+.fin-plot.long .fin-point:last-child span{left:auto;right:0;transform:none}
 .fin-history summary,.fin-history summary span{display:flex;align-items:center;gap:4px}
 .fin-history summary{cursor:pointer;justify-content:space-between;gap:12px;font-size:12px;padding-block:3px}
 .fin-history summary span{color:var(--blue);white-space:nowrap}
@@ -95,10 +106,16 @@
   .fin-plot{margin-left:64px}
   .fin-plot .fin-tick i{font-size:10px;right:calc(100% + 5px)}
   .fin-point{font-size:10px}
-  .fin-plot.dense .fin-point:not(:nth-last-child(3n+1)) span{display:none}
+  .fin-plot.dense:not(.long) .fin-point:not(:nth-last-child(3n+1)) span{display:none}
   #quoteDetails .fin-quality{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(max-width:435px){
+  #quoteDetails .qd-fin-head{gap:2px}
+  #quoteDetails .qd-fin-head h3{gap:5px;white-space:nowrap;font-size:13px}
+  #quoteDetails .fin-period #qdPeriod{padding-inline:4px;font-size:12px}
+  #quoteDetails .fin-window{font-size:11px;padding-left:3px;margin-left:3px}
+  #quoteDetails .fin-readout:has(.fin-window){font-size:11px}
+  #quoteDetails .fin-readout:has(.fin-window) b{font-size:12px;margin-inline:4px}
   .fin-plot .fin-point b{display:none}
   .fin-plot:not(.dense){margin-block:19px 31px}
   .fin-plot:not(.dense) .fin-point span{top:calc(100% + 9px)}

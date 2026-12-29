@@ -14,7 +14,7 @@ import time
 import zlib
 import urllib.parse
 
-from .market import ASOF,DB,connect,get,membership
+from .market import ASOF,DB,connect,get,history_end,membership
 from .paths import ACTIONS,LOCAL,checked_file,ensure_directory
 from .quotes import fetch,normalize
 from .storage import MIN_FREE
@@ -70,20 +70,29 @@ def align_dates(prices,events,*,precision=2):
     result=[]
     previous=None
     for day,close,ref in prices:
-        marked=False
+        marked=len(result)
+        pair=(previous,ref) if all(isinstance(v,(int,float)) and math.isfinite(v) and v>0
+                                   for v in (previous,ref)) else None
         while event and event["date"]<=day:
             if previous or event["date"]==day:
-                result.append(event if event["date"]==day else dict(event,at=day))
-                marked=True
+                label=dict(event)
+                if event["date"]!=day:
+                    label["at"]=day
+                if pair:
+                    label.update(previousClose=previous,reference=ref)
+                result.append(label)
             event=next(pending,None)
-        if previous and not marked and abs(previous-ref)>=.5*10**(-precision):
+        if len(result)-marked>1:
+            for label in result[marked:]:
+                label["combined"]=True
+        if pair and len(result)==marked and abs(previous-ref)>=.5*10**(-precision):
             text=f"参考价 {previous:.{precision}f} → {ref:.{precision}f}"
             result.append(dict(date=day,kind="参",text=text))
         previous=close
     return result
 
 
-def fill_gaps(stocks):
+def fill_gaps(stocks,end=ASOF):
     if not DB.is_file():
         return False
     db=connect()
@@ -95,7 +104,7 @@ def fill_gaps(stocks):
             except KeyError:
                 complete=False
                 continue
-            dates=align_dates(((r[0],r[2],r[5]) for r in rows if r[0]<=ASOF),events)
+            dates=align_dates(((r[0],r[2],r[5]) for r in rows if r[0]<=end),events)
             gaps={e["date"] for e in dates if e["kind"]=="参"}
             if not gaps:
                 continue
@@ -105,6 +114,8 @@ def fill_gaps(stocks):
             except (ValueError,OSError):
                 complete=False
                 continue
+            if gaps-{e["date"] for e in extra}:
+                complete=False
             events.extend(extra)
             events.sort(key=lambda e:e["date"])
     finally:
@@ -152,7 +163,7 @@ def same_day(events):
 
 def query(codes,end,start=START):
     if (not codes or not all(re.fullmatch(r"[036]\d{5}|920\d{3}",c) for c in codes)
-            or not date_of(start) or not date_of(end) or not START<=start<=end):
+            or not date_of(start) or not date_of(end) or not "1990-01-01"<=start<=end):
         raise ValueError("无效的分红查询条件")
     symbols=",".join(f'"{c}"' for c in codes)
     f=(f"(SECURITY_CODE in ({symbols}))(EX_DIVIDEND_DATE>='{start}')"
@@ -240,22 +251,57 @@ def calendar(code,end=ASOF):
     return data["stocks"][key]+online(key,end,start)
 
 
+def coverage(end):
+    doc=index()
+    stocks=doc["stocks"]
+    expected=set(membership())-{"hs300"}
+    return dict(asof=doc["asof"],count=sum(len(items) for items in stocks.values() if isinstance(items,list)),
+                ready=bool(doc.get("checked") and doc["asof"]>=end and expected<=stocks.keys()))
+
+
+def _revision():
+    try:
+        st=FILE.stat()
+        return st.st_mtime_ns,st.st_size
+    except FileNotFoundError:
+        return None
+
+
 def collect():
-    stocks={}
+    """Extend only to the committed daily cutoff, preserving the last verified index."""
+    end=history_end()
     codes=sorted(set(membership())-{"hs300"})
-    old=index()
-    if old["asof"]>=ASOF and all(c in old["stocks"] for c in codes):
-        if old.get("checked") or not DB.is_file():
-            return old
-        stocks={k:list(old["stocks"][k]) for k in codes}
-    else:
+    before=_revision()
+    old=read_index() if before is not None else {"asof":"","stocks":{}}
+    if old["asof"]>end:
+        raise ValueError("分红索引日期晚于日线，已保留原索引")
+    covered=all(c in old["stocks"] for c in codes)
+    if old["asof"]==end and covered and (old.get("checked") or not DB.is_file()):
+        return old
+    stocks={c:list(old["stocks"][c]) if covered else [] for c in codes}
+    start=(dt.date.fromisoformat(old["asof"])+dt.timedelta(days=1)).isoformat() if covered else START
+    if start<=end:
         for i in range(0,len(codes),40):
             if i:
                 time.sleep(.6)
-            stocks.update(query(codes[i:i+40],ASOF))
+            batch=codes[i:i+40]
+            updates=query(batch,end,start)
+            if set(updates)!=set(batch):
+                raise ValueError("分红记录缺少部分股票，已保留原索引")
+            for code,events in updates.items():
+                if any(not start<=e["date"]<=end for e in events):
+                    raise ValueError("分红记录日期超出更新区间")
+                stocks[code].extend(events)
     if not any(stocks.values()):
         raise ValueError("没有分红记录，保留原索引")
-    obj=dict(asof=ASOF,stocks=stocks,checked=fill_gaps(stocks))
+    for events in stocks.values():
+        dates=[e["date"] for e in events]
+        if dates!=sorted(set(dates)) or any(not date_of(d) or d>end for d in dates):
+            raise ValueError("分红日期异常，已保留原索引")
+    checked=fill_gaps(stocks,end)
+    if DB.is_file() and not checked:
+        raise ValueError("分红记录与日线参考价未能核对完整，已保留原索引")
+    obj=dict(asof=end,stocks=stocks,checked=checked)
     raw=json.dumps(obj,ensure_ascii=False,separators=(",",":")).encode()
     compressed=gzip.compress(raw,mtime=0)
     if FILE==ACTIONS:
@@ -267,7 +313,11 @@ def collect():
         try:
             f.write(compressed)
             f.close()
+            if _revision()!=before or history_end()!=end:
+                raise ValueError("日线或分红记录已更新，请重新核对")
             os.replace(f.name,FILE)
+            _load.cache_clear()
+            online.cache_clear()
         finally:
             if os.path.exists(f.name):
                 os.unlink(f.name)

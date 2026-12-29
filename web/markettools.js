@@ -186,20 +186,20 @@ export function lookUp(text,companies,indices=[],known=new Map(),preferred=new S
   if(!q)return []
   const explicit=raw!==q
   const found=[],seen=new Set()
-  const add=({code,name,aliases,fund,lof})=>{
+  const add=({code,name,aliases,fund,lof,unconfirmed})=>{
     if(seen.has(code)||explicit&&symbol(code)!==raw)return
     const numeric=code.startsWith(q)
     if(!numeric&&!aliases.some(a=>a.includes(q)))return
     const rank=code===q?0:aliases.includes(q)?1:numeric||aliases[0].startsWith(q)?3:
       aliases[0].includes(q)?4:aliases.some(a=>a.startsWith(q))?5:6
     seen.add(code)
-    found.push({code,name,rank,fund,lof,fav:preferred.has(code),market:symbol(code).slice(0,2).toUpperCase()})
+    found.push({code,name,rank,fund,lof,...unconfirmed?{unconfirmed:true}:{},fav:preferred.has(code),market:symbol(code).slice(0,2).toUpperCase()})
   }
   for(const x of companies)add(x)
   for(const [code,name] of known)if(valid(code)&&name)add({code,name,aliases:[normalize(name)],fund:/^[15]/.test(code)&&!hk(code)})
   const matching=raw.length>=2?indexMatches(indices,raw,'',false):[]
   const exactIndex=matching.some(i=>i.rank===0)
-  if(valid(q)&&!seen.has(q)&&!exactIndex)add({code:q,name:'按代码查看',aliases:[],fund:/^[15]/.test(q)&&!hk(q)})
+  if(valid(q)&&!seen.has(q)&&!exactIndex)add({code:q,name:'按代码查看',unconfirmed:true,aliases:[],fund:/^[15]/.test(q)&&!hk(q)})
   for(const {item,rank} of matching){
     const name=normalize(item.name)
     const alias=(item.keywords||'').split(' ').some(word=>normalize(word)===raw)

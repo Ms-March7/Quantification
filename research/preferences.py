@@ -93,8 +93,11 @@ def save_watch(codes,previous,folders=None):
 
 
 def validate_chart(scope, chart):
-    require(isinstance(chart,dict) and set(chart)=={
+    require(isinstance(chart,dict) and set(chart)-{"logPrice"}=={
         "count","main","style","size","signals","model","lengths","hidden","panels"})
+    if "logPrice" in chart:
+        require(type(chart["logPrice"]) is bool and
+                (scope in ("replay","fund") or scope.split(".")[-1] in ("day","week","month")))
     require(type(chart["count"]) is int and 0<=chart["count"]<=100000)
     require(chart["main"] in ("ma","ema","none","boll","donchian","kama","supertrend","keltner","chandelier","sar","turtle") or
             (scope=="replay" and chart["main"]=="strategy"))

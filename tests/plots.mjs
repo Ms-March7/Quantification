@@ -4,7 +4,7 @@ import {buildTape,enrich,tapeChart,digits,lots} from '../web/livechart.js'
 import {ticks,performanceChart,breakoutLevels,candleChart,guides} from '../web/charts.js'
 import {S,groupFromId,groupIds} from '../web/ui.js'
 import {pollDelay} from '../web/live.js'
-import {markEvents,markRights,priceMenu,referenceChanges,setPriceView} from '../web/rights.js'
+import {markEvents,markRights,priceMenu,referenceChanges,setPriceView,eventDates} from '../web/rights.js'
 
 test('quote polling observes interval, network time, and backoff',()=>{
   const packet={trading:true}
@@ -76,10 +76,16 @@ test('live updates respect the chosen price basis without scaling share volume',
   assert.equal(src.rows[0].c,24)
 })
 
+test('fund K-line events distinguish effective dates, split bases and cash payment dates',()=>{
+  assert.match(priceMenu('basis','raw',true,true),/基金分红与折算/)
+  assert.match(eventDates({base:'2026-07-03',date:'2026-07-06',kind:'拆'}),/基准日 2026.07.03/)
+  assert.match(eventDates({base:'2021-12-31',date:'2022-01-04',paid:'2022-01-05',kind:'息'}),/基金除息 2021.12.31.+发放 2022.01.05/)
+})
 test('distribution marker preserves the legal ex-date and can be hidden',()=>{
   const src=[{d:'2026-12-23',c:14,ref:13},{d:day,c:12,ref:11}]
   const event={date:'2026-12-24',kind:'权',at:day,text:'10转3股'}
   assert.equal(referenceChanges(src)[0].kind,'参')
+  for(const ref of [undefined,null,NaN,0,-1])assert.deepEqual(referenceChanges([src[0],{...src[1],ref}]),[])
   assert.deepEqual(markEvents(src,[event])[1].events,[event])
   assert.match(markRights(10,10,event),/data-a="distribution" data-v="2026-12-24"/)
   assert.match(markRights(10,10,{...event,text:'<img>'}),/&lt;img&gt;/)

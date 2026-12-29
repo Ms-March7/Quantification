@@ -75,6 +75,14 @@ class CapitalBackupTests(unittest.TestCase):
         self.assertIn("舍入", result["note"])
         self.assertIn("不复权", result["note"])
 
+    def test_sparse_missing_closes_need_the_span_between_dates(self):
+        first = '2025-11-27'
+        with patch.object(backup, "read", return_value=daily([first, *BAR[1:]], BAR)) as read:
+            self.assertEqual(set(backup._recent(CODE, {first, LATE})), {first, LATE})
+            self.assertIn(f"sh{CODE},day,{first},{LATE},30,", read.call_args.args[0])
+        self.assertIsNone(backup.number(True))
+        self.assertIsNone(backup.number(False))
+
     def test_local_reference_is_used_and_complete_local_bars_need_no_remote_prices(self):
         bars = [[EARLY, 198, 199.93, 200, 197, 206.50, 30], [LATE, 198, 198.50, 201, 196, 196.20, 40]]
         with patch.object(backup.market, "DB") as db, patch.object(backup.market, "connect") as connect, \
@@ -117,7 +125,9 @@ class CapitalBackupTests(unittest.TestCase):
             self.assertEqual(read.call_count, 1)
 
     def test_primary_failure_switches_the_complete_series_and_reuses_cached_backup(self):
-        with patch.object(capital, "_cache", Snapshots(2, 90, 600)), \
+        with patch.object(capital.capital_store, "snapshot", return_value=None), \
+                patch.object(capital.capital_store, "save"), \
+                patch.object(capital, "_cache", Snapshots(2, 90, 600)), \
                 patch.object(capital, "read", side_effect=LookupError("主源断开")) as primary, \
                 patch.object(backup, "_local", return_value={EARLY: (196.20, -1.87)}), \
                 patch.object(backup, "read", side_effect=[page(), daily(BAR)]) as fallback:

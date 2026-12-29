@@ -216,9 +216,11 @@ def valuation_history(db,sheets,feed,cal,symbols,roster,progress,previous=None):
     monitor = {k:v for k,v in symbols.items() if k in current or
                (k not in roster.get("ambiguous",()) and (v[2] or k in roster.get("lots",{})) and db.execute(
                 "SELECT 1 FROM items WHERE key=?",("p"+k,)).fetchone())}
+    closed = {k:q["closed"] for k in monitor.keys()-current.keys()
+              if (q:=cache.read(db,"q"+k)) and q.get("closed")}
     gaps = ratios.collect(sheets,feed,monitor,roster["listed"],cal["through"],
                           lambda n,t,e:progress.step("读取港股 PE 与 PB 历史",n,t),progress.stop,
-                          removed=roster.get("removed"),signals=cal["signals"])
+                          removed=roster.get("removed"),signals=cal["signals"],closed=closed)
     progress.stats.setdefault("sourceErrors",{})["ratios"] = len(gaps)
     coverage = ratios.build(db,sheets,monitor,roster["listed"],cal["signals"],
                             lambda n,t:progress.step("按观测日期对齐估值",n,t),progress.stop,

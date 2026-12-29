@@ -4,7 +4,7 @@ import {personal,valid} from './watchlist.js'
 import {sectionKey,sections} from './sections.js'
 import {initLayout} from './layout.js'
 import {showQuickFind} from './quickfind.js'
-import {initializeWatch,syncWatch,matchSecurity,activeFolder,starName,renderLive,liveAction,liveChange,addTicker,suggestions,preferredPeriod,matchNames,loadMatchNames} from './live.js'
+import {initializeWatch,syncWatch,matchSecurity,activeFolder,starName,renderLive,liveAction,liveChange,addTicker,suggestions,preferredPeriod,matchNames,loadMatchNames,linkedWatch} from './live.js'
 import {renderTest,renderTab,renderOrders,redrawEquity,shiftScan} from './dashboard.js'
 
 const pages={funds:['book','基金库'],national:['target','国家队动向'],etf:['funds','ETF 库'],live:['pulse','行情看板'],pool:['filter','预选池'],strategies:['layers','策略库'],test:['chart','策略回测'],replay:['bars','个股复盘'],cases:['book','案例核验']}
@@ -29,7 +29,7 @@ function headers(){
   if(!S.info.mobile&&!Object.hasOwn(primary,current))primary[current]=pages[current][1]
   css($('#nav'),Object.entries(primary).map(([key,label])=>`<button data-a="page" data-v="${key}" class="${current===key?'active':''}" ${current===key?'aria-current="page"':''}>${icon(pages[key][0],19)}${label}</button>`).join(''))
   const starred=S.info.mobile?'':button('starred','',icon('star',17)+'<span>已标星</span>','star-hub','已标星 · 查看与排序')
-  const find=S.info.mobile?'':button('quickFind','',icon('search',16)+'<span>全局搜索</span><kbd>Ctrl K</kbd>','find-open','搜索证券、指数、策略或功能 · Ctrl K 或 /')
+  const find=S.info.mobile?'':button('quickFind','',icon('search',16)+'<span>全局搜索</span><kbd>Ctrl K</kbd>','find-open','搜索证券、基金、指数、策略或功能 · Ctrl K 或 /')
   const settings=S.info.mobile?'':button('preferences','',icon('gear',17)+'<span>设置</span>','settings-open','设置 · Ctrl + ,')
   css($('#tools'),find+starred+button('theme','',icon(theme.contains('dark')?'sun':'moon',19),'iconbtn','切换明暗主题')+
     settings+button('more','',icon('menu',20),'iconbtn more-btn','更多功能'))
@@ -104,7 +104,7 @@ async function paint(){
       }
       if(S.page==='strategies'&&route==='flow'){
         const view=await import('./capital.js')
-        if(epoch===S.epoch)await view.renderCapital(code,go)
+        if(epoch===S.epoch)await view.renderCapital(code,go,model)
         return
       }
       if(S.page==='strategies'&&route==='seats'){
@@ -189,6 +189,10 @@ async function paint(){
 }
 function navigate(event){
   $('#quickFind')?.close()
+  if(!S.info.mobile&&(!S.epoch||S.page!=='live')&&!history.state?.stockList){
+    const watch=linkedWatch(location.hash)
+    if(watch!==location.hash)history.replaceState(history.state,'',watch)
+  }
   const [tab,code,day]=location.hash.slice(1).split('/')
   const tools={settings:'preferences',storage:'storage',compare:'compareQuotes',batch:'batchMatch',folders:'folders',alerts:'alerts'}
   if(Object.hasOwn(tools,tab)&&!S.info.mobile){
@@ -244,9 +248,11 @@ async function rerun(config,forceTest=false){
     else notify(e.message)
   }
 }
-export function quickFind(initial=''){
+export async function quickFind(initial=''){
   if(!S.info||S.info.mobile||$('.panel.expanded'))return
+  const funds=S.info.fundCenter?await import('./fundroom.js').catch(()=>null):null
   showQuickFind({
+    funds,preferFunds:S.page==='funds',
     models:S.info.models,allocations:S.info.allocations,tabs:sections(S.info),search:q=>matchNames(q,true),load:loadMatchNames,
     choose:(action,key)=>{
       if(action==='route')return go(key)

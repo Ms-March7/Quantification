@@ -84,11 +84,11 @@ export const isBurst=r=>Number.isFinite(r?.amount)&&r.amount>=5e7&&usable(r,r.mu
 const isSurge=r=>Number.isFinite(r?.total)&&r.total>=1e8&&usable(r,r.pace)&&r.pace>=2
 
 // Keep exchange dates independent. Exclude earlier rows instead of silently summing them.
-export function monitorStats(rows,expected,day=rows.reduce((d,r)=>r.day>d?r.day:d,'')){
+export function monitorStats(rows,expected,day=rows.reduce((d,r)=>r.day>d?r.day:d,''),through){
   const quotes=rows.filter(r=>r.day===day&&Number.isFinite(r.amount))
   const slots=rows.filter(r=>r.slot&&r.pulseDay===day)
-  const time=slots.reduce((t,r)=>r.slot.time>t?r.slot.time:t,'')
-  const comparable=slots.filter(r=>r.slot.time===time&&Number.isFinite(r.slot.multiple))
+  const time=through??slots.reduce((t,r)=>r.slot.time>t?r.slot.time:t,'')
+  const comparable=slots.filter(r=>r.slot.time===time&&usable(r.slot,r.slot.multiple))
   const shares=rows.filter(r=>expected&&r.share?.date===expected&&Number.isFinite(r.share?.delta))
   return {day,time,count:quotes.length,amount:quotes.length?quotes.reduce((a,r)=>a+r.amount,0):null,
     comparable:comparable.length,bursts:comparable.filter(r=>isBurst(r.slot)).map(r=>r.code),
@@ -177,10 +177,32 @@ const checkpoints=Array.from({length:48},(_,i)=>{
   return {start:hhmm(t),time:hhmm(t+5),i}
 })
 const marketTimes=new Set(checkpoints.map(s=>s.time))
-export function completedPulse(pulse,received){
-  if(!pulse?.date||!Array.isArray(pulse.rows))return []
+export function completedPulse(pulse,received,day=pulse?.date){
+  if(!day||pulse?.date!==day||!Array.isArray(pulse.rows))return []
   const through=pulseClock(received,pulse.date)
   return through?pulse.rows.filter(s=>s.time<=through&&marketTimes.has(s.time)):[]
+}
+// A valid last bar does not imply that the morning or earlier intervals were delivered.
+export function pulseCoverage(pulse,day,through){
+  const expected=marketTimes.has(through)?checkpoints.find(s=>s.time===through).i+1:0
+  const actual=new Map()
+  if(expected&&pulse?.date===day){
+    for(const s of pulse.rows){
+      if(s.time<=through&&marketTimes.has(s.time)&&Number.isFinite(s.amount)&&s.amount>=0
+        &&Number.isFinite(s.total)&&s.total>=0)actual.set(s.time,s)
+    }
+  }
+  const missing=expected-actual.size
+  const short=[...actual.values()].filter(s=>!Number.isFinite(s.n)||s.n<2).length
+  return {expected,missing,short,complete:expected>0&&!missing&&!short}
+}
+export function pulseDue(pulse,day,through,elapsed){
+  if(!day||!through)return false
+  if(elapsed==null)return true
+  if(elapsed<55000)return false
+  const status=pulseCoverage(pulse,day,through)
+  if(status.missing)return true
+  return status.short>0&&elapsed>=300000
 }
 export const pulseInterval=time=>{
   const slot=checkpoints.find(s=>s.time===time)
@@ -220,7 +242,7 @@ export function mergePulse(before,after){
   const slots=new Map(before.rows.map(x=>[x.time,x]))
   for(const x of after.rows){
     const old=slots.get(x.time)
-    if(!(old?.n>=2)||x.n>=2)slots.set(x.time,x)
+    if(!(old?.n>=2)||x.n>=old.n)slots.set(x.time,x)
   }
   return {...after,rows:[...slots.values()].sort((a,b)=>a.time.localeCompare(b.time))}
 }

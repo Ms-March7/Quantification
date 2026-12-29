@@ -56,11 +56,11 @@ export function benchmarkGap(excess){
 }
 export const tone=x=>x>0?'up':x<0?'down':''
 export const cash=x=>x==null?'—':Math.abs(x)>=1e8?num(x/1e8,2)+' 亿':Math.abs(x)>=10000?num(x/10000,2)+' 万':num(x,2)
-export function breadth(up,flat,down){
+export function breadth(up,flat,down,hint='按当前列表中有效报价统计'){
   const counts=[up,flat,down],total=up+flat+down
   if(!total)return '暂无有效报价'
   const segments=counts.map((n,i)=>n?' <i class="'+['up','flat','down'][i]+'" style="flex:'+n+'"></i>':'').join('')
-  return `<span class="breadth" title="按当前列表中有效报价统计">
+  return `<span class="breadth" title="${esc(hint)}">
     <span class="breadth-count"><b class="up">涨 ${up}</b><b>平 ${flat}</b><b class="down">跌 ${down}</b></span>
     <span class="breadth-meter" aria-hidden="true">${segments}</span></span>`
 }

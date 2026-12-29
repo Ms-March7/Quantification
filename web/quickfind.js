@@ -1,4 +1,4 @@
-// Desktop shortcut. Only names and codes from the existing local catalogue are searched.
+// Desktop shortcut. Load missing public catalogues only for specific searches.
 // Each result uses the same action as its original screen, without adding to the watchlist.
 import { readFundMarks } from './stars.js'
 import { $, categories, category, esc, families, family, groupIds, icon, notify } from './ui.js'
@@ -43,22 +43,66 @@ const shortcuts=[
 ]
 const normalize=s=>s.normalize('NFKC').toLowerCase().replace(/\s/g,'')
 const direct=new Set(['storage','starred','folders','planList','about','matchPick','replay','compareQuotes','batchMatch','alerts','sections'])
-export function quickResults(query,models,quotes=[],tabs=[],allocations={}){
+// A text prefix is the only cold search that requests both catalogues.
+// Ordinary keystrokes use local marks and directories already open in this tab.
+export function fundQuery(text){
+  const raw=text.normalize('NFKC').trim().toLowerCase()
+  const match=raw.match(/^(基金|场外|lof|净值)(?:[\s/:]+|(?=\d{6}$))(.+)$/)
+  const scope=match?.[1]
+  return {q:normalize(match?.[2]||raw),scoped:!!scope,
+    kinds:scope==='lof'?['lof']:scope==='场外'?['otc']:['otc','lof']}
+}
+export function directoryTargets(query,quotes){
+  const {q,kinds,scoped}=fundQuery(query)
+  if(scoped)return kinds
+  if(!/^\d{6}$/.test(q))return []
+  if(quotes.some(row=>row.lof&&row.code===q))return ['lof']
+  // Shenzhen equities and OTC shares can share a code. Keep both destinations.
+  if(q.startsWith('0')||!quotes.some(row=>!row.unconfirmed&&row.code===q))return ['otc']
+  return []
+}
+function shareMatches(query,directory,preferFunds){
+  const {q,kinds,scoped}=fundQuery(query)
+  if(!q)return []
+  const marks=new Map(readFundMarks()),hits=new Map(),byRank=new Map()
+  const limit=scoped?12:5
+  function add(market,code,name,search=''){
+    if(!kinds.includes(market))return
+    const id=market+'/'+code
+    if(!code.includes(q)&&!search.includes(q)&&!normalize(name).includes(q))return
+    const label=normalize(name),fav=marks.has(id)
+    const rank=code===q?(preferFunds?-1:0):label===q?1:label.startsWith(q)||code.startsWith(q)?3:
+      label.includes(q)?4:code.includes(q)?5:6
+    if(!fav){
+      const taken=byRank.get(rank)||0
+      if(taken>=limit)return
+      byRank.set(rank,taken+1)
+    }
+    hits.set(id,{name,kind:market==='lof'?'LOF净值':'场外基金',key:'funds/'+id,action:'route',
+      detail:code,rank,pic:'book',fav})
+  }
+  for(const [id,name] of marks)add(id.slice(0,3),id.slice(4),name)
+  if(directory)for(const market of kinds){
+    for(const row of directory(market)){
+      if(row.search.includes(q))add(market,row.code,row.name,row.search)
+    }
+  }
+  return [...hits.values()].sort((a,b)=>a.rank-b.rank||Number(b.fav)-Number(a.fav)).slice(0,limit)
+}
+export function quickResults(query,models,quotes=[],tabs=[],allocations={},directory,preferFunds=false){
   const q=normalize(query)
   const routes=shortcuts.map(([name,key,pic,words])=>({
     name,kind:'功能',key,pic,words,action:['appearance','quotes','chart','layout'].includes(key)?'preferences':direct.has(key)?key:'route'
   }))
   if(!q)return routes.slice(0,4)
-  const rows=quotes.map(r=>({
+  const shares=shareMatches(query,directory,preferFunds)
+  if(fundQuery(query).scoped)return shares
+  const rows=quotes.filter(r=>!r.unconfirmed||!shares.some(s=>s.detail===r.code)).map(r=>({
     name:r.name,kind:r.index?'指数':r.lof?'LOF':r.fund?'ETF':r.market==='HK'?'港股':r.market==='SH'?'沪市':r.market==='BJ'?'北交所':'深市',
     key:r.code,action:r.index?'openIndex':'openResult',detail:r.index?r.code.slice(2):r.code,
-    rank:r.rank,pic:r.index?'chart':'pulse',fav:r.fav
+    rank:r.unconfirmed?8:r.rank,pic:r.index?'chart':'pulse',fav:r.fav
   }))
-  for(const [id,name] of readFundMarks()){
-    const code=id.slice(4),kind=id.startsWith('lof/')?'LOF':'基金'
-    if(code.includes(q)||normalize(name).includes(q))rows.push({name,kind,key:'funds/'+id,
-      action:'route',detail:code,rank:code===q?0:normalize(name).startsWith(q)?2:4,pic:'book',fav:true})
-  }
+  rows.push(...shares)
   for(const [id,name] of Object.entries(models)){
     const group=families[family(id)]?.name||categories[category(id)]?.name||'策略库'
     routes.push({name,kind:'策略',detail:group,key:'strategies/'+id,action:'route',words:id+' '+group,pic:'layers'})
@@ -89,20 +133,25 @@ export function quickResults(query,models,quotes=[],tabs=[],allocations={}){
   return rows.sort((a,b)=>a.rank-b.rank).slice(0,12)
 }
 
-export function showQuickFind({models,search,load,choose,tabs,allocations},initial=''){
+export function showQuickFind({models,search,load,choose,tabs,allocations,funds,preferFunds},initial=''){
   if(document.querySelector('dialog[open]'))return
   const box=document.createElement('dialog')
   box.id='quickFind'
   box.setAttribute('aria-label','全局搜索')
   box.innerHTML=`<div class="find-input">${icon('search',21)}
-    <input id="findText" role="combobox" aria-label="搜索证券、指数、策略或功能" aria-controls="findList"
-       aria-expanded="true" aria-autocomplete="list" placeholder="搜股票、指数、ETF、策略或功能" maxlength="48" autocomplete="off" spellcheck="false" autofocus>
+    <input id="findText" role="combobox" aria-label="搜索证券、基金、指数、策略或功能" aria-controls="findList"
+       aria-expanded="true" aria-autocomplete="list" placeholder="搜股票、基金、指数、策略或功能" maxlength="48" autocomplete="off" spellcheck="false" autofocus>
     <button type="button" aria-label="关闭搜索">Esc</button></div>
     <div class="find-status" role="status"></div><div id="findList" role="listbox" aria-label="搜索结果"></div>
-    <div class="find-keys"><span><kbd>↑</kbd> <kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 打开</span><span>支持代码、中文名和拼音首字母</span></div>`
+    <div class="find-keys"><span><kbd>↑</kbd> <kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 打开</span><span>${funds?'输入「基金 白酒」查基金净值':'支持代码、中文名和拼音首字母'}</span></div>`
   document.body.append(box)
   const input=$('input',box),list=$('#findList',box),status=$('.find-status',box)
   let active=-1,rows=[],version=0,moved=false
+  const controller=new AbortController(),requests=new Map()
+  function requestDirectory(kind){
+    if(!requests.has(kind))requests.set(kind,funds.loadFundDirectory(kind,controller.signal).finally(()=>requests.delete(kind)))
+    return requests.get(kind)
+  }
   function select(index){
     list.children[active]?.setAttribute('aria-selected','false')
     active=index
@@ -112,10 +161,10 @@ export function showQuickFind({models,search,load,choose,tabs,allocations},initi
     input.setAttribute('aria-activedescendant',row.id)
     row.scrollIntoView({block:'nearest',behavior:'instant'})
   }
-  function draw(query,waiting=false,preserve=false){
+  function draw(query,quotes,notice='',preserve=false){
     const previous=preserve&&moved&&rows[active]
-    rows=quickResults(query,models,query?search(query):[],tabs,allocations)
-    status.textContent=!query?'快捷入口':waiting?'正在补全证券名称…':rows.length?'搜索结果':'没有匹配项，试试简称或证券代码'
+    rows=quickResults(query,models,quotes,tabs,allocations,funds?.cachedFundDirectory,preferFunds)
+    status.textContent=notice||(!query?'快捷入口':rows.length?'搜索结果':'没有匹配项，试试简称或证券代码')
     list.innerHTML=rows.map((r,i)=>`<div role="option" id="hit-${i}" aria-selected="false" data-hit="${i}">
       <span class="find-kind">${icon(r.pic,16)}${r.kind}</span>
       <b>${esc(r.name)}</b>${r.fav?icon('star',14):''}<small>${esc(r.detail)}</small>${icon('right',15)}</div>`).join('')
@@ -125,10 +174,21 @@ export function showQuickFind({models,search,load,choose,tabs,allocations},initi
   function refresh(){
     const query=input.value.trim(),ticket=++version
     moved=false
-    const pending=query&&load(query)
-    draw(query,!!pending)
-    if(pending)pending.then(()=>{
-      if(ticket===version&&box.open&&input.value.trim()===query)draw(query,false,true)
+    const {scoped}=fundQuery(query)
+    const matches=()=>query&&!scoped?search(query):[]
+    const quotes=matches(),jobs=[]
+    const pending=query&&!scoped&&load(query)
+    if(pending)jobs.push(pending)
+    if(funds)for(const kind of directoryTargets(query,quotes)){
+      if(!funds.cachedFundDirectory(kind).length)jobs.push(requestDirectory(kind))
+    }
+    const loadingFunds=jobs.length>Number(!!pending)
+    draw(query,loadingFunds?quotes.filter(r=>!r.unconfirmed):quotes,
+      loadingFunds?'正在查找基金净值…':pending?'正在补全证券名称…':'')
+    if(jobs.length)Promise.allSettled(jobs).then(results=>{
+      if(ticket!==version||!box.open||input.value.trim()!==query)return
+      const missing=results.some(r=>r.status==='rejected')
+      draw(query,matches(),missing?'部分目录暂不可用，已显示可用结果':'',true)
     })
   }
   async function open(index){
@@ -137,7 +197,7 @@ export function showQuickFind({models,search,load,choose,tabs,allocations},initi
     box.close()
     try{await choose(hit.action,hit.key)}catch(e){notify(e.message)}
   }
-  box.onclose=()=>box.remove()
+  box.onclose=()=>{controller.abort();box.remove()}
   $('button',box).onclick=()=>box.close()
   box.onclick=e=>{
     if(e.target!==box)return

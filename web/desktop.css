@@ -107,7 +107,7 @@
 #findList small{margin-left:auto;flex:none;font-size:13px}
 #findList b+.icon{color:var(--star);fill:currentColor}
 #findList .icon:last-child{color:var(--dim)}
-.find-kind{flex:0 0 60px;gap:8px;font-size:13px;color:var(--mid)}
+.find-kind{flex:0 0 84px;gap:8px;white-space:nowrap;font-size:13px;color:var(--mid)}
 .find-kind .icon{color:var(--blue)}
 .find-keys{color:var(--muted);padding:12px 20px;gap:18px;font-size:12px;background:var(--sunken);border-top:1px solid var(--line)}
 .find-keys span:last-child{margin-left:auto}

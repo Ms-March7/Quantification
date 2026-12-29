@@ -305,11 +305,53 @@ def action_checks(db,codes,since,end,stop):
     return required
 
 
+def closed_hk(db, previous, old, cal, members, roster, stop):
+    """Skip only final, verified tapes for the same inactive HK listing.
+
+    The code, issue, listing bounds, final print and calendar prefix must all
+    match. A transfer to another board can change the predecessor's adjustment
+    history, so both legs still go through the normal source checks.
+    """
+    from . import breadth_hk_history as hk
+    same = same_tapes(previous, old, cal, roster)
+    closed = same.intersection(roster.get("archive",{}), members)
+    if not closed:
+        return
+    for record in (roster, cache.read(previous,"history") or {}):
+        moves = hk.transfers(record)
+        closed.difference_update(moves, (code for _,code in moves.values()))
+    closed.difference_update(k[1:] for k, in db.execute("SELECT key FROM items WHERE key GLOB 'q[0-9]*'"))
+    if not closed:
+        return
+    days = [d for d in old["days"] if d >= old["signals"][0]]
+    with db:
+        for code, issue, first, last, removed, _ in hk.catalog(old["through"])[1]:
+            if stop():
+                raise InterruptedError
+            if (code not in closed or roster.get("issues",{}).get(code)!=issue
+                    or roster["listed"][code]!=first or roster.get("removed",{}).get(code)!=removed):
+                continue
+            audit = cache.read(previous,"audit:"+code) or {}
+            if (not audit.get("sessions") or any(audit.get(k) for k in
+                    ("missingRates","unmatchedLegacy","rawRejected","preserved","transferredRates"))):
+                continue
+            hit = previous.execute("SELECT body FROM items WHERE key=?",("p"+code,)).fetchone()
+            if not hit:
+                continue
+            frames, path = cache.stock_data(hit[0],days)
+            if (len(frames)!=len(old["signals"]) or len(path)!=audit["sessions"]
+                    or min(path)<first or max(path)!=last):
+                continue
+            cache.save(db,"q"+code,dict(end=cal["through"],closed=last))
+
+
 def incremental(db,feed,previous,cal,members,roster,report,stop):
     """Resume a new dated generation, reusing old prices only when identifiers are stable."""
-    if previous is None or cal["region"]!="cn":
+    if previous is None:
         return
     old = cache.read(previous,"calendar")
+    if cal["region"]=="hk":
+        return closed_hk(db,previous,old,cal,members,roster,stop)
     if not old or old.get("format")!=2 or old["through"]>=cal["through"]:
         return
     next_days = [d for d in cal["days"] if d>old["through"]]

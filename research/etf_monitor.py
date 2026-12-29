@@ -48,6 +48,8 @@ def cached(key, seconds, request):
         except FAILURES:
             result = None
         ttl = min(seconds, 30) if not result else seconds
+        if key[0] == "pulse" and result and result.get("gaps"):
+            ttl = min(ttl, 45)
         with _lock:
             _cache[key] = (time.monotonic() + ttl, result)
             _cache.move_to_end(key)
@@ -216,6 +218,15 @@ def checkpoints():
             yield f"{(start+i)//60:02d}:{(start+i)%60:02d}"
 
 
+def pulse_cutoff(at, date):
+    if date < at.date().isoformat():
+        return "15:00"
+    now = at.strftime("%H:%M:%S")
+    if now >= "15:00:30":
+        return "15:00"
+    return max((t for t in checkpoints() if t < now[:5]), default="")
+
+
 def activity(days, at):
     """Compare only completed 5-minute buckets, against the same clock on earlier days."""
     ordered = sorted(days, key=lambda x: x["date"], reverse=True)[:5]
@@ -224,7 +235,7 @@ def activity(days, at):
     date = ordered[0]["date"]
     if date > at.date().isoformat():
         raise ValueError("分时时间异常")
-    latest = at.strftime("%H:%M") if date == at.date().isoformat() else "23:59"
+    through = pulse_cutoff(at, date)
     grid = []
     times = list(checkpoints())
     for day in ordered:
@@ -239,7 +250,7 @@ def activity(days, at):
         grid.append(slices)
     result = []
     for t in times:
-        if t not in grid[0] or (latest <= t and not (latest == "15:00" == t and at.second >= 30)):
+        if t not in grid[0] or t > through:
             continue
         current, total = grid[0][t]
         history = [p[t] for p in grid[1:] if t in p]
@@ -248,7 +259,9 @@ def activity(days, at):
         result.append(dict(time=t, amount=current, baseline=baseline, n=len(history),
                            multiple=current/baseline if baseline else None, total=total,
                            pace=total/cumulative if cumulative else None))
-    return dict(date=date, rows=result, history=[r["date"] for r in ordered[1:]])
+    expected = sum(t <= through for t in times)
+    return dict(date=date, rows=result, history=[r["date"] for r in ordered[1:]], through=through,
+                gaps=expected-len(result), sampled=at.isoformat(timespec="seconds"))
 
 
 def pulse(codes):
@@ -262,7 +275,9 @@ def pulse(codes):
             days = [tape.minutes(d) for d in data["data"] if isinstance(d, dict) and d.get("data")]
             return activity(days, at)
         trading = quotes.session(at).startswith("常规")
-        return cached(("pulse", code, at.date()), 55 if trading else 300, load)
+        # A pre-close cache entry must not mask a newly completed interval or the closing auction.
+        return cached(("pulse", code, at.date(), pulse_cutoff(at, at.date().isoformat())),
+                      55 if trading else 300, load)
     with ThreadPoolExecutor(max_workers=3) as executor:
         table = dict(zip(codes, executor.map(one, codes)))
     return dict(table=table, checked=at.isoformat(timespec="seconds"))

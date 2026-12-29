@@ -12,7 +12,7 @@ from . import market
 from .publicfeed import CN, day, number, read
 
 PAGE = "https://stock.quote.stockstar.com/capital_{}.shtml"
-KLINE = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param={},day,{},{},10,"
+KLINE = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param={},day,{},{},{},"
 HEADER = ["日期", "超大单净流入", "大单净流入", "中单净流入", "小单净流入"]
 DETAIL = ["净额", "净占比"] * 4
 
@@ -96,7 +96,10 @@ def _local(code, dates):
 
 def _recent(code, dates):
     symbol = ("sh" if code.startswith("6") else "sz") + code
-    url = KLINE.format(symbol, min(dates), max(dates))
+    start, end = min(dates), max(dates)
+    span = (dt.date.fromisoformat(end) - dt.date.fromisoformat(start)).days + 1
+    # Two isolated missing dates can straddle a full window of cached prices.
+    url = KLINE.format(symbol, start, end, min(120, max(10, span)))
     raw = json.loads(read(url, "https://gu.qq.com/", timeout=4, limit=64000))
     if not isinstance(raw, dict) or raw.get("code") != 0 or not isinstance(raw.get("data"), dict):
         return {}
@@ -125,15 +128,8 @@ def _recent(code, dates):
     return result
 
 
-def history(code):
-    if not isinstance(code, str) or not re.fullmatch(r"(?:60[0-9]|68[89]|00[0-9]|30[01])[0-9]{3}", code):
-        raise LookupError("备源仅支持沪深 A 股")
-    try:
-        data = parse(code, read(PAGE.format(code), "https://stock.quote.stockstar.com/",
-                                timeout=5, limit=96000))
-    except (ValueError, TypeError, OSError, LookupError, zlib.error) as exc:
-        raise LookupError("证券之星资金明细暂不可用") from exc
-    dates = {r["date"] for r in data["rows"]}
+def prices_for(code, dates):
+    """Use unadjusted closes only. Leave returns blank without a genuine reference."""
     try:
         prices = _local(code, dates)
     except (ValueError, TypeError, OSError, LookupError, sqlite3.Error, EOFError, zlib.error):
@@ -147,6 +143,18 @@ def history(code):
         if tail:
             prices.update(tail)
             sources.append("腾讯")
+    return prices, sources
+
+
+def history(code):
+    if not isinstance(code, str) or not re.fullmatch(r"(?:60[0-9]|68[89]|00[0-9]|30[01])[0-9]{3}", code):
+        raise LookupError("备源仅支持沪深 A 股")
+    try:
+        data = parse(code, read(PAGE.format(code), "https://stock.quote.stockstar.com/",
+                                timeout=5, limit=96000))
+    except (ValueError, TypeError, OSError, LookupError, zlib.error) as exc:
+        raise LookupError("证券之星资金明细暂不可用") from exc
+    prices, sources = prices_for(code, {r["date"] for r in data["rows"]})
     for row in data["rows"]:
         row["close"], row["change"] = prices.get(row["date"], (None, None))
     note = "备源近 10 个交易日。主力净额和占比分别由超大单、大单的显示值相加，存在舍入差异。"

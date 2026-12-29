@@ -6,6 +6,7 @@ import sqlite3
 import threading
 import time
 from contextlib import closing
+from urllib.error import HTTPError
 
 from . import market, quotes, storage
 from .codec import decode, digest, encode
@@ -118,7 +119,7 @@ def commit(db, checks, end, target, patches):
 class HistoryUpdate:
     """At most one manual job per server. Keep only validated deltas for short retries."""
 
-    def __init__(self, lock, release, interval=.56):
+    def __init__(self, lock, release, interval=.95):
         self.lock, self.release, self.interval = lock, release, interval
         self.guard = threading.RLock()
         self.stop = threading.Event()
@@ -200,7 +201,19 @@ class HistoryUpdate:
             if code not in self.staged:
                 if self.staged and self.stop.wait(self.interval):
                     return
-                self.staged[code] = fetch(code, recent[code], info["end"], dates)
+                try:
+                    self.staged[code] = fetch(code, recent[code], info["end"], dates)
+                except HTTPError as exc:
+                    # Never retry access/rate denials or disregard a provider's requested delay.
+                    if exc.code not in (502, 503, 504) or (exc.headers and exc.headers.get("Retry-After")):
+                        raise
+                    if exc.fp is not None:
+                        exc.close()
+                    self.report(message=f"{code} 数据源短时不可用，稍后重试一次")
+                    if self.stop.wait(3):
+                        return
+                    self.report(message="核对并补齐日线")
+                    self.staged[code] = fetch(code, recent[code], info["end"], dates)
             if code == "hs300":
                 dates = [r[0] for r in self.staged[code][1]]
         with self.guard:

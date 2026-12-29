@@ -71,19 +71,36 @@ def hsi_window(feed,start,end):
 
 
 def hk_sessions(feed,end,stop):
-    days = {}
-    for year in range(1998,int(end[:4])+1,2):
+    if stop():
+        raise InterruptedError
+    series = sina_daily.series(feed.get(
+        "https://finance.sina.com.cn/stock/hkstock/HSI/klc_kl.js"),"HSI")
+    overlap = {r[0]:r[2] for r in series if r[0]<=end}
+    if not overlap:
+        raise ValueError("新浪恒指日线暂不可用，未更新港股库")
+    # Check the most recent window first. When the close has not settled in
+    # both feeds we can avoid downloading decades of unchanged index levels.
+    parts = []
+    for year in reversed(range(1998,int(end[:4])+1,2)):
         if stop():
             raise InterruptedError
         start = f"{year}-01-01"
         final = min(end,f"{year+1}-12-31")
-        days.update(fetch_retry(hsi_window,feed,start,final))
-    series = sina_daily.series(feed.get(
-        "https://finance.sina.com.cn/stock/hkstock/HSI/klc_kl.js"),"HSI")
-    overlap = {r[0]:r[2] for r in series if r[0]<=end}
-    if (not overlap or set(overlap)!={k for k in days if k>=min(overlap)}
-            or abs(days[max(days)]-overlap[max(overlap)])>.02):
-        raise ValueError("恒指交易日历或末日收盘未能交叉核对")
+        block = fetch_retry(hsi_window,feed,start,final)
+        if not block:
+            continue
+        if not parts:
+            left,right = max(block),max(overlap)
+            if left!=right:
+                raise ValueError(f"恒指收盘日期待齐，腾讯至 {left}，新浪至 {right}。稍后可再试。")
+            if abs(block[left]-overlap[right])>.02:
+                raise ValueError(f"{left} 恒指收盘点位不一致，未更新港股库")
+        parts.append(block)
+    days = {day:value for block in reversed(parts) for day,value in block.items()}
+    first = min(overlap)
+    gaps = set(overlap) ^ {k for k in days if k>=first}
+    if gaps:
+        raise ValueError(f"恒指交易日历有 {len(gaps)} 处差异，最早在 {min(gaps)}，未更新港股库")
     return days
 
 

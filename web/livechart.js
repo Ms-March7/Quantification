@@ -18,7 +18,16 @@ export function coversHistory(next,current){
     next.rows?.length>=current.rows.length
 }
 
-export function buildTape(data,book,trace=null,lengths){
+// A partial prefix can be expensive. While the quote is unchanged, or the
+// latest A-share daily bar can be updated locally, let manual retry take priority.
+export function historyRefreshDelay(data,stamp){
+  if(!data?.extended||data.history!=='partial')return 30000
+  if(stamp&&stamp.slice(0,10)>data.date)return 30000
+  if(!stamp||stamp===data.quoted)return 300000
+  return data.period==='day'&&!data.index&&!data.code?.startsWith('hk')?300000:30000
+}
+
+export function buildTape(data,book,trace=null,lengths,view){
   const rows=data.rows.map(r=>{
     const study=data.period==='day'?trace?.get(r.time):null
     return study?{...r,study}:{...r}
@@ -42,7 +51,7 @@ export function buildTape(data,book,trace=null,lengths){
       if(!Number.isFinite(avg)||book.low>0&&avg<book.low-tick||book.high>0&&avg>book.high+tick){
         // A unit or timestamp mismatch must not rescale the price axis or create phantom volume.
         last.disputed=true
-        return enrich(rows,lengths)
+        return enrich(rows,lengths,view)
       }
       const prev=ts===last.time?rows.at(-2):last
       const sample={time:ts,c:book.last,volume:book.volume,amount:book.amount,avg,
@@ -51,7 +60,7 @@ export function buildTape(data,book,trace=null,lengths){
       else rows.push(sample)
     }
   }
-  return enrich(rows,lengths)
+  return enrich(rows,lengths,view)
 }
 function intradayScale(hk,half,small){
   const size=half?150:hk?331:241
@@ -91,10 +100,93 @@ export function candleChart(host,w,h,all,o){
     data:{basis:o.adjusted},flowLabel:o.flowName,count:o.count??data.length})
 }
 
-function candles(rows,x,y,width,hollow){
+// Only the price axis is logarithmic. All values, tooltips and lower panes stay in original units.
+export function logPrices(min,max,count,digits){
+  if(!(min>0&&max>=min&&Number.isFinite(max)))return null
+  const lo=Math.log(min),hi=Math.log(max)
+  const pad=Math.max((hi-lo)*.045,Math.min(.02,10**(-digits)/min))
+  const bottom=lo-pad,top=hi+pad,step=(top-bottom)/count
+  const low=Math.exp(bottom),high=Math.exp(top)
+  if(!(low>0&&high>low&&Number.isFinite(high)))return null
+  let list=[]
+  if(high/low<2.5){
+    list=ticks(low,high,count).list.filter(v=>v>=low&&v<=high)
+  }else{
+    for(const ticks of [[1,1.5,2,3,5,7],[1,2,5],[1,3],[1]]){
+      list=[]
+      for(let p=Math.floor(Math.log10(low));p<=Math.ceil(Math.log10(high));p++){
+        for(const k of ticks){
+          const n=k*10**p
+          if(n>=low&&n<=high)list.push(n)
+        }
+      }
+      if(list.length<=count+2)break
+    }
+  }
+  if(list.length<2)list=Array.from({length:count+1},(_,i)=>Math.exp(bottom+step*i))
+  return {list,step:list[1]-list[0],position:v=>(top-Math.log(v))/(top-bottom)}
+}
+// Keep every event available in the detail list and crosshair. Only share a
+// glyph when two would occupy the same few pixels at the current zoom.
+export function actionMarkers(rows,x,left,right){
+  const groups=[]
+  for(let i=0;i<rows.length;i++){
+    const events=rows[i].events
+    if(!events?.length)continue
+    const xx=clamp(x(i),left+6,right-6),last=groups.at(-1)
+    if(last&&xx-last.x<9)last.events.push(...events)
+    else groups.push({x:xx,events:events.slice()})
+  }
+  for(const [i,m] of groups.entries()){
+    m.small=m.events.length>1||m.x-groups[i-1]?.x<20||groups[i+1]?.x-m.x<20
+      ||groups.length>(right-left)/27
+  }
+  return groups
+}
+// Retain first, last and both extrema in each pixel column in their original
+// order. Missing observations break the path even within a single pixel.
+export function pixelLine(rows,key,x,y){
+  let path='',column=-1,start=-1,low=-1,high=-1,connected=false
+  const point=i=>{
+    path+=(connected?'L':'M')+x(i).toFixed(1)+' '+y(rows[i][key]).toFixed(2)
+    connected=true
+  }
+  function flush(end){
+    if(start<0)return
+    const isolated=!connected&&start===end&&!Number.isFinite(rows[end+1]?.[key])
+    point(start)
+    const a=Math.min(low,high),b=Math.max(low,high)
+    if(a>start&&a<end)point(a)
+    if(b!==a&&b>start&&b<end)point(b)
+    if(end>start)point(end)
+    if(isolated)path+='h.1'
+    start=-1
+  }
+  for(let i=0;i<rows.length;i++){
+    const value=rows[i][key]
+    if(!Number.isFinite(value)){flush(i-1);connected=false;continue}
+    const next=Math.floor(x(i))
+    if(next!==column||start<0){
+      flush(i-1)
+      column=next
+      start=low=high=i
+    }else if(value<rows[low][key])low=i
+    else if(value>rows[high][key])high=i
+  }
+  flush(rows.length-1)
+  return path
+}
+
+function candles(rows,x,y,width,hollow,thin){
   const bodies=['',''],wicks=['','']
   for(let i=0;i<rows.length;i++){
     const r=rows[i],color=+(r.c<r.o),xx=x(i).toFixed(2)
+    if(thin){
+      // Wick and body have identical subpixel strokes at this zoom.
+      const hi=y(r.h)
+      wicks[color]+='M'+xx+' '+hi.toFixed(2)+'V'+Math.max(hi+1,y(r.l)).toFixed(2)
+      continue
+    }
     const top=Math.min(y(r.o),y(r.c)),bottom=Math.max(top+1,y(r.o),y(r.c))
     wicks[color]+='M'+xx+' '+y(r.h).toFixed(2)+'V'+y(r.l).toFixed(2)
     if(!color&&hollow&&width>2){
@@ -104,8 +196,9 @@ function candles(rows,x,y,width,hollow){
   let svg=''
   for(const i of [0,1]){
     const color=i?'var(--down)':'var(--up)'
-    if(!bodies[i])continue
+    if(!wicks[i])continue
     svg+=path(wicks[i],color,Math.min(width,1.1))
+    if(thin)continue
     const outline=!i&&hollow&&width>2
     svg+=`<path d="${bodies[i]}" fill="${outline?'var(--paper)':'none'}" stroke="${color}" stroke-width="${outline?1.3:width}"/>`
   }
@@ -125,6 +218,8 @@ export function tapeChart(host,w,h,raw,options){
   const {B,stride,F}=panelLayout(h,w,panels.length,cfg?.size)
   const step=(R-L)/(intra?timeline.size:N)
   const x=intra?(i=>L+timeline.x(rows[i].time)*(R-L)):(i=>L+(i+.5)*step)
+  const actions=!intra&&options.marks!==false?actionMarkers(rows,x,L,R):[]
+  const floor=actions.length?B-(B-T<155?19:26):B
   const charts=intra?[]:cfg?.main==='strategy'?guides({},options.model).map(([t],i)=>['guide'+i,t]):
     cfg?overlays(cfg.main,cfg.lengths).filter(([k])=>!cfg.hidden?.includes(+k.replace(/^\D+/,''))||!['ma','ema'].includes(cfg.main)):
     overlays('ma').filter(([k])=>mas[k.slice(2)])
@@ -145,16 +240,23 @@ export function tapeChart(host,w,h,raw,options){
   }
   const center=pre||rows[0].c,span=Math.max(max-center,center-min,center*.001,10**(-digitsN)*2)*1.065
   const pad=Math.max((max-min)*.045,10**(-digitsN))
-  const axis=intra?{lo:center-span,hi:center+span,list:[-1,-.5,0,.5,1].map(q=>center+q*span)}:
-    ticks(min-pad,max+pad,B-T<220?4:6)
-  if(data.index&&!intra&&min>=0){
+  const log=!intra&&cfg?.logPrice?logPrices(min,max,floor-T<220?4:6,digitsN):null
+  const label=log?'对数坐标':!intra&&cfg?.logPrice?'含非正值 · 线性坐标':''
+  options.onScale?.(label)
+  const axis=log||(intra?{lo:center-span,hi:center+span,list:[-1,-.5,0,.5,1].map(q=>center+q*span)}:
+    ticks(min-pad,max+pad,floor-T<220?4:6))
+  if(!log&&!intra&&min>=0){
     // A few decades of growth can otherwise add a whole negative tick below zero.
     axis.lo=Math.max(0,axis.lo)
     axis.hi=Math.min(axis.hi,max+2*pad)
     axis.list=axis.list.filter(v=>v>=axis.lo&&v<=axis.hi)
   }
-  const y=v=>T+(axis.hi-v)/(axis.hi-axis.lo)*(B-T)
+  const y=log?v=>T+log.position(v)*(floor-T):v=>T+(axis.hi-v)/(axis.hi-axis.lo)*(floor-T)
   const series=(key,func,color,width,extra='')=>{
+    if(!intra&&step<.22){
+      const d=pixelLine(rows,key,x,func)
+      return d?path(d,color,width,extra):''
+    }
     let d='',cont=false
     for(let i=0;i<N;i++){
       const value=rows[i][key]
@@ -173,7 +275,7 @@ export function tapeChart(host,w,h,raw,options){
       graph+=line(at,11,at+12,11,`stroke="${ink(k)}" stroke-width="2"`)+txt(at+16,15,t)
       at+=t.length*9+28
     }
-    if(at<R-36)graph+=txt(R,15,bases[options.adjusted]||'不复权','end')
+    if(at<R-36)graph+=txt(R,15,(label?label+' · ':'')+(bases[options.adjusted]||'不复权'),'end')
     const trade=options.trade
     if(trade){
       const first=rows.findIndex(r=>r.time>=trade.entry),last=rows.findLastIndex(r=>r.time<=trade.asof)
@@ -185,7 +287,8 @@ export function tapeChart(host,w,h,raw,options){
   for(const t of axis.list){
     const col=intra&&pre?tone(t-pre):''
     graph+=line(L,y(t),R,y(t),intra&&t===center?dash:grid)
-    if(intra||Math.abs(y(t)-priceY)>15)graph+=txt(L-7,y(t)+4,sameAxis?t.toFixed(digitsN+1):fixed(t),'end',`class="${col}"`)
+    const tick=log?String(+t.toFixed(Math.min(6,Math.max(digitsN,1-Math.floor(Math.log10(t)))))):sameAxis?t.toFixed(digitsN+1):fixed(t)
+    if(intra||Math.abs(y(t)-priceY)>15)graph+=txt(L-7,y(t)+4,tick,'end',`class="${col}"`)
     if(intra&&pre)graph+=txt(R+6,y(t)+4,signed((t/pre-1)*100,2)+'%','start',`class="${col}"`)
   }
   if(!intra){
@@ -200,7 +303,7 @@ export function tapeChart(host,w,h,raw,options){
     }
   }
   if(intra||asLine){
-    graph+=area(poly(rows.map(r=>r.c),x,y)+` L${x(N-1)} ${B} L${x(0)} ${B} Z`,'url(#priceFill)')
+    graph+=area(poly(rows.map(r=>r.c),x,y)+` L${x(N-1)} ${floor} L${x(0)} ${floor} Z`,'url(#priceFill)')
     graph+=series('c',y,'var(--blue)',1.9)
     if(intra&&!data.index)graph+=series('avg',y,'var(--gold)',1.5)
     graph+=dot(x(N-1),y(rows.at(-1).c),4.2,'var(--blue)')
@@ -211,7 +314,7 @@ export function tapeChart(host,w,h,raw,options){
       if(rows[i].h>rows[highest].h)highest=i
       if(rows[i].l<rows[lowest].l)lowest=i
     }
-    if(!asLine)graph+=candles(rows,x,y,+clamp(step*.65,.75,26).toFixed(2),cfg?.style==='hollow')
+    if(!asLine)graph+=candles(rows,x,y,+clamp(step*.65,.75,26).toFixed(2),cfg?.style==='hollow',step<.42)
     for(const [k] of charts){
       if(k==='sarLine'||(cfg?.main==='strategy'&&options.model==='sar')){
         const radius=clamp(step*.24,1,2.4)
@@ -226,7 +329,7 @@ export function tapeChart(host,w,h,raw,options){
     for(let i=N-1;i>=0;i--){
       const r=rows[i],signal=cfg?.signals===false?null:r.study?.event
       if(signal!=='G'&&signal!=='S')continue
-      const up=signal==='G',xx=x(i),yy=clamp(y(asLine?r.c:up?r.l:r.h)+(up?15:-15),T-2,B+5)
+      const up=signal==='G',xx=x(i),yy=clamp(y(asLine?r.c:up?r.l:r.h)+(up?15:-15),T-2,floor+5)
       const dense=markers.some(m=>Math.abs(m.x-xx)<17&&Math.abs(m.y-yy)<16)
       const color=up?'var(--up)':'var(--down)'
       const radius=dense?3.1:8.1
@@ -243,17 +346,13 @@ export function tapeChart(host,w,h,raw,options){
     }
     if(!asLine)for(const [idx,key,dy] of [[highest,'h',-5],[lowest,'l',13]]){
       const xx=x(idx),val=rows[idx][key],dir=xx>R-68?-1:1
-      const tx=xx+dir*5,ty=clamp(y(val)+dy,10,B+12)
+      const tx=xx+dir*5,ty=clamp(y(val)+dy,10,actions.length?floor+3:B+12)
       if(!markers.some(m=>Math.abs(m.x-(tx+dir*16))<29&&Math.abs(m.y-ty)<16)){
         graph+=txt(tx,data.index?Math.min(ty,B-2):ty,fixed(val),dir<0?'end':'start','class="extreme"')
       }
     }
-    if(options.marks!==false){
-      let last=-Infinity
-      for(let i=0;i<N;i++)if(rows[i].events?.length){
-        graph+=markRights(x(i),B-6,rows[i].events[0],x(i)-last<17)
-        last=x(i)
-      }
+    for(const m of actions){
+      graph+=markRights(m.x,B-6,m.events[0],m.small||B-T<155,m.events)
     }
     const first=rows[0].time,last=rows.at(-1).time
     const years=Number(last.slice(0,4))-Number(first.slice(0,4))
@@ -278,7 +377,7 @@ export function tapeChart(host,w,h,raw,options){
     if(!data.index||!hk)cells.push([intra?'分时量':'成交量',lots(r.v,hk)])
     if(r.a!=null)cells.push([intra?'分时额':'成交额',cash(r.a)+unit])
     if(macd)cells.push(['DIF',num(r.dif,3)],['DEA',num(r.dea,3)],['MACD',num(r.macd,3)])
-    if(options.marks!==false)for(const e of r.events||[])cells.push([e.date.slice(5)+' '+(e.kind==='参'?'参考':e.kind==='息'?'除息':'除权'),esc(e.text)])
+    if(options.marks!==false)for(const e of r.events||[])cells.push([e.date.slice(5)+' '+(({'参':'参考','息':'除息','折':'折算','拆':'拆分'}[e.kind]||'除权')),esc(e.text)])
     if(r.study?.fill)cells.push(['开盘模拟',r.study.event==='G'?'买入':'卖出'])
     else if(r.study){
       if(r.study.event&&cfg?.signals!==false)cells.push([r.study.partial?'盘中试算':'趋势标记',r.study.event])

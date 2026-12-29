@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {completedPulse,isBurst,pulseClock,pulseInterval,pulseSeries,signalOf} from '../web/fundflow.js'
+import {completedPulse,isBurst,mergePulse,monitorStats,pulseClock,pulseCoverage,pulseDue,pulseInterval,pulseSeries,signalOf} from '../web/fundflow.js'
 
 const day='2026-12-29'
 const make=(time,values={})=>({time,amount:5e7,baseline:2.5e7,n:4,multiple:2,total:1e8,pace:2,...values})
@@ -55,6 +55,35 @@ test('watch list, rankings and readout use the same clock even if a payload is a
   assert.equal(signalOf({pulseDay:day,slots:visible},day).pace,1.67)
   assert.equal(completedPulse(pulse,day+'T13:03:41+08:00').length,2)
   assert.equal(completedPulse(pulse,day+'T15:00:30+08:00').length,3)
+})
+
+test('a closing print cannot hide an inner gap or a short history, and retries are bounded',()=>{
+  const rows=chart([]).slots.map(s=>make(s.time))
+  const full={date:day,rows},gap={date:day,rows:rows.filter(s=>s.time!=='10:15')}
+  assert.deepEqual(pulseCoverage(gap,day,'15:00'),{expected:48,missing:1,short:0,complete:false})
+  assert.equal(pulseDue(gap,day,'15:00',54_000),false)
+  assert.equal(pulseDue(gap,day,'15:00',55_000),true)
+  const repaired=mergePulse(gap,{date:day,rows:[make('10:15')]})
+  assert.equal(pulseCoverage(repaired,day,'15:00').complete,true)
+  assert.equal(pulseDue(repaired,day,'15:00',600_000),false)
+  const weak={date:day,rows:rows.map(s=>s.time==='13:05'?make(s.time,{n:1}):s)}
+  assert.equal(pulseCoverage(weak,day,'11:30').complete,true)
+  assert.equal(pulseCoverage(weak,day,'15:00').short,1)
+  assert.equal(pulseDue(weak,day,'15:00',55_000),false)
+  assert.equal(pulseDue(weak,day,'15:00',300_000),true)
+  assert.equal(pulseCoverage(mergePulse(full,weak),day,'15:00').complete,true)
+  assert.equal(pulseDue(full,day,'',null),false)
+})
+
+test('a previous date or a late slot cannot supply current market figures',()=>{
+  const previous={date:'2026-12-28',rows:[make('15:00')]}
+  assert.deepEqual(completedPulse(previous,day+'T16:00:00+08:00',day),[])
+  assert.equal(pulseCoverage(previous,day,'15:00').missing,48)
+  const delayed={pulseDay:day,slot:make('14:55')}
+  const stats=monitorStats([delayed],null,day,'15:00')
+  assert.equal(stats.time,'15:00')
+  assert.equal(stats.comparable,0)
+  assert.deepEqual(stats.bursts,[])
 })
 
 test('CSI 500 on 2026-12-29: individual segment versus cumulative excess',()=>{
