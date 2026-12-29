@@ -191,3 +191,54 @@ a.eh-rank:hover>span:first-child{color:var(--blue)}
   .eh-grid .eh-months{min-width:930px}
   .eh-grid .eh-months :is(th,td){font-size:12px}
 }
+
+/* The quote strip stays independent of the selected calendar range. */
+.et-today{margin-top:var(--gap);overflow:hidden}
+.et-today+.eh-intro,.eh-tools+.eh-intro{margin-top:var(--gap)}
+.et-name{font-size:14px;color:var(--text)}
+.et-today[hidden],.et-today [hidden]{display:none}
+.et-strip,.et-reading,.et-actions,.et-time,.et-breadth,.et-sortbar{
+  display:flex;align-items:center;gap:8px
+}
+.et-strip{padding:10px var(--pad);min-height:51px}
+.et-reading{
+  flex:1;flex-wrap:wrap;gap:6px clamp(14px,1.7vw,30px);color:var(--mid);
+  font-size:13px;font-variant-numeric:tabular-nums
+}
+.et-reading>span{white-space:nowrap}
+.et-reading strong{font-size:16px;font-weight:650;color:var(--text);margin-left:4px}
+.et-time{gap:6px;font-weight:600}
+.et-time i{width:7px;height:7px;border-radius:50%;background:var(--dim)}
+.et-hot i{background:var(--blue);box-shadow:0 0 0 3px var(--accent)}
+.et-time time,.et-coverage,.et-reading small{font-size:12.5px;font-weight:400;color:var(--muted)}
+.et-coverage{margin-left:6px}
+.et-breadth{gap:12px;color:var(--muted)}
+.et-breadth b{font-weight:550}
+.et-actions{gap:3px;flex-shrink:0}
+.et-actions .iconbtn{width:28px;height:28px}
+.et-actions .link{margin-left:7px;font-weight:550}
+.et-actions .link,.et-disclosure .link{display:inline-flex;align-items:center;gap:3px;font-size:13px}
+.et-actions button[aria-expanded=true] svg{transform:rotate(180deg)}
+.et-sortbar{padding:9px var(--pad);border-top:1px solid var(--grid);
+  color:var(--muted);font-size:12.5px;gap:15px}
+.et-sortbar input{width:200px;height:31px;font-size:13px;margin-left:auto}
+.et-sortbar button{
+  font-size:13px;font-weight:550;padding:6px 10px;border-radius:6px;color:var(--mid);
+  background:var(--sunken);white-space:nowrap
+}
+.et-sortbar button[aria-pressed=true],.et-sortbar button:hover{color:var(--blue);background:var(--accent)}
+.et-sortbar button[aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--blue)}
+.et-today table{width:100%;font-variant-numeric:tabular-nums}
+.et-today .eh-fund{color:var(--text);width:fit-content}
+.et-today .eh-fund:hover b{color:var(--blue)}
+.et-empty{padding:30px;text-align:center;border-block:1px solid var(--line);color:var(--muted)}
+@media(max-width:1220px){
+  .et-reading{gap:6px 14px}
+  .et-breadth{gap:7px}
+}
+@media(max-width:800px){
+  .et-strip,.et-sortbar{flex-wrap:wrap}
+  .et-reading{flex-basis:100%;font-size:12px;gap:6px 13px}
+  .et-actions{margin-left:auto}
+  .et-sortbar input{width:100%}
+}

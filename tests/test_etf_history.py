@@ -526,6 +526,85 @@ class HistoryPublication(unittest.TestCase):
             self.assertEqual(sync.STATE["stage"],"已核对")
             feed.get.assert_not_called()
 
+    def test_daily_waits_for_the_second_exchange_and_does_not_repeat_saved_data(self):
+        old = self.publish()
+        day = "2026-01-25"
+        feed = Mock(received={})
+        with a.connect(True) as db:
+            a.put(db,"sh:"+day,{"510500":12400})
+            for k,price,volume in (("159516",1000,1000),("510500",2000,500)):
+                a.put(db,"px:"+k,a.get(db,"px:"+k,True)+a.BAR.pack(20260125,price,1000,volume))
+            db.commit()
+        with patch.object(sync.breadth_source,"Feed",return_value=feed), \
+                patch.object(a,"calendar",return_value=self.days+[day]), \
+                patch.object(a,"read_report",side_effect=[{},{"159516":27700}])as get, \
+                patch.object(a,"read_splits",return_value={})as get_splits, \
+                patch.dict(sync.STATE,{"running":True,"error":""}):
+            sync.synchronize("daily")
+            pending = sync.status()
+            self.assertEqual(pending["job"]["stage"],"等份额披露")
+            self.assertEqual(pending["disclosed"],{"sh":day,"sz":self.days[-1]})
+            self.assertEqual(pending["end"],old["end"])
+            self.assertEqual(pending["updated"],old["updated"])
+            get.assert_called_once_with(feed,"sz",day)
+            get_splits.assert_not_called()
+            sync.synchronize("daily")
+            final = sync.status()
+            self.assertEqual(final["job"]["error"],"")
+            self.assertEqual(final["end"],day)
+            self.assertEqual(final["baseline"],old["baseline"])
+            self.assertEqual(final["disclosed"],{"sh":day,"sz":day})
+            self.assertEqual(h.query(start=day,end=day)["totals"]["net"],200)
+            self.assertEqual(get.call_count,2)
+            sync.synchronize("daily")
+            self.assertEqual(sync.STATE["stage"],"已核对")
+            self.assertEqual(get.call_count,2)
+            feed.get.assert_not_called()
+
+    def test_daily_does_not_bootstrap_extend_back_or_cross_changes_in_the_calendar(self):
+        info = self.publish()
+        dates = self.days+[f"2026-01-{i}" for i in range(25,31)]
+        self.assertEqual(sync.daily_window({},dates),[])
+        self.assertEqual(sync.daily_window(info,["2025-12-31"]+self.days),self.days)
+        self.assertEqual(sync.daily_window(info,dates[:-1]),dates[:-1])
+        self.assertEqual(sync.daily_window(info,dates),[])
+        self.assertEqual(sync.daily_window(info,dates[1:]),[])
+        self.assertEqual(sync.daily_window(info,dates[:5]+dates[6:-1]),[])
+        with patch.object(a,"calendar",return_value=dates),patch.object(sync,"shares")as shares, \
+                patch.dict(sync.STATE,{"running":True,"error":""}):
+            sync.synchronize("daily")
+            shares.assert_not_called()
+            self.assertEqual(sync.STATE["stage"],"请手动更新")
+            self.assertEqual(sync.status()["end"],info["end"])
+
+    def test_daily_checks_are_bounded_across_tabs_pause_and_manual_updates(self):
+        self.addCleanup(sync.STOP.clear)
+        with patch.dict(sync.STATE,{"running":False}),patch.object(sync.threading,"Thread")as t, \
+                patch.object(sync,"_next_daily",0),patch.object(sync.time,"monotonic",return_value=10)as tick:
+            def daily():
+                return sync.control({"action":"daily"})["job"]
+            with self.assertRaises(ValueError):
+                sync.control({"action":"daily","span":"all"})
+            with patch.object(paths,"LOCAL",self.folder/"fresh"):
+                self.assertFalse(daily()["running"])
+            t.assert_not_called()
+            self.assertEqual(daily()["span"],"daily")
+            daily()
+            sync.STATE["running"]=False
+            tick.return_value=909
+            self.assertFalse(daily()["running"])
+            self.assertEqual(t.call_count,1)
+            tick.return_value=910
+            self.assertTrue(daily()["running"])
+            self.assertEqual(t.call_count,2)
+            sync.control({"action":"pause"})
+            sync.STATE["running"]=False
+            tick.return_value=1900
+            self.assertFalse(daily()["running"])
+            sync.control({"action":"sync","span":"3"})
+            self.assertEqual(t.call_count,3)
+            self.assertFalse(sync.STOP.is_set())
+
     def test_start_is_single_flight_and_pause_has_no_delete_path(self):
         self.addCleanup(sync.STOP.clear)
         with patch.dict(sync.STATE,{"running":False}),patch.object(sync.threading,"Thread")as t:

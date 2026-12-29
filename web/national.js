@@ -466,7 +466,7 @@ export function renderNational(path,focus,from,until){
   let plot,chartCode='',pinnedTime='',manualMode=flow,chartDate=''
   let replayDay='',replay,replayRequest=0
   const intro={watch:`跟踪 ${all.length} 只宽基 ETF · 成交放量无法识别买方，汇金持仓以定期披露为准`,
-    history:'按交易日追踪沪深股票 ETF · 份额变化无法辨认买方',
+    history:'成交额随行情更新 · 净流入在份额披露后估算',
     flows:'可查询任意沪深 ETF · 自选与主题样本不代表机构持有',
     positions:'国新、诚通等具名股东 · 两期报告逐项核对',reports:'年报持有人、机构公告与政策表态 · 各项均可查看原文'}
   const menu=Object.entries(routes).filter(([id])=>id!=='history'||S.info.etfHistory).map(([id,label])=>anchor('national'+(id==='watch'?'':'/'+id),label,id===route?'on':'')).join('')

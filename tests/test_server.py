@@ -52,7 +52,7 @@ class LocalServiceTest(unittest.TestCase):
     def test_etf_history_rejects_unknown_input_and_requires_local_post(self):
         path="/api/etf-history"
         origin={"Origin":f"http://127.0.0.1:{self.http.server_port}"}
-        for name in ("/etfhistory.js","/etfhistory.css"):
+        for name in ("/etfhistory.js","/etfhistory.css","/etftoday.js"):
             self.assertTrue(self.req(name))
         with patch("app.etf_sync.status",return_value={"ready":False}):
             self.assertFalse(self.req(path+"?view=status")["ready"])

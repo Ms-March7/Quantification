@@ -378,7 +378,7 @@ def snapshot(codes, *, check=False, cached=True, partial=False, indices=False):
     benchmarks=indices if board else (INDICES if mainland or indices=="mixed" else ())+(
         HK_INDICES if hk or indices=="mixed" else ())
     requested=tuple(dict.fromkeys(symbols+benchmarks)) if indices else symbols
-    data=fetch("https://qt.gtimg.cn/q="+",".join(requested))
+    data=fetch("https://qt.gtimg.cn/q="+",".join(requested),compressed=True)
     received=now()
     if board:
         try:

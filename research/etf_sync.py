@@ -7,6 +7,7 @@ import datetime as dt
 import sqlite3
 import struct
 import threading
+import time
 from urllib.error import HTTPError
 
 from . import breadth_source, etf_archive as archive, etf_history, fund_actions, quotes, storage
@@ -15,6 +16,7 @@ FIRST = "2016-12-30"
 SPANS = ("1","3","5","all")
 LOCK = threading.RLock()
 STOP = threading.Event()
+_next_daily = 0.0
 STATE = dict(running=False,stage="",done=0,total=0,error="",received=0)
 ACTIVE_ERRORS = archive.ERRORS+(sqlite3.Error,struct.error,EOFError)
 
@@ -48,6 +50,9 @@ def status():
                 doc.update({k:v for k,v in info.items() if k!="quality"})
                 if info:
                     doc["coverage"] = info["quality"][info["end"]]
+                    doc["disclosed"] = {m:(db.execute(
+                        "SELECT max(k) FROM etf WHERE k BETWEEN ? AND ?",(m+":0",m+":9")
+                    ).fetchone()[0] or "")[3:] for m in ("sh","sz")}
                 doc["bytes"] = archive.location().stat().st_size
         except ACTIVE_ERRORS:
             if not state["running"]:
@@ -124,13 +129,14 @@ def receive(feed, db, keys, stage, fetch, save, *, workers=3, optional=False):
     return failed
 
 
-def shares(feed, db, days):
+def shares(feed, db, days, *, allow_pending=False):
     known = {k for k, in db.execute("SELECT k FROM etf WHERE k LIKE 'sh:%' OR k LIKE 'sz:%'")}
     need = [d for d in reversed(days) if "sz:"+d not in known]
     # Bound both the number of sessions and calendar width. Two distant
     # holes in the archive must not trigger a download of everything between.
     batches = []
-    for day in need:
+    # For a single missing date, read the exact daily file once below.
+    for day in (need if len(need)>1 else []):
         if (not batches or len(batches[-1])==16 or
                 (dt.date.fromisoformat(batches[-1][0])-dt.date.fromisoformat(day)).days>24):
             batches.append([])
@@ -159,6 +165,8 @@ def shares(feed, db, days):
     receive(feed,db,retry,"复核缺报",fetch,save,workers=2)
     available = [i for i,d in enumerate(days) if "sh:"+d in known and "sz:"+d in known]
     if len(available)<2:
+        if allow_pending and available==[0]:
+            return days[:1]
         raise ValueError("两市份额尚未配齐，已保留下载进度")
     return days[available[0]:available[-1]+1]
 
@@ -317,14 +325,56 @@ def prices(feed, db, days, latest):
         recent_bars(feed,db,sorted(missing),latest,latest)
 
 
+def daily_window(old, days):
+    """Visible-page refresh. Never bootstrap a library or expand the user's history."""
+    if not old.get("ready") or old.get("version")!=archive.VERSION:
+        return []
+    baseline = old["baseline"]
+    selected = [d for d in days if d>=baseline]
+    if not selected or selected[0]!=baseline or old["end"] not in selected:
+        return []
+    prior = selected.index(old["end"])
+    if selected[1:prior+1]!=old["days"] or len(selected)-prior-1>5:
+        return []
+    return selected
+
+
 def synchronize(span):
     feed = breadth_source.Feed()
     try:
         days = archive.calendar(quotes.now())
         check()
+        automatic = span=="daily"
+        if automatic and not archive.location().is_file():
+            return
         with archive.connect(True) as db:
             old = archive.get(db,"status") or {}
-            selected = shares(feed,db,window(days,span,old.get("baseline")))
+            if automatic:
+                selected = daily_window(old,days)
+                if not selected:
+                    progress(stage="请手动更新")
+                    return
+                if selected[-1]==old["end"]:
+                    progress(stage="已核对")
+                    return
+                tail = selected[len(old["days"]):]
+                # The saved close is a baseline, not another day to download.
+                # One missing exchange is normal during evening publication.
+                shares(feed,db,tail,allow_pending=True)
+                check()
+                for day in tail[1:]:
+                    if not archive.combine(db,day):
+                        selected = selected[:selected.index(day)]
+                        break
+                if selected[-1]==old["end"]:
+                    if old.get("latest")!=days[-1]:
+                        old.update(latest=days[-1])
+                        with db:
+                            archive.put(db,"status",old)
+                    progress(stage="等份额披露")
+                    return
+            else:
+                selected = shares(feed,db,window(days,span,old.get("baseline")))
             check()
             if (old.get("baseline")==selected[0] and old.get("end")==selected[-1] and
                     not old.get("missing") and old.get("directory")==archive.instruments.directory()["date"]
@@ -341,7 +391,7 @@ def synchronize(span):
             splits(feed,db,selected)
             check()
             prices(feed,db,selected,days[-1])
-            backfill(feed,db,selected)
+            backfill(feed,db,tail[1:] if automatic else selected)
             check()
             progress(stage="计算历史",done=0,total=len(selected)-1)
             def report(i,n):
@@ -372,6 +422,7 @@ def job():
 
 
 def control(args):
+    global _next_daily
     if not isinstance(args,dict) or set(args)-{"action","span"}:
         raise ValueError("请指定 ETF 历史操作")
     with LOCK:
@@ -380,11 +431,21 @@ def control(args):
             STOP.set()
             if STATE["running"]:
                 STATE["stage"] = "正在暂停"
-        elif action=="sync":
-            span = args.get("span","1")
-            if span not in SPANS:
-                raise ValueError("请选择历史范围")
+        elif action in ("sync","daily"):
+            automatic = action=="daily"
+            if automatic:
+                if "span" in args:
+                    raise ValueError("日常更新不能改变历史范围")
+                if (STATE["running"] or STOP.is_set() or not archive.location().is_file()
+                        or time.monotonic()<_next_daily):
+                    return {"job":STATE.copy()}
+                span = "daily"
+            else:
+                span = args.get("span","1")
+                if span not in SPANS:
+                    raise ValueError("请选择历史范围")
             if not STATE["running"]:
+                _next_daily = time.monotonic()+900
                 STOP.clear()
                 STATE.update(running=True,stage="交易日历",done=0,total=0,span=span,error="",received=0)
                 threading.Thread(target=synchronize,args=(span,),daemon=True,name="etf-history").start()

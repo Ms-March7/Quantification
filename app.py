@@ -41,7 +41,7 @@ ASSETS={"/":("index.html","text/html"),"/style.css":("style.css","text/css"),
         "/app.js":("app.js","text/javascript"),"/charts.js":("charts.js","text/javascript"),
         "/mark.svg":("mark.svg","image/svg+xml")}
 for script in ("ui","dashboard","cases","live","settings","livechart","pool","strategies","presets","rights","plots","technicals","panels","chartprefs","viewport","storage","watchlist","watchgrid","hkmarket","indexboard","markettools","stars","starred","matcher","quickfind","preferences","folders","studies","layout","quoteclock","sparkline","alerts","alertpanel","sections","library","single","diagnostics",
-               "national","etfhistory","fundflow","disclosures","rotation","stability","factorlab","volume","quotedetail","valuation","valuegroup","blend","blendview","breadth","stocktree","seats","fundroom","capital","insight"):
+               "national","etfhistory","etftoday","fundflow","disclosures","rotation","stability","factorlab","volume","quotedetail","valuation","valuegroup","blend","blendview","breadth","stocktree","seats","fundroom","capital","insight"):
     ASSETS[f"/{script}.js"]=(script+".js","text/javascript")
 ASSETS["/strategies.css"]=("strategies.css","text/css")
 ASSETS["/workspace.css"]=("workspace.css","text/css")
@@ -93,7 +93,7 @@ def info():
                    pool=not bool(pools & missing),cases=not missing,replay=not missing,live=True)
     return dict(app=APP,start=FIRST,end=end,referenceEnd=ASOF,settings=Settings(end=end).dump(),available=available,missing=len(missing),historyIssue=issue,
                 models=MODELS | FACTORS,volumeFactors=factor_lab.RULES,blend=blend.info(),breadth={k:breadth.info(k) for k in breadth.MARKETS},quoteDetails=True,valuationHistory=True,disclosedPB=True,shortSeries=short_series,replayRanges=replay_ranges,allocations=rotation.METHODS,trends=MODELS,factors=FACTORS,filters=FILTERS,flows=FLOWS,scopes=SCOPES,
-                fundCenter=True,etfHistory=True,etfReplay=True,capitalFlow=True,flowSeries=True,stockTree=True,seatWatch=True,seatRefresh=True,
+                fundCenter=True,etfHistory=True,etfToday=True,etfReplay=True,capitalFlow=True,flowSeries=True,stockTree=True,seatWatch=True,seatRefresh=True,
                 reportDepth=financials.DETAIL_PERIODS,
                 symbols=symbols,universe=universe(),groups=watchlists(),hkStocks=hk_stocks(),
                 library=instruments.directory(),benchmarks=list(benchmarks.catalog().values()),fundsAsOf=benchmarks.ASOF,series=count,bars=bars,storage=usage())

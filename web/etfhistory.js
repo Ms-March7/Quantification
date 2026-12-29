@@ -216,6 +216,9 @@ function sidePanel(d){
 
 export function explainHistory(){
   drawer('ETF 资金统计口径',`<div class="eh-doc">
+    <h3>当日行情</h3>
+    <p>打开即取腾讯行情，显示当前范围内最近交易日的场内成交额与涨跌分布。盘中小范围按行情页设置刷新，超过 64 只每 30 秒、超过 480 只每 60 秒刷新一次。分批取价可能有时差，悬停可看时间范围。切到后台暂停取价。</p>
+    <p>首次需手动建立历史。打开本页并开启刷新后，每 15 分钟检查一次交易所披露，自动续接最近 5 个交易日内的缺口。间隔更长时点「更新」。当日申赎尚未披露时，成交额照常显示。</p>
     <h3>如何计算资金变化</h3>
     <p>以每只基金相邻交易日的已披露份额差乘当日价格，再按区间加总。默认用成交额除以实际成交份数得到的成交均价，也可在首张卡片切换到未复权收盘价。份额折算日先按披露比例还原到旧份额，再计算当日增减。增加和减少两项分别汇总逐只、逐日的正负变化。</p>
     <p>这是份额变动的金额估算。成交额来自场内交易。两者都无法辨认买方，也不能据此确认具体机构的净申购额。</p>
@@ -389,13 +392,16 @@ export function initialSpan(from,today=new Date().toISOString().slice(0,10)){
 
 function syncControls(doc,preferred='1'){
   const s=doc.job
+  if(s.running&&s.span==='daily'){
+    return `<small>已至 ${date(doc.end)}</small><span class="eh-progress" role="status">正在核对份额</span>${act('pause','暂停','link')}`
+  }
   if(s.running){
     return `${doc.ready?`<small>已至 ${date(doc.end)}</small>`:''}<span class="eh-progress" role="status">${esc(s.stage)}${s.total?' · '+s.done+' / '+s.total:''}</span>
       ${s.received?`<small>已接收 ${size(s.received)}</small>`:''}<progress max="${s.total||1}" ${s.total?'value="'+s.done+'"':''}></progress>
       ${act('pause','暂停','link')}`
   }
   const dateText=doc.ready?date(doc.first)+' – '+date(doc.end):''
-  const need=doc.latest>doc.end?`<span class="eh-pending">${date(doc.latest)} 待补齐</span>`:''
+  const need=s.stage==='请手动更新'?'<span class="eh-pending">请手动更新</span>':doc.latest>doc.end?`<span class="eh-pending">${date(doc.latest)} 待核对</span>`:''
   const pending=!!s.error||s.stage==='已暂停'
   const enlarge=!doc.ready||doc.first>'2017-01-03'
   return `${doc.ready?`<small title="本地历史 · ${size(doc.bytes)}">${dateText}</small>${need}`:''}
@@ -409,7 +415,7 @@ function syncControls(doc,preferred='1'){
 function controls(scope,groups,doc){
   const group=groups.get(scope),family=group?'wide':scope
   const tabs=Object.entries(kinds).map(([k,n])=>link(k,n,family===k?'on':'')).join('')
-  return `<section class="panel eh-tools">
+  const toolbar=`<section class="panel eh-tools">
     <div class="eh-row">
       <div class="eh-kinds">${tabs}</div>
       <select id="ehGroup" aria-label="查看宽基指数"><option value="wide">宽基指数</option>
@@ -419,8 +425,10 @@ function controls(scope,groups,doc){
           aria-expanded="false" placeholder="查找 ETF 或指数" autocomplete="off"></label>
         <div id="ehOptions" role="listbox" hidden></div></div>
       <span class="eh-spacer"></span>
-      <div id="ehSync">${syncControls(doc)}</div>
-    </div>
+      ${doc.ready?`<div id="ehSync">${syncControls(doc)}</div>`:''}
+    </div>`
+  if(!doc.ready)return toolbar+'</section>'+setup(doc)
+  return `${toolbar}
     <div class="eh-row eh-period">
       <div class="inv-chips" id="ehPresets"></div>
       <form id="ehDates">
@@ -604,21 +612,54 @@ export async function renderHistory(root,focus,signal,from,until){
     }finally{if(id===sequence)box.removeAttribute('aria-busy')}
   }
 
+  let todayHost,updateToday,nextDaily=0,checkingDaily=false
+  async function checkDaily(){
+    if(!open()||document.hidden||checkingDaily||!doc?.ready||doc.job.running||
+        doc.job.stage==='已暂停'||Date.now()<nextDaily)return
+    nextDaily=Date.now()+900000
+    checkingDaily=true
+    try{
+      const {job}=await api('etf-history',{action:'daily'},signal)
+      if(!open())return
+      if(job.running)renderStatus({...doc,job})
+      else await refresh()
+    }catch(e){if(open())nextDaily=Date.now()+60000}
+    finally{checkingDaily=false}
+  }
+
+  function renderToday(){
+    if(!S.info.etfToday||doc.former?.[scope])return
+    if(!todayHost){
+      todayHost=document.createElement('section')
+      todayHost.className='panel et-today'
+      todayHost.id='ehToday'
+      todayHost.setAttribute('aria-label','当日 ETF 行情')
+      import('./etftoday.js').then(module=>{
+        if(open())updateToday=module.mountToday(todayHost,{funds:S.info.library.funds,
+          benchmarks:S.info.benchmarks,scope,doc,signal,checkHistory:checkDaily})
+      }).catch(()=>{if(open())todayHost.innerHTML=empty('最新行情加载失败，刷新页面重试')})
+    }
+    if(!todayHost.isConnected)$h('.eh-tools').after(todayHost)
+    updateToday?.(doc)
+  }
+
   function renderStatus(next){
     const changed=!doc||doc.ready!==next.ready||doc.updated!==next.updated||doc.end!==next.end
     const finished=doc?.job.running&&!next.job.running
     doc=next
     clearTimeout(timer)
-    if(!doc.ready){
-      root.innerHTML=setup(doc)
-      $h('#ehSync').innerHTML=syncControls(doc,initialSpan(from))
-    }else if(changed){
+    if(changed){
       stopChart?.()
       report=null
       Object.assign(funds,doc.former)
       if(doc.version>=2)groups.set('other',{name:'其他宽基'})
       scope=groups.has(focus)||Object.hasOwn(kinds,focus)||eligible(focus)?focus:'all'
       root.innerHTML=controls(scope,groups,doc)
+    }
+    if(!doc.ready){
+      $h('.eh-intro h2').textContent=doc.job.running?'正在建立 ETF 资金历史':'建立本地 ETF 资金历史'
+      $h('#ehSync').innerHTML=syncControls(doc,initialSpan(from))
+    }else if(changed){
       const preset=from==='full'?'all':from
       const linked=from&&(!until&&Object.hasOwn(periods,preset)?choosePeriod(preset):linkedPeriod(doc.days,from,until))
       if(from&&!linked)notify('该日期没有可用记录，已显示可用区间')
@@ -629,8 +670,9 @@ export async function renderHistory(root,focus,signal,from,until){
       const overlap=!life||interval.start<=life[1]&&interval.end>=life[0]
       loadRange(linked||(valid&&overlap?interval:choosePeriod(valid?'all':period)))
     }else $h('#ehSync').innerHTML=syncControls(doc)
+    renderToday()
     if(doc.job.running)timer=setTimeout(refresh,1700)
-    else if(finished&&!doc.job.error&&doc.job.stage!=='已暂停'){
+    else if(finished&&doc.job.span!=='daily'&&!doc.job.error&&doc.job.stage!=='已暂停'){
       notify(doc.latest>doc.end?'已核对到 '+date(doc.end)+'，后续数据待补齐':'ETF 资金历史已更新')
     }
   }
