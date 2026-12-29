@@ -24,7 +24,7 @@ class Bar(NamedTuple):
     l: float
     ref: float
     hands: int
-    amount: float
+    amount: float | None
     turnover: float | None
     adjust: float
     factor: float
@@ -39,7 +39,7 @@ class Bar(NamedTuple):
     basis: float
     weighted: float
     activity: float
-    pressure: float
+    pressure: float | None
     clv: float
     relative: float
     macd: str = ""
@@ -81,6 +81,8 @@ class Bar(NamedTuple):
 
     @property
     def vwap(self):
+        if self.amount is None:
+            return None
         return self.amount * 100 / self.hands if self.hands else self.c
 
     def signal(self, model):
@@ -187,7 +189,7 @@ def derive(rows, *, technical=True):
         v5 = sum(vols[-5:]) if n>5 else 0
         relative = 5*hands/v5 if v5 else 0.0
         score = activity(o,c,h,l,p)
-        flow = pressure(o,c,h,l,p,amt*100/hands if hands else c)
+        flow = None if amt is None else pressure(o,c,h,l,p,amt*100/hands if hands else c)
         clv = round(100*(2*c-h-l)/(h-l),8) if h>l else 0.0
         events = indicators.step(scaled,highs,lows,h*factor,l*factor,hands) if indicators else ()
         bar = Bar(d,o,c,h,l,p,hands,amt,turn,adjust,factor,m5,m10,band_event,break_event,cross,fast,

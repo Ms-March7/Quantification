@@ -23,30 +23,45 @@ export function trackStats(returns){
   return {total:returns.at(-1),dd,high,low,drops,volatility}
 }
 
+// Keep zero in view, without allocating a whole tick above a drawdown or below a total loss.
+export function trackRange(values,bands,drop=false){
+  let min=Math.min(0,...values),max=Math.max(0,...values)
+  if(min===max){min=-.0001;max=drop?0:.0001}
+  const range=ticks(min,max,bands)
+  if(min>=-1&&range.lo< -1){
+    range.lo=-1
+    range.list=range.list.filter(t=>t>=-1)
+    if(range.list[0]+1>=range.step*.6)range.list.unshift(-1)
+  }
+  return range
+}
+
 // Inputs are already rebased on the same dates. No merging of asynchronous calendars here.
-export function trackChart(host,w,h,dates,lines,desc,events=[]){
+export function trackChart(host,w,h,dates,lines,desc,events=[],showMarkers=true){
   const L=w<420?48:59,R=w-13,T=16,B=h-27,n=dates.length
   const values=lines.flatMap(s=>s.values)
-  const range=ticks(Math.min(-.0001,...values),Math.max(.0001,...values),h<250?3:5)
+  const range=trackRange(values,h<250?3:5,lines[0].drop)
   const x=i=>L+pos(i,n)*(R-L),y=v=>T+(range.hi-v)/(range.hi-range.lo)*(B-T)
   const color=j=>lines[j].color||trackColors[j]
   const points=new Map(events.map(e=>[e.date,e]))
-  let body='<defs>'+shade('glTrack','var(--blue)',.15)+'</defs>'
+  let body='<defs>'+shade('glTrack',color(0),.15)+'</defs>'
   for(const v of range.list)body+=line(L,y(v),R,y(v),v===0?dash:grid)+txt(L-8,y(v)+4,pct(v,range.step>=.01?0:range.step>=.001?1:2,false),'end')
   body+=area(poly(lines[0].values,x,y)+'L'+R+' '+B+'L'+L+' '+B+'Z','url(#glTrack)')
   for(let j=lines.length-1;j>=0;j--){
     const s=lines[j]
-    body+=path(poly(s.values,x,y),color(j),j===0?2.15:1.7,j===0?'':'stroke-dasharray="5 3"')
+    const dashed=s.dashed??(j!==0)
+    body+=path(poly(s.values,x,y),color(j),j===0?2.15:1.7,dashed?'stroke-dasharray="5 3"':'')
     body+=dot(R,y(s.values.at(-1)),j?3:3.7,color(j))
   }
-  const lookup=new Map(dates.map((d,i)=>[d,i]))
-  let end=-100
-  for(const e of events){
-    const i=lookup.get(e.date)
-    if(i==null||x(i)-end<11)continue
-    end=x(i)
-    const yy=y(lines[0].values[i]),c=e.buy?'var(--up)':'var(--down)'
-    body+=dot(end,yy,3.6,c)
+  if(showMarkers&&events.length){
+    const lookup=new Map(dates.map((d,i)=>[d,i]))
+    const radius=events.length*18>R-L?2.6:3.6
+    for(const e of events){
+      const i=lookup.get(e.date)
+      if(i==null)continue
+      const yy=y(lines[0].values[i]),c=e.buy?'var(--up)':'var(--down)'
+      body+=dot(x(i),yy,radius,c)
+    }
   }
   const label=d=>w<455&&n<=120?date(d).slice(5):date(d).slice(0,n>170||w<455?7:10)
   body+=dateTicks(dates.map(d=>[d]),x,h-5,R-L,0,label)

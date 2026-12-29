@@ -96,8 +96,8 @@ function config(ctx){
     <h3>回测设置</h3>
     <div class="match-field"><b>回测区间</b>${tabs('matchPeriod',ranges,d.period)}</div>
     <div class="match-dates" ${d.period==='custom'?'':'hidden'}>
-      <label>开始日期<input type="date" id="matchFrom" min="${d.first}" max="${d.latest}" value="${esc(from)}" required></label>
-      <label>结束日期<input type="date" id="matchTo" min="${d.first}" max="${d.latest}" value="${esc(to)}" required></label>
+      <label>开始日期<input type="date" id="matchFrom" max="${d.latest}" value="${esc(from)}" required></label>
+      <label>结束日期<input type="date" id="matchTo" max="${d.latest}" value="${esc(to)}" required></label>
     </div>
     <p id="matchPeriodHint"></p>
     <div class="match-field"><b>策略范围</b>${tabs('matchCatalog',{all:'扩展 38 套',base:'原版 26 套'},d.catalog)}</div>
@@ -115,9 +115,9 @@ function updateOptions(ctx){
   }
   $('#match .match-dates').hidden=period!=='custom'
   const hint=period==='default'?'取最近 1,200 个交易日，历史较短时使用全部可评估日。':
-    period==='all'?'使用指标预热后的全部已收盘日线。':
-    period==='custom'?'含开始日和结束日。遇到休市日，取区间内的首末交易日。':'从最后一根完整日线回看 '+period[0]+' 个自然年。'
-  $('#matchPeriodHint').textContent=hint+'可用日线 '+dateRange(d.first,d.latest)+'。'
+    period==='all'?'按需读取更早日线，使用预热后的全部有效交易日。':
+    period==='custom'?'可选更早日期，按需补取预热数据。休市日按区间内首末交易日计算。':'从最后一根完整日线回看 '+period[0]+' 个自然年。'
+  $('#matchPeriodHint').textContent=hint+'已读取 '+dateRange(d.first,d.latest)+'。'+(d.historyNote?d.historyNote+'。':'')
   const extra=catalog==='base'?'复核扩库前的结果，保留 60 日预热。':'含名家方法、时序动量和短线反转，保留 200 日预热。'
   $('#matchCatalogHint').textContent=extra+'预热后至少需要 '+d.minEvaluation+' 个交易日。'
 }
@@ -153,7 +153,7 @@ export async function showMatcher(stock,options={},prior=null){
   if(fromBatch)$('#drawer .drawer-top').insertAdjacentHTML('afterbegin',button('resumeBatch','',icon('left',14)+'返回批量','link batch-back'))
   ctx.options=options
   const params=new URLSearchParams({code:stock.code,...options})
-  css(ctx.host,`<div class="match-state">${loading('正在比较策略…')}<span>只使用已收盘日线</span></div>`)
+  css(ctx.host,`<div class="match-state">${loading('正在比较策略…')}<span>${['all','custom'].includes(options.period)?'正在核对更早日线和预热期':'只使用已收盘日线'}</span></div>`)
   try{
     const data=await api('match?'+params,undefined,ctx.request.signal)
     if(!alive(ctx))return
@@ -213,7 +213,7 @@ function report(ctx){
       </section>
       <section class="match-main" id="matchMain"></section>
     </div>
-    <div class="match-footer"><span title="${esc(d.source)}">初筛 ${dateRange(d.start,d.periods.at(-1)[1])}</span>
+    <div class="match-footer"><span title="${esc([d.source,'预热 '+d.warmup+' 日',d.historyNote].filter(Boolean).join(' · '))}">初筛 ${dateRange(d.start,d.periods.at(-1)[1])}</span>
       <span class="validation">验证 ${dateRange(d.split,d.end)} · ${d.days.length} 日</span>
       <span id="starStatus" role="status"></span>
       ${button('matchMethod','',icon('help',14)+'筛选方法','link')}</div>
@@ -402,7 +402,8 @@ function method(ctx){
   css(ctx.host,`<div class="match-method"><div>${button('matchBack','',icon('left',15)+'返回结果','link')}<h3>这些策略如何入围</h3></div>
     <div class="match-steps">
     <section><h4>01　同一只证券，分三段初筛</h4>
-      <p>${esc(d.source)} · 共 ${d.count} 根截至所选末日的有效日线，预留至少 ${d.warmup} 根预热，本次评估 ${d.available} 日。约前 70% 用于初筛，${date(d.start)} 至 ${date(d.periods.at(-1)[1])}。</p>
+      <p>${esc(d.source)} · ${dateRange(d.first,d.end)} 共 ${num(d.count,0)} 根有效日线，预留至少 ${d.warmup} 根预热，本次评估 ${num(d.available,0)} 日。约前 70% 用于初筛，${date(d.start)} 至 ${date(d.periods.at(-1)[1])}。</p>
+      ${d.historyNote?'<p>'+esc(d.historyNote)+'。</p>':''}
       <p>${d.models} 套规则各跑三段。至少两段盈利、共平仓 8 笔，加费后和扣掉最大单笔已实现盈利后都要赚钱。取三段「净收益率减最大回撤幅度」的中位数排序，同类只留一套，最多 ${d.limit} 套。因子选股需要对股票池做横向排名，单只证券的优选只比较择时规则。</p></section>
     <section><h4>02　锁定名单，再看最后约 30%</h4>
       <p>${date(d.split)} 至 ${date(d.end)} 单独验证，不再补选或改变初筛排名。至少平仓 3 笔、其中 2 笔盈利，加费后和扣掉最大一笔盈利后均需赚钱。后者也考虑期末浮盈。最大回撤不超过 ${pct(d.maxDrawdown,0,false)}。</p>

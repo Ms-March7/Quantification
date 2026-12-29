@@ -84,6 +84,21 @@ def listing(symbol):
         return ""
 
 
+def market_days(symbol):
+    """Use published session dates only, independently of a draft market update."""
+    from . import breadth_store as store
+    region = "hk" if symbol.startswith("hk") else "cn"
+    try:
+        if not store.location(region).is_file():
+            return ()
+        with closing(store.connect(region, timeout=.15)) as db:
+            if not (store.read(db, "status") or {}).get("ready"):
+                return ()
+            return tuple(sorted(store.read(db, "calendar")["days"]))
+    except ERRORS:
+        return ()
+
+
 def _local_path(code):
     """Recover reviewed ex-date references, never construct high/low or volume from the path."""
     from . import breadth_store as store

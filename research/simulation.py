@@ -50,7 +50,8 @@ def run(data):
         raise ValueError("回测日期不能晚于最近收盘日")
     revision = m.DB.stat().st_mtime_ns if m.DB.is_file() else 0
     slot = int(now.timestamp()) // 300
-    raw, source, warning, sessions = m._history(symbol, latest, revision, slot)
+    raw, source, warning, sessions, detail = m.study_history(
+        symbol, latest, revision, slot, period, start, end or latest)
     if not raw:
         raise ValueError("暂无日线")
     if end and end <= raw[-1][0] and end < latest:
@@ -59,7 +60,7 @@ def run(data):
     if period == "validation":
         report = m._match(symbol, latest, revision, slot, "auto", "default", "", latest)
     return simulate(code, raw, cfg, period, start, end or latest,
-                    source=source, warning=warning, sessions=sessions, report=report)
+                    source=source, warning=warning, sessions=sessions, report=report) | detail
 
 
 def regimes(bars, offset, strategy, hold):

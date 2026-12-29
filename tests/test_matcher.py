@@ -5,7 +5,7 @@ import unittest
 from math import prod
 from unittest.mock import patch
 
-from research import matcher
+from research import matcher, simulation
 from research.indicators import MODELS, derive
 from research.matcher import evaluate, screen, trial, validate
 from research.rules import FACTORS, costs
@@ -288,6 +288,103 @@ class HongKongHistoryTest(unittest.TestCase):
             fetch.assert_not_called()
 
 
+class LongStudyTests(unittest.TestCase):
+    """Exercise both public study paths without a database, external clock or quote service."""
+
+    def setUp(self):
+        matcher.release()
+        self.addCleanup(matcher.release)
+        self.raw = series(1730, split=480)
+        self.last = self.raw[-1][0]
+        self.dates = [r[0] for r in self.raw]
+        self.base = (self.raw[-900:], "本地", "", self.dates[-900:])
+        self.history = self.replace(matcher, "_history", self.base)
+        self.extension = self.replace(matcher.chart_history, "mainland", (self.raw, "all", "历史源", ""))
+        self.replace(matcher.chart_history, "market_days", self.dates)
+        self.replace(matcher.quotes, "now", dt.datetime.fromisoformat(self.last+"T18:00"))
+
+    def replace(self, obj, name, value):
+        stub = patch.object(obj, name, return_value=value)
+        self.addCleanup(stub.stop)
+        return stub.start()
+
+    def compare(self, code, **options):
+        result = matcher.match(code, catalog="all", **options)
+        other = simulation.run(dict(code=code, model="cross", **options))
+        for key in ("first","count","start","end","warmup","source","historyNote"):
+            self.assertEqual(result.get(key), other.get(key), key)
+        self.assertEqual(result["available"], len(other["days"]))
+        json.dumps([result, other], allow_nan=False)
+        return result
+
+    def test_all_and_early_custom_use_the_same_extended_history(self):
+        result = self.compare("603986", period="all")
+        self.assertEqual((result["start"], result["available"]), (self.dates[200], 1530))
+        self.assertIn("历史源", result["source"])
+        result = self.compare("603986", period="custom", start=self.dates[210], end=self.dates[750])
+        self.assertEqual((result["start"], result["end"], result["count"]),
+                         (self.dates[210], self.dates[750], 751))
+
+    def test_default_validation_and_recent_custom_preserve_original_sample(self):
+        for kind in ("default", "validation", "1y", "custom"):
+            start = self.dates[-560] if kind == "custom" else ""
+            data = matcher.study_history("sh603986", self.last, 0, 0, kind, start, self.last)
+            self.assertEqual(data, self.base+({},))
+        self.extension.assert_not_called()
+        result = self.compare("603986", period="3y")
+        self.assertEqual(result["start"], matcher.anniversary(self.last, 3))
+        self.assertEqual(result["first"], self.dates[0])
+
+    def test_partial_and_failed_seams_never_cache_a_shortened_all_result(self):
+        self.extension.side_effect = [(self.raw, "partial", "", ""), ValueError("seam"),
+                                      (self.raw, "all", "历史源", "")]
+        for _ in range(2):
+            with self.assertRaisesRegex(matcher.SelectionError, "重试"):
+                matcher.match("603986", period="all")
+        self.assertEqual(matcher.match("603986", period="all")["first"], self.dates[0])
+
+    def test_first_missing_ref_is_not_fabricated_and_later_missing_ref_fails(self):
+        self.raw[0][5] = None
+        result = self.compare("510300", period="all")
+        self.assertEqual((result["historyStart"], result["first"]), tuple(self.dates[:2]))
+        self.assertIn("参考价", result["historyNote"])
+        self.raw[28][5] = None
+        with self.assertRaisesRegex(ValueError, "价量异常"):
+            simulation.run(dict(code="510300", model="cross", period="all"))
+
+    def test_missing_turnover_amount_only_disables_amount_dependent_fields(self):
+        expected = derive(self.raw[:350])
+        for r in self.raw[:350]:
+            r[7] = None
+        for d, bar in derive(self.raw[:350]).items():
+            self.assertIsNone(bar.vwap)
+            self.assertIsNone(bar.pressure)
+            self.assertTrue(all(bar.signal(m) == expected[d].signal(m) for m in MODELS))
+        result = self.compare("000001", period="all")
+        self.assertIn("350 日成交额暂缺", result["historyNote"])
+        self.assertEqual(result["available"], 1530)
+        for index in (1, 5, 6, 7):
+            row = self.raw[0][:]
+            row[index] = float("nan")
+            with self.assertRaises(ValueError):
+                matcher.closed_rows([row], self.last, "cn", (), "")
+
+    def test_hk_uses_adjusted_pages_excludes_halts_and_checks_symbol(self):
+        rows = [dict(time=d,o=o,c=c,h=h,l=l,v=v,a=a,turn=t) for d,o,c,h,l,_,v,a,t in self.raw]
+        rows[380].update(v=0,c=1,l=1)
+        quote = dict(code="hk00700", basis="hfq", history="all", rows=rows)
+        with patch.object(matcher.tape, "tape", return_value=quote) as fetch:
+            result = self.compare("00700", period="all")
+            self.history.assert_not_called()
+            fetch.assert_called_with("hk00700", "day", "hfq", full=True)
+            self.assertEqual(result["available"], 1529)
+            self.assertEqual(matcher._hk_bars(rows)[381][5], rows[379]["c"])
+            for changed in (dict(code="hk00981"), dict(basis="qfq"), dict(history="partial")):
+                fetch.return_value = quote | changed
+                with self.assertRaises(matcher.SelectionError):
+                    simulation.run(dict(code="00700", model="cross", period="all"))
+
+
 class ExecutionTests(unittest.TestCase):
     def test_trading_costs_and_orders_use_next_open(self):
         bars = demo([(10,10,10),(10.5,11,10),(11.3,10.9,11)],{0:"G",1:"S"})
@@ -358,6 +455,8 @@ class ExecutionTests(unittest.TestCase):
         matcher.release()
         self.addCleanup(matcher.release)
         with patch("research.quotes.now",return_value=now),patch("research.tape._local",return_value=[]), \
+             patch.object(matcher.chart_history, "mainland", return_value=(raw, "all", "", "")), \
+             patch.object(matcher.chart_history, "market_days", return_value=()), \
              patch("research.tape.history",return_value=(raw,"本地日线","近期日线未补齐")) as source:
             live = matcher.match("601857")
             past = matcher.match("601857",end=raw[-2][0],period="all")

@@ -7,7 +7,7 @@ from functools import lru_cache
 from math import isfinite, prod
 from statistics import median
 
-from . import quotes, tape
+from . import chart_history, quotes, tape
 from .classic import GROUPS
 from .indicators import MODELS, derive
 from .market import DB
@@ -305,8 +305,9 @@ def closed_rows(raw, through, market, sessions, warning):
         if through and day > through:
             continue
         if (dt.date.fromisoformat(day).isoformat() != day or (clean and day <= clean[-1][0])
-                or not all(isfinite(x) for x in (o, c, h, l, ref, v, amt))
-                or not 0 < l <= min(o, c) <= max(o, c) <= h or ref <= 0 or v < 0 or amt < 0):
+                or not all(isinstance(x,(int,float)) and isfinite(x) for x in (o, c, h, l, ref, v))
+                or not 0 < l <= min(o, c) <= max(o, c) <= h or ref <= 0 or v < 0
+                or amt is not None and (not isinstance(amt,(int,float)) or not isfinite(amt) or amt < 0)):
             raise ValueError("日线日期或价量异常，已停止比较")
         if v:
             clean.append(row)
@@ -321,10 +322,13 @@ def closed_rows(raw, through, market, sessions, warning):
 
 
 def missing_opens(bars, start, clean, sessions):
-    missing = set(sessions).difference(r[0] for r in clean)
+    missing = sorted(set(sessions).difference(r[0] for r in clean))
+    if not missing:
+        return set()
     gaps = set()
     for a, b in zip(bars[start-1:], bars[start:]):
-        if any(a.date < d < b.date for d in missing):
+        i = bisect_left(missing, b.date)
+        if i and missing[i-1] > a.date:
             gaps.add(b.date)
     return gaps
 
@@ -411,12 +415,17 @@ def cutoff(now, market):
 
 
 def hk_rows(symbol):
+    return _hk_bars(tape.hk_research_history(symbol))
+
+
+def _hk_bars(candles):
     previous = None
     rows = []
-    for r in tape.hk_research_history(symbol):
+    for r in candles:
         rows.append([r["time"], r["o"], r["c"], r["h"], r["l"], previous or r["o"],
-                     r["v"], r.get("a") or 0, r.get("turn")])
-        previous = r["c"]
+                     r["v"], r.get("a"), r.get("turn")])
+        if r["v"]:
+            previous = r["c"]
     return rows
 
 
@@ -429,9 +438,60 @@ def _history(symbol, latest, revision, slot):
     return raw, source, warning, sessions
 
 
+def study_history(symbol, latest, revision, slot, period, start, through):
+    """Extend only a requested long study. Default screening and validation retain their sample."""
+    hk = symbol.startswith("hk")
+    if hk and period == "all":
+        raw, source, warning, sessions = [], "", "", ()
+    else:
+        raw, source, warning, sessions = _history(symbol, latest, revision, slot)
+        if not raw:
+            raise SelectionError("暂无已收盘日线")
+        requested = start
+        if period in ("1y","3y","5y"):
+            requested = anniversary(min(raw[-1][0],through),int(period[0]))
+        if period != "all" and (not requested or sum(r[0]<requested and r[6]>0 for r in raw)>=WARMUP):
+            return raw,source,warning,sessions,{}
+
+    notes = []
+    try:
+        if hk:
+            quote = tape.tape(symbol,"day","hfq",full=True)
+            if quote.get("basis")!="hfq" or quote.get("code")!=symbol:
+                raise ValueError("港股代码或复权口径不匹配")
+            expanded = _hk_bars(quote["rows"])
+            if raw and (not expanded or expanded[0][0]>raw[0][0] or expanded[-1][0]<raw[-1][0]):
+                raise ValueError("港股日线覆盖范围缩短")
+            raw, state, source = expanded, quote.get("history"), "腾讯港股 · 后复权"
+        else:
+            raw,state,early,_ = chart_history.mainland(symbol,raw,True)
+            if early:
+                source += " · 早期"+early
+    except chart_history.ERRORS as exc:
+        raise SelectionError("早期日线未能交叉核对，请重试或使用默认区间") from exc
+    if state!="all" or not raw:
+        raise SelectionError("早期日线未取全，请重试或使用默认区间")
+    first = raw[0][0]
+    if raw[0][5] is None:
+        raw = raw[1:]
+        notes.append("首日缺少参考价，预热从下一根日线开始")
+    if not raw or raw[0][0]>through:
+        raise SelectionError("所选截止日没有可用的收盘数据")
+    missing = sum(r[0]<=through and r[6]>0 and r[7] is None for r in raw)
+    if missing:
+        notes.append(f"{missing} 日成交额暂缺，择时规则只用价格和成交量")
+    days = chart_history.market_days(symbol)
+    sessions = sorted(set(sessions).union(days))
+    if not sessions or sessions[0]>raw[0][0]:
+        notes.append("部分早期交易日历未覆盖，无法逐日核对停牌")
+    if raw[0][0]<"2021-01-01":
+        notes.append("早期交易成本按统一假设估算")
+    return raw,source,warning,sessions,dict(historyStart=first,historyNote="。".join(notes))
+
+
 @lru_cache(maxsize=6)
 def _match(symbol, latest, revision, slot, catalog, period, start, through, brief=False):
-    raw, source, warning, sessions = _history(symbol, latest, revision, slot)
+    raw, source, warning, sessions, detail = study_history(symbol, latest, revision, slot, period, start, through)
     if not raw:
         raise ValueError("暂无日线")
     if through < raw[0][0]:
@@ -440,6 +500,7 @@ def _match(symbol, latest, revision, slot, catalog, period, start, through, brie
         warning = ""  # 当前尾部更新失败不影响已完整覆盖的历史区间。
     data = evaluate(symbol[2:], raw, source=source, warning=warning, through=through,
                     sessions=sessions, catalog=catalog, period=period, start=start, brief=brief)
+    data.update(detail)
     data["latest"] = min(latest, raw[-1][0])
     return data
 

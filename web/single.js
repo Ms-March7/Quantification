@@ -5,7 +5,7 @@ import {starButton,strategyStars} from './stars.js'
 import {descriptions} from './strategies.js'
 import {watchPlot} from './plots.js'
 let stability
-import {metric,trackChart,trackStats} from './diagnostics.js'
+import {metric,trackChart,trackColors,trackStats} from './diagnostics.js'
 
 const action=(a,v,t,cls='btn',extra='')=>`<button type="button" data-single="${a}" data-id="${esc(v)}" class="${cls}" ${extra}>${t}</button>`
 const chip=(a,v,t,on)=>action(a,v,t,on?'on':'',`aria-pressed="${on}"`)
@@ -83,14 +83,21 @@ function rulesBlock(k,hold=20){
   return `<div class="one-rules"><div><b>入场</b>${esc(enter)}</div><div><b>退出</b>${esc(exit)}${holdText(hold)}。</div></div>
     <p class="inv-note">${esc(caution)} 收盘确认，下一可交易日开盘模拟。</p>`
 }
-function proofPlot(host,data,s,mode='return',events=[]){
-  const lines=[s,data.hold].map((v,i)=>{
-    const values=v.nav.map(r=>r-1)
-    return {name:i?'买入持有':rules(data.model||S.assetModel),values:mode==='drop'?trackStats(values).drops:values}
+export function comparisonLines(name,strategy,hold,mode,hidden=''){
+  const series=[{name,nav:strategy.nav,key:'strategy'},{name:'买入持有',nav:hold.nav,key:'hold'}]
+  return series.filter(s=>s.key!==hidden).map(({name,nav,key})=>{
+    const values=nav.map(r=>r-1),benchmark=key==='hold'
+    return {name,color:trackColors[+benchmark],dashed:benchmark,drop:mode==='drop',values:mode==='drop'?trackStats(values).drops:values}
   })
+}
+export function visibleFills(count,width,preference){
+  return count>0&&(preference??(count*18<=width-72))
+}
+function proofPlot(host,data,s,mode='return',events=[],hidden='',markers){
+  const lines=comparisonLines(rules(data.model||S.assetModel),s,data.hold,mode,hidden)
+  const desc=lines.map(line=>line.name).join('与')+(mode==='drop'?'的回撤':'的累计净收益')
   S.stopPlot?.()
-  S.stopPlot=watchPlot(host,(el,w,h)=>trackChart(el,w,h,data.days,lines,
-    mode==='drop'?'策略与持有的回撤':'策略与持有的累计净收益',events))
+  S.stopPlot=watchPlot(host,(el,w,h)=>trackChart(el,w,h,data.days,lines,desc,events,markers?.(w)??true))
 }
 function summary(report){
   if(report.state==='short')return barMessage('样本不足，暂不做自动优选',
@@ -217,7 +224,7 @@ function configureTest(code,config,result,save,period=false){
       ${dates?`<div class="one-inputs">
       <label>起始日期<input type="date" required name="start" value="${cfg.start||result?.start||''}"></label>
       <label>结束日期<input type="date" required name="end" value="${cfg.end||result?.end||''}"></label></div>
-      <p class="inv-note">只使用已收盘日线，实际起点还受指标预热限制。</p>`:''}
+      <p class="inv-note">可选更早日期，按需补取已收盘日线。实际起点受上市日期和指标预热限制。</p>`:''}
       <div class="one-inputs">${field('capital','初始资金 · '+(hkMarket?'港元':'元'),10000,100000000)}
       ${field('hold','最长持有 · 交易日',0,252)}
       ${hkMarket?'':field('commission','单边佣金 · bp',0,30,.01)+field('minimum','每笔最低佣金 · 元',0,30,.01)+field('slip','单边滑点 · bp',0,85,.01)}</div>
@@ -271,7 +278,7 @@ function tabContent(r,tab){
 }
 function simulator(container,code,model,period,alive,signal){
   let k=model||'cross',config={period:period==='validation'?'validation':'default'}
-  let current,task,tab='trades',mode='return'
+  let current,task,tab='trades',mode='return',hidden='',markers
   const market=hk(code)?'hk':/^[15]/.test(code)?'etf':'cn',unit=market==='hk'?'港元':'元'
   const windows=()=>{
     const all=config.period==='validation'?{validation:'固定验证期',...ranges}:ranges
@@ -292,11 +299,25 @@ function simulator(container,code,model,period,alive,signal){
     const note=mode==='drop'?'距历史高点的回撤':'累计净收益'
     $('#oneChartTitle').textContent=note
     const property=t=>mode==='drop'?trackStats(t.nav.map(x=>x-1)).drops.at(-1):t.total
-    $('#oneLegend').innerHTML=legend(rules(r.model),property(s),0)+legend('买入持有',property(r.hold),1)
-    const digits=market==='cn'?2:3
-    const events=s.trades.flatMap(t=>[{date:t.buy,price:t.buyPrice,digits,buy:true},
+    const toggle=(id,label,t,i)=>{
+      const only=hidden&&hidden!==id,on=hidden!==id
+      const hint=only?'至少保留一条曲线':(on?'隐藏':'显示')+label+'曲线'
+      return action('line',id,legend(label,property(t),i),'one-key',
+        `aria-pressed="${on}" title="${esc(hint)}" ${only?'disabled':''}`)
+    }
+    $('#oneLegend').innerHTML=toggle('strategy',rules(r.model),s,0)+toggle('hold','买入持有',r.hold,1)
+    const digits=market==='cn'?2:3,selected=hidden==='strategy'?r.hold:s
+    const events=selected.trades.flatMap(t=>[{date:t.buy,price:t.buyPrice,digits,buy:true},
       ...t.sell?[{date:t.sell,price:t.sellPrice,digits,buy:false}]:[]])
-    proofPlot($('#onePlot'),r,s,mode,events)
+    $('#oneCosts').textContent=(hidden==='strategy'?'买入持有':'策略')+' · 持仓日 '+pct(selected.invested,1,false)+' · 费用及滑点 '+cash(selected.fees)+' '+unit
+    const button=$('#oneFills')
+    button.hidden=!events.length
+    proofPlot($('#onePlot'),r,s,mode,events,hidden,w=>{
+      const show=visibleFills(events.length,w,markers)
+      button.setAttribute('aria-pressed',String(show))
+      button.title=show?'隐藏成交标记':'显示 '+events.length+' 个成交标记，密集时可能重叠'
+      return show
+    })
   }
   function present(){
     const r=current,s=r.strategy,b=r.hold,c=r.settings
@@ -311,7 +332,7 @@ function simulator(container,code,model,period,alive,signal){
     const report=proof?.reasons?.length?[...new Set([r.warning,...proof.reasons].filter(Boolean))]:notes
     slot.innerHTML=`<section class="panel one-overview">
       <div class="one-title"><div class="one-dates">${tag(badge,'soft')}<b>${date(r.start)} – ${date(r.end)}</b>
-        <small>${num(r.days.length,0)} 个交易日 · 预热 ${r.warmup} 日</small></div>
+        <small title="${esc(r.historyNote||r.source)}">${num(r.days.length,0)} 个交易日 · 预热 ${r.warmup} 日</small></div>
         ${button('page',chooseLink(code,k),'查看优选依据'+icon('right',14),'link')}</div>
       <div class="inv-stats four">
         ${metric('策略净收益',pct(s.total),'持有 '+pct(b.total),tone(s.total))}
@@ -322,8 +343,9 @@ function simulator(container,code,model,period,alive,signal){
       <div class="one-grid">
       <div class="panel one-curve"><div class="one-title"><h3 id="oneChartTitle"></h3><div id="oneViews" class="inv-chips"></div></div>
         <div class="inv-legend" id="oneLegend"></div><div class="inv-plot" id="onePlot"></div>
-        <div class="one-end"><span><i class="trade-dot enter"></i>买入<i class="trade-dot exit"></i>卖出</span>
-        <small>持仓日占比 ${pct(s.invested,1,false)} · 费用及滑点 ${cash(s.fees)} ${unit}</small></div></div>
+        <div class="one-end">
+          <button type="button" class="one-key" id="oneFills" data-single="fills" aria-label="显示买卖点"><i class="trade-dot enter"></i>买入<i class="trade-dot exit"></i>卖出</button>
+          <small id="oneCosts"></small></div></div>
       <aside class="panel one-risk">
         <div class="one-title"><h3>稳健性检查</h3>${stability?action('detail','stability','稳定性分析'+icon('right',14),'link'):''}</div>
         <div class="one-fact"><span>单边多 15 bp 后</span><b class="${tone(s.stressedTotal)}">${pct(s.stressedTotal)}</b></div>
@@ -339,7 +361,7 @@ function simulator(container,code,model,period,alive,signal){
         ${action('csv','',icon('export',16)+'导出成交','link',s.trades.length?'':'disabled')}</div><div id="oneDetails"></div></section>
       <details class="panel one-method"><summary>回测口径与规则 <span>${holdText(c.hold)} · ${costs}</span></summary>
         ${rulesBlock(k,c.hold)}
-        <p class="inv-note">${assumptions}当前使用 ${esc(r.source)}，首个收盘日为 ${date(r.first)}，累计 ${r.count} 日。默认最多取 1,200 个评估日，全部区间从指标预热完成后开始。${r.gaps?'预定开盘缺失时跳过对应买入。':''}</p>
+        <p class="inv-note">${assumptions}当前使用 ${esc(r.source)}，首个收盘日为 ${date(r.first)}，累计 ${num(r.count,0)} 日。${r.historyNote?esc(r.historyNote)+'。':''}默认最多取 1,200 个评估日，全部区间从指标预热完成后开始。${r.gaps?'预定开盘缺失时跳过对应买入。':''}</p>
         <p class="inv-note">去掉最大单笔盈利时将其收益因子置为 1，包含尚未平仓的浮盈。该指标用于识别收益集中，不是去掉交易后重新择时的结果。</p>
       </details>`
     plot();showTab()
@@ -351,11 +373,11 @@ function simulator(container,code,model,period,alive,signal){
     history.replaceState(null,'','#'+testLink(code,k,config.period==='validation'))
     $('#oneStar').innerHTML=fav(k)
     $('#onePeriods').innerHTML=windows()
-    slot.innerHTML='<div class="panel">'+loading('正在同步已收盘日线并复算费用…')+'</div>'
+    slot.innerHTML='<div class="panel">'+loading(['all','custom'].includes(config.period)?'正在核对历史日线、预热期和成交费用…':'正在同步已收盘日线并复算费用…')+'</div>'
     try{
       const r=await api('simulate',{code,model:k,...config},req.signal)
       if(req.signal.aborted||!alive())return
-      current=r;present()
+      current=r;markers=undefined;hidden='';present()
     }catch(e){
       if(!alive()||req.signal.aborted)return
       slot.innerHTML=noResult(e.message,action('retry','','重试')+action('defaults','','用默认区间','btn primary'))
@@ -377,7 +399,13 @@ function simulator(container,code,model,period,alive,signal){
     if(a==='retry')return run(config)
     if(a==='defaults')return run({period:'default'})
     if(!current)return
-    if(a==='mode'){mode=id;plot()}
+    if(a==='mode'||a==='line'||a==='fills'){
+      if(a==='mode')mode=id
+      if(a==='line')hidden=hidden===id?'':id
+      if(a==='fills')markers=b.getAttribute('aria-pressed')!=='true'
+      plot()
+      $(`[data-single="${a}"]${id?'[data-id="'+id+'"]':''}`,container)?.focus({preventScroll:true})
+    }
     if(a==='tab'||a==='detail'){tab=id;showTab();if(a==='detail')$('.one-ledger').scrollIntoView({block:'nearest'})}
     if(a==='csv')saveCSV('观澜-'+code+'-'+k+'-'+current.start+'-'+current.end,tradeCSV(current))
   }

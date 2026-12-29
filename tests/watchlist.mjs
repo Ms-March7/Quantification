@@ -1147,8 +1147,42 @@ test('Cumulative return gaps use percentage points without implying an annual co
 
 import {assignMember,configuredGroups,defaultSections,sectionKey,sectionRoute,sections,validateSections} from '../web/sections.js'
 import {filterQuotes,spread,splitHoldings,universe} from '../web/library.js'
-import {statusFor,singleWarnings,tradeCSV} from '../web/single.js'
-import {trackStats} from '../web/diagnostics.js'
+import {statusFor,singleWarnings,tradeCSV,comparisonLines,visibleFills} from '../web/single.js'
+import {trackStats,trackColors,trackRange} from '../web/diagnostics.js'
+
+test('回测图单独缩放策略或持有，保持原口径和图例颜色',()=>{
+  const strategy={nav:[.9,1.25,.5]},hold={nav:[1,10,5]}
+  const original=structuredClone([strategy,hold])
+  assert.deepEqual(comparisonLines('双均线',strategy,hold,'return').map(s=>s.name),['双均线','买入持有'])
+  const [one]=comparisonLines('双均线',strategy,hold,'drop','hold')
+  assert.equal(one.color,trackColors[0])
+  assert.equal(one.values.at(-1),-.6)
+  const only=comparisonLines('双均线',strategy,hold,'return','strategy')
+  assert.equal(only.length,1)
+  assert.deepEqual(only[0],{name:'买入持有',values:[0,9,4],color:trackColors[1],dashed:true,drop:false})
+  assert.deepEqual([strategy,hold],original)
+})
+
+test('回撤图对齐零线，长仓曲线不为亏损超过本金的空白分配完整刻度',()=>{
+  const drop=trackRange([0,-.907,-.3],5,true)
+  assert.equal(drop.hi,0)
+  assert.equal(drop.list.at(-1),0)
+  assert.equal(trackRange([0,0],5,true).hi,0)
+  const long=trackRange([-.92,75.6],5)
+  assert.equal(long.lo,-1)
+  assert.ok(long.list.every(v=>v>=-1))
+  assert.ok(trackRange([-1.1,1],5).lo<=-1.1)
+  assert.ok(trackRange([0,0],5).hi>0)
+})
+
+test('优先展示稀疏成交点，手动选择覆盖按宽度计算的密度规则',()=>{
+  assert.equal(visibleFills(0,1080,true),false)
+  assert.equal(visibleFills(26,1024),true)
+  assert.equal(visibleFills(26,400),false)
+  assert.equal(visibleFills(916,1200),false)
+  assert.equal(visibleFills(916,1200,true),true)
+  assert.equal(visibleFills(2,1200,false),false)
+})
 
 const desk={
   groups:{存储:[{code:'603986',name:'兆易创新'}],PCB:[{code:'002463',name:'沪电股份'}]},
